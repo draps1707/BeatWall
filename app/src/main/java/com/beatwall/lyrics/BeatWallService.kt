@@ -1009,11 +1009,11 @@ class BeatWallService : WallpaperService() {
             val physicsRegime: Int
 
             if (state.isNotebookLm) {
-                // Unified serene 360-deg full-screen color wheel (~5.5 min/cycle, pauses cleanly with audio)
-                // Quantized to 3-deg steps for high shader cache hits & butter-smooth 120 Hz transitions
+                // Unified serene 360-deg full-screen color wheel (~80s/cycle: visibly glides across every color family like butter!)
+                // Quantized to 2-deg steps for buttery transitions & high shader cache hits at 120 Hz
                 val baseHue = ((state.title.hashCode() and 0x7FFFFFFF) % 360).toFloat()
-                val rawHueA = (baseHue + (studioPhase * 1.1).toFloat()) % 360f
-                val hueA = ((rawHueA / 3f).toInt() * 3f) % 360f
+                val rawHueA = (baseHue + (studioPhase * 4.5).toFloat()) % 360f
+                val hueA = ((rawHueA / 2f).toInt() * 2f) % 360f
                 val hueB = (hueA + 55f) % 360f
                 val hueC = (hueA + 115f) % 360f
                 nbHslBuf[0] = hueA; nbHslBuf[1] = 0.78f; nbHslBuf[2] = 0.48f

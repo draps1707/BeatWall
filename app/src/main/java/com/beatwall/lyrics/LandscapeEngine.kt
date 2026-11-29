@@ -1237,7 +1237,8 @@ class LandscapeEngine {
         }
         // Meteorological direction is the direction wind comes FROM (0° north,
         // 90° east). Convert to horizontal screen motion; calm weather remains calm.
-        val windDir = -sin(Math.toRadians(weather.windDirDeg.toDouble())).toFloat()
+        val rawWindDir = -sin(Math.toRadians(weather.windDirDeg.toDouble())).toFloat()
+        val windDir = if (abs(rawWindDir) < 0.25f) (if (rawWindDir >= 0f) 0.25f else -0.25f) else rawWindDir
         val steadyWind = weather.windKmh.coerceIn(0f, 60f)
         // Smooth fog response: haze should build gradually with reduced visibility,
         // rather than changing linearly and feeling like a uniform overlay switch.
