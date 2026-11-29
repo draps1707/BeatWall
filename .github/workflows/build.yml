@@ -1,4 +1,4 @@
-name: Build BeatWall v11.19 APK
+name: Build BeatWall v11.21 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v11.19)
+      - name: Build Signed Release APK (v11.21)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v11.19.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v11.21.apk
 
-      - name: Upload BeatWall v11.19 Release APK Artifact
+      - name: Upload BeatWall v11.21 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v11.19-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v11.19.apk"
+          name: BeatWall-v11.21-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v11.21.apk"
 
-      - name: Publish GitHub Release v11.19
+      - name: Publish GitHub Release v11.21
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v11.19
-          name: BeatWall v11.19
-          body: "BeatWall v11.19 — 20 polished 120 Hz LTPO worlds, true 9-line corner-to-corner 2-shade karaoke lyrics, zero-allocation rendering, and One UI Quick Settings tile."
-          files: "**/app/build/outputs/apk/release/BeatWall-v11.19.apk"
+          tag_name: v11.21
+          name: BeatWall v11.21
+          body: "BeatWall v11.21 — 20 polished 120 Hz LTPO worlds, true 9-line corner-to-corner 2-shade karaoke lyrics, zero-allocation rendering, and One UI Quick Settings tile."
+          files: "**/app/build/outputs/apk/release/BeatWall-v11.21.apk"
           fail_on_unmatched_files: false

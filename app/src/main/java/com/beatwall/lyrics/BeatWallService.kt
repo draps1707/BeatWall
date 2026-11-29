@@ -1259,14 +1259,14 @@ class BeatWallService : WallpaperService() {
                 val cloudScale = (0.52f + (weatherState.cloudCoverPct / 100f) * 0.85f).coerceIn(0.50f, 1.38f)
                 val sunRimRgb = sky.sunColor and 0x00FFFFFF
 
-                // 3A. Subtle 22° ice-crystal solar halo on clear/cirrus days
+                // 3A. Soft atmospheric solar bloom (replaces hard wireframe ring with natural sky scatter)
                 if (!isStormy && sky.sunAltDeg > 5f) {
-                    val haloVis = ((sky.sunAltDeg - 5f) / 14f).coerceIn(0f, 1f) * (0.55f + 0.45f * highMix)
-                    val haloR = width * 0.22f
-                    baselinePaint.color = ColorUtils.blendARGB(sky.sunColor, Color.WHITE, 0.55f)
-                    baselinePaint.strokeWidth = density * 2.4f
-                    baselinePaint.alpha = (masterAlpha * 0.065f * haloVis * dayFactor).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(sunX, sunY, haloR, baselinePaint)
+                    val haloVis = ((sky.sunAltDeg - 5f) / 14f).coerceIn(0f, 1f)
+                    val bloomRgb = ColorUtils.blendARGB(sky.sunColor, Color.WHITE, 0.45f) and 0x00FFFFFF
+                    val outerA = (masterAlpha * 0.095f * haloVis * dayFactor).toInt().coerceIn(0, 255)
+                    val innerA = (masterAlpha * 0.14f * haloVis * dayFactor).toInt().coerceIn(0, 255)
+                    drawSoftOval(sunX, sunY, width * 0.34f, width * 0.34f, bloomRgb or (outerA shl 24))
+                    drawSoftOval(sunX, sunY, width * 0.16f, width * 0.16f, bloomRgb or (innerA shl 24))
                 }
 
                 // 3B. Rare high-altitude sunlit airplane contrail (daytime shooting star!)
@@ -1309,80 +1309,98 @@ class BeatWallService : WallpaperService() {
                     }
                 }
 
-                // 3C. Layer 1: High-altitude silky cirrus wisps (daytime equivalent of Milky Way depth)
-                val cirrusCol = ColorUtils.blendARGB(Color.WHITE, circ.horizonColor, 0.24f)
-                val cirrusBoost = 0.70f + 0.55f * highMix
+                // 3C. Layer 1: Feathered wind-swept high-altitude cirrus streaks (zero hard noodle edges)
+                val cirrusRgb = ColorUtils.blendARGB(Color.WHITE, circ.horizonColor, 0.22f) and 0x00FFFFFF
+                val cirrusBoost = 0.72f + 0.50f * highMix
                 for (wIdx in 0 until 3) {
                     val wSpeed = (0.0012f + wIdx * 0.00035f) * windFactor * windDir
-                    val wx = ((((0.12f + wIdx * 0.34f + (timeSec * wSpeed).toFloat()) % 1.56f) + 1.56f) % 1.56f - 0.28f) * width
-                    val wy = height * (0.145f + wIdx * 0.048f)
-                    val halfLen = width * (0.20f + (wIdx % 2) * 0.06f)
-                    val arch = height * (0.011f + (wIdx % 2) * 0.004f) * (if (wIdx == 1) -1f else 1f)
-                    ribbonPath.reset()
-                    ribbonPath.moveTo(wx - halfLen, wy + arch * 0.4f)
-                    ribbonPath.quadTo(wx, wy - arch, wx + halfLen, wy + arch * 0.25f)
-                    ribbonPaint.color = cirrusCol
-                    ribbonPaint.strokeWidth = density * (7.5f + wIdx * 1.4f)
-                    ribbonPaint.alpha = (masterAlpha * 0.065f * cirrusBoost * dayFactor).toInt().coerceIn(0, 255)
-                    canvas.drawPath(ribbonPath, ribbonPaint)
-                    ribbonPaint.strokeWidth = density * 2.2f
-                    ribbonPaint.alpha = (masterAlpha * 0.145f * cirrusBoost * dayFactor).toInt().coerceIn(0, 255)
-                    canvas.drawPath(ribbonPath, ribbonPaint)
+                    val wx = ((((0.14f + wIdx * 0.34f + (timeSec * wSpeed).toFloat()) % 1.56f) + 1.56f) % 1.56f - 0.28f) * width
+                    val wy = height * (0.145f + wIdx * 0.052f)
+                    val rx = width * (0.24f + (wIdx % 2) * 0.07f)
+                    val ry = height * (0.0065f + (wIdx % 2) * 0.0020f)
+                    val cA = (masterAlpha * 0.14f * cirrusBoost * dayFactor).toInt().coerceIn(0, 255)
+                    val cA2 = (masterAlpha * 0.09f * cirrusBoost * dayFactor).toInt().coerceIn(0, 255)
+                    drawSoftOval(wx, wy, rx, ry, cirrusRgb or (cA shl 24))
+                    drawSoftOval(wx + width * 0.09f * windDir, wy - height * 0.005f, rx * 0.68f, ry * 0.72f, cirrusRgb or (cA2 shl 24))
                 }
 
-                // 3D. Layer 2: Mid-altitude sculpted minimalist cumulus banks with flat shaded undersides & sunlit rims
-                val cloudTopCol = if (isStormy) {
-                    ColorUtils.blendARGB(0xFF94A3B8.toInt(), circ.horizonColor, 0.28f)
+                // 3D. Layer 2: Naturalistic Volumetric Cumulus Clouds (overhead -> mid-sky -> distant horizon perspective)
+                //     Built from overlapping soft radial cotton puffs with real underside self-shadowing & sunlit crowns (0 allocs/frame)
+                val cloudCrownRgb = (if (isStormy) {
+                    ColorUtils.blendARGB(0xFFA8B5C4.toInt(), circ.horizonColor, 0.25f)
                 } else {
-                    ColorUtils.blendARGB(Color.WHITE, circ.horizonColor, 0.18f)
-                }
-                val cloudBaseCol = if (isStormy) {
-                    ColorUtils.blendARGB(0xFF334155.toInt(), circ.primary, 0.35f)
+                    ColorUtils.blendARGB(Color.WHITE, sky.sunColor, 0.12f)
+                }) and 0x00FFFFFF
+                val cloudBodyRgb = (if (isStormy) {
+                    ColorUtils.blendARGB(0xFF7B8CA0.toInt(), circ.horizonColor, 0.20f)
                 } else {
-                    ColorUtils.blendARGB(circ.primary, Color.WHITE, 0.56f)
-                }
-                var nearSunBeam = 0f
+                    ColorUtils.blendARGB(Color.WHITE, circ.horizonColor, 0.14f)
+                }) and 0x00FFFFFF
+                val cloudShadeRgb = (if (isStormy) {
+                    ColorUtils.blendARGB(0xFF283548.toInt(), circ.primary, 0.35f)
+                } else {
+                    ColorUtils.blendARGB(circ.primary, 0xFF94A8C0.toInt(), 0.58f)
+                }) and 0x00FFFFFF
 
-                for (c in 0 until 4) {
-                    val speed = (0.0022f + c * 0.00055f) * windFactor * windDir
-                    val cx = ((((0.14f + c * 0.31f + (timeSec * speed).toFloat()) % 1.54f) + 1.54f) % 1.54f - 0.27f) * width
-                    val cy = height * (0.255f + c * 0.062f)
-                    val bankW = width * (0.20f + (c % 2) * 0.065f) * (0.84f + 0.28f * lowMix)
-                    val bankH = height * (0.022f + (c % 3) * 0.005f) * (0.82f + 0.34f * lowMix)
-                    val bankAlpha = (masterAlpha * (0.24f - c * 0.028f) * cloudScale * dayFactor).toInt().coerceIn(0, 255)
+                fun drawVolumetricCumulus(cx: Float, cy: Float, wSpan: Float, hSpan: Float, alphaScale: Float, seedIdx: Int) {
+                    val sunSide = if (sunX >= cx) 1f else -1f
+                    val flip = if (seedIdx % 2 == 0) 1f else -1f
+                    val shadeA = (masterAlpha * alphaScale * 0.42f).toInt().coerceIn(0, 255)
+                    val bodyA = (masterAlpha * alphaScale * 0.62f).toInt().coerceIn(0, 255)
+                    val crownA = (masterAlpha * alphaScale * 0.74f).toInt().coerceIn(0, 255)
+                    val rimA = (masterAlpha * alphaScale * 0.24f).toInt().coerceIn(0, 255)
 
-                    // Sculpted flat-base multi-dome cumulus silhouette (zero allocation using ribbonPath)
-                    ribbonPath.reset()
-                    ribbonPath.moveTo(cx - bankW, cy)
-                    ribbonPath.cubicTo(cx - bankW * 0.92f, cy - bankH * 0.78f, cx - bankW * 0.46f, cy - bankH * 0.85f, cx - bankW * 0.30f, cy - bankH * 0.52f)
-                    ribbonPath.cubicTo(cx - bankW * 0.16f, cy - bankH * 1.42f, cx + bankW * 0.26f, cy - bankH * 1.42f, cx + bankW * 0.38f, cy - bankH * 0.56f)
-                    ribbonPath.cubicTo(cx + bankW * 0.58f, cy - bankH * 0.96f, cx + bankW * 0.94f, cy - bankH * 0.66f, cx + bankW, cy)
-                    ribbonPath.close()
+                    // 1. Soft cool underside shadow puffs (gives real 3D cotton weight & flat cumulus base)
+                    drawSoftOval(cx - wSpan * 0.24f * flip, cy + hSpan * 0.22f, wSpan * 0.52f, hSpan * 0.34f, cloudShadeRgb or (shadeA shl 24))
+                    drawSoftOval(cx + wSpan * 0.26f * flip, cy + hSpan * 0.20f, wSpan * 0.48f, hSpan * 0.32f, cloudShadeRgb or (shadeA shl 24))
 
-                    // Soft sky-tinted underside base + luminous upper sculpted crown
-                    orbPaint.shader = null
-                    orbPaint.color = cloudBaseCol
-                    orbPaint.alpha = (bankAlpha * 0.72f).toInt().coerceIn(0, 255)
-                    canvas.drawPath(ribbonPath, orbPaint)
+                    // 2. Overlapping billowy body puffs (organic cauliflower cluster, zero razor edges)
+                    drawSoftOval(cx - wSpan * 0.54f * flip, cy + hSpan * 0.06f, wSpan * 0.38f, hSpan * 0.42f, cloudBodyRgb or (bodyA shl 24))
+                    drawSoftOval(cx - wSpan * 0.18f * flip, cy - hSpan * 0.16f, wSpan * 0.48f, hSpan * 0.56f, cloudBodyRgb or (bodyA shl 24))
+                    drawSoftOval(cx + wSpan * 0.24f * flip, cy - hSpan * 0.22f, wSpan * 0.50f, hSpan * 0.62f, cloudBodyRgb or (bodyA shl 24))
+                    drawSoftOval(cx + wSpan * 0.58f * flip, cy + hSpan * 0.04f, wSpan * 0.36f, hSpan * 0.40f, cloudBodyRgb or (bodyA shl 24))
 
-                    canvas.save()
-                    canvas.translate(0f, -density * 2.2f)
-                    orbPaint.color = cloudTopCol
-                    orbPaint.alpha = bankAlpha
-                    canvas.drawPath(ribbonPath, orbPaint)
-                    canvas.restore()
-
-                    // Warm sunlit rim on the side facing the real Sun
+                    // 3. Bright sunlit snowy-white top crowns shifted slightly toward the real Sun
+                    drawSoftOval(cx + wSpan * (0.20f * flip + 0.08f * sunSide), cy - hSpan * 0.34f, wSpan * 0.40f, hSpan * 0.46f, cloudCrownRgb or (crownA shl 24))
+                    drawSoftOval(cx - wSpan * (0.16f * flip - 0.08f * sunSide), cy - hSpan * 0.24f, wSpan * 0.36f, hSpan * 0.42f, cloudCrownRgb or (crownA shl 24))
                     if (!isStormy) {
-                        val sunDir = if (sunX >= cx) 1f else -1f
-                        val rimAlpha = (masterAlpha * 0.13f * cloudScale * dayFactor).toInt().coerceIn(0, 255)
-                        drawSoftOval(cx + sunDir * bankW * 0.34f, cy - bankH * 0.52f, bankW * 0.52f, bankH * 0.62f, sunRimRgb or (rimAlpha shl 24))
+                        drawSoftOval(cx + sunSide * wSpan * 0.28f, cy - hSpan * 0.28f, wSpan * 0.42f, hSpan * 0.42f, sunRimRgb or (rimA shl 24))
                     }
+                }
 
-                    val dSun = kotlin.math.abs(cx - sunX) / (bankW * 1.35f)
-                    if (dSun < 1f) {
-                        nearSunBeam = maxOf(nearSunBeam, 1f - dSun)
-                    }
+                var nearSunBeam = 0f
+                val cumulusBoost = (0.58f + (weatherState.cloudCoverPct / 100f) * 0.72f).coerceIn(0.55f, 1.32f)
+
+                // Distant horizon perspective cloudlets (4 tiny soft tufts receding into horizon mist)
+                for (dIdx in 0 until 4) {
+                    val dSpeed = (0.0011f + dIdx * 0.00022f) * windFactor * windDir
+                    val dcx = ((((0.08f + dIdx * 0.28f + (timeSec * dSpeed).toFloat()) % 1.32f) + 1.32f) % 1.32f - 0.16f) * width
+                    val dcy = height * (0.495f + (dIdx % 2) * 0.032f)
+                    drawVolumetricCumulus(dcx, dcy, width * (0.095f + (dIdx % 2) * 0.025f), height * 0.014f, 0.24f * cumulusBoost * dayFactor, dIdx + 10)
+                }
+
+                // Mid-sky natural cumulus clouds (3 medium fluffy cotton clouds)
+                for (mIdx in 0 until 3) {
+                    val mSpeed = (0.0020f + mIdx * 0.00045f) * windFactor * windDir
+                    val mcx = ((((0.15f + mIdx * 0.36f + (timeSec * mSpeed).toFloat()) % 1.48f) + 1.48f) % 1.48f - 0.24f) * width
+                    val mcy = height * (0.315f + mIdx * 0.056f)
+                    val mw = width * (0.16f + (mIdx % 2) * 0.045f) * (0.88f + 0.24f * lowMix)
+                    val mh = height * (0.024f + (mIdx % 2) * 0.006f) * (0.86f + 0.28f * lowMix)
+                    drawVolumetricCumulus(mcx, mcy, mw, mh, 0.36f * cumulusBoost * dayFactor, mIdx + 3)
+                    val dSun = kotlin.math.abs(mcx - sunX) / (mw * 1.4f)
+                    if (dSun < 1f) nearSunBeam = maxOf(nearSunBeam, 1f - dSun)
+                }
+
+                // Overhead foreground cumulus (2 larger, stately sunlit cotton clouds near the top)
+                for (hIdx in 0 until 2) {
+                    val hSpeed = (0.0028f + hIdx * 0.0006f) * windFactor * windDir
+                    val hcx = ((((0.22f + hIdx * 0.56f + (timeSec * hSpeed).toFloat()) % 1.60f) + 1.60f) % 1.60f - 0.30f) * width
+                    val hcy = height * (0.195f + hIdx * 0.055f)
+                    val hw = width * (0.24f + hIdx * 0.05f) * (0.90f + 0.22f * lowMix)
+                    val hh = height * (0.036f + hIdx * 0.006f) * (0.88f + 0.25f * lowMix)
+                    drawVolumetricCumulus(hcx, hcy, hw, hh, 0.44f * cumulusBoost * dayFactor, hIdx)
+                    val dSun = kotlin.math.abs(hcx - sunX) / (hw * 1.3f)
+                    if (dSun < 1f) nearSunBeam = maxOf(nearSunBeam, 1f - dSun)
                 }
 
                 // 3E. Diagonal crepuscular god-rays fanning gently downward from the Sun
