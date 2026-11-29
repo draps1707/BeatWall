@@ -142,9 +142,9 @@ class BeatWallService : WallpaperService() {
 
         private fun boostLyricAccent(accentColor: Int): Int {
             ColorUtils.colorToHSL(accentColor, lyricHslBuf)
-            // High-vibrancy saturation & luminance so album colors glow vividly instead of turning muddy/brown
-            lyricHslBuf[1] = lyricHslBuf[1].coerceIn(0.82f, 1.0f)
-            lyricHslBuf[2] = lyricHslBuf[2].coerceIn(0.62f, 0.76f)
+            // High-vibrancy jewel saturation & crisp luminance so album colors sparkle over rich backdrops
+            lyricHslBuf[1] = lyricHslBuf[1].coerceIn(0.86f, 1.0f)
+            lyricHslBuf[2] = lyricHslBuf[2].coerceIn(0.68f, 0.82f)
             return ColorUtils.HSLToColor(lyricHslBuf)
         }
 
@@ -1029,11 +1029,6 @@ class BeatWallService : WallpaperService() {
                     val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
                     val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
                     drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
-                    // Gentle readability scrim so bright silver/peach covers never wash out 2-shade lyrics
-                    orbPaint.shader = null
-                    orbPaint.color = 0xFF05070D.toInt()
-                    orbPaint.alpha = (masterAlpha * 0.30f).toInt().coerceIn(0, 255)
-                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), orbPaint)
                 }
                 accent = art?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
                 primary = art?.primaryGlowColor ?: 0xFF38BDF8.toInt()
@@ -1044,7 +1039,7 @@ class BeatWallService : WallpaperService() {
 
             val homeAnimFade = if (state.isNotebookLm) (1f - lockBlend * 0.45f).coerceIn(0.55f, 1f) else (1f - lockBlend).coerceIn(0f, 1f)
             if (homeAnimFade > 0.02f && (state.isPlaying || proceduralAnimator.isCoasting() || state.isNotebookLm) && !isLowBattery) {
-                val lyricCalm = if (state.showLyrics && state.lyrics.isNotEmpty()) 0.45f else 0.85f
+                val lyricCalm = if (state.showLyrics && state.lyrics.isNotEmpty()) 0.80f else 1.00f
                 val animScale = moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
                 proceduralAnimator.draw(
@@ -2088,7 +2083,7 @@ class BeatWallService : WallpaperService() {
             // Shade 1 (Unsung & all outer lines): Soft Translucent Album Color (no plain white stealing brightness)
             // Shade 2 (Active sung sweep): Bright White-Hot Pastel Glow of that same album color
             val vibrantColor = boostLyricAccent(accentColor)
-            val sungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.34f) and 0x00FFFFFF
+            val sungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.60f) and 0x00FFFFFF
             val unsungRgb = vibrantColor and 0x00FFFFFF
 
             for (i in start..end) {
@@ -2104,7 +2099,7 @@ class BeatWallService : WallpaperService() {
 
                 // Corner-to-corner readable pyramid: softly dimmed at +/-4..5 (48% floor) -> brightest at dead center
                 val stepDist = abs(rawOffset) / safeStep
-                val distFade = (1f / (1f + 0.14f * stepDist * stepDist)).coerceIn(0.48f, 1.0f)
+                val distFade = (1f / (1f + 0.13f * stepDist * stepDist)).coerceIn(0.54f, 1.0f)
                 val pausedScale = if (isPlaying) 1.0f else 0.78f
                 val lineAlpha = (masterAlpha * distFade * mistFactor * pausedScale).toInt().coerceIn(0, 255)
                 if (lineAlpha <= 2) continue
@@ -2147,7 +2142,7 @@ class BeatWallService : WallpaperService() {
                     } else 0f
 
                     val sungTint = sungRgb or (lineAlpha shl 24)
-                    val unsungTint = unsungRgb or (((lineAlpha * 0.74f).toInt().coerceIn(0, 255)) shl 24)
+                    val unsungTint = unsungRgb or (((lineAlpha * 0.84f).toInt().coerceIn(0, 255)) shl 24)
                     val baseX = layout.width / 2f
                     val noteY = layout.height / 2f + width * 0.014f
                     val noteCount = 6
@@ -2185,7 +2180,7 @@ class BeatWallService : WallpaperService() {
                     // Strictly 2 clean states: Soft Translucent White -> Luminous Album Color
                     // Already-sung lines smoothly relax back into Soft White as they rise above center (zero 3rd shade)
                     val sungTint = sungRgb or (lineAlpha shl 24)
-                    val unsungTint = unsungRgb or (((lineAlpha * 0.74f).toInt().coerceIn(0, 255)) shl 24)
+                    val unsungTint = unsungRgb or (((lineAlpha * 0.84f).toInt().coerceIn(0, 255)) shl 24)
                     val releaseFade = if (i == approxIdx - 1) {
                         val nextLineMs = state.lyrics[approxIdx].timeMs
                         (1f - ((posMs - nextLineMs).coerceAtLeast(0L) / 450f)).coerceIn(0f, 1f)

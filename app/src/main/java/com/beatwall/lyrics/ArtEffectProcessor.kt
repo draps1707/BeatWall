@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.HardwareRenderer
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -229,7 +231,7 @@ class ArtEffectProcessor {
             val guardPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                 shader = LinearGradient(
                     0f, 0f, 0f, circHeight * 0.22f,
-                    intArrayOf(0x2804060A, Color.TRANSPARENT),
+                    intArrayOf(0x0E04060A, Color.TRANSPARENT),
                     null,
                     Shader.TileMode.CLAMP
                 )
@@ -347,68 +349,78 @@ class ArtEffectProcessor {
     fun process(rawCover: Bitmap): ProcessedArt {
         val palette = Palette.from(rawCover).maximumColorCount(16).generate()
 
-        val rawPrimary = palette.getVibrantColor(
-            palette.getDarkVibrantColor(palette.getDominantColor(0xFF1E293B.toInt()))
-        )
-        val rawSecondary = palette.getDarkVibrantColor(
-            palette.getMutedColor(palette.getDarkMutedColor(0xFF0F172A.toInt()))
-        )
-        val rawAccent = palette.getLightVibrantColor(
-            palette.getVibrantColor(0xFF7DD3FC.toInt())
-        )
+        // Score swatches by chromatic vibrancy x sqrt(population) so dominant cover hues (e.g. hot pink)
+        // win over tiny 1% text logos, while keeping jewel richness on dark/neon covers.
+        val rankedChromatic = palette.swatches
+            .filter { it.hsl[1] >= 0.22f && it.hsl[2] in 0.12f..0.88f }
+            .sortedByDescending { sw ->
+                val popWeight = kotlin.math.sqrt(sw.population.coerceAtLeast(1).toDouble())
+                popWeight * (0.45 + sw.hsl[1] * 1.35)
+            }
 
-        fun enrichJewelGlow(col: Int, maxV: Float): Int {
-            val clamped = clampLuminance(col, maxV = maxV)
+        val rawPrimary = rankedChromatic.firstOrNull()?.rgb
+            ?: palette.getVibrantColor(palette.getDarkVibrantColor(palette.getDominantColor(0xFF1E293B.toInt())))
+        val rawSecondary = rankedChromatic.firstOrNull { sw ->
+            val h1 = FloatArray(3); Color.colorToHSV(rawPrimary, h1)
+            val dh = abs(sw.hsl[0] - h1[0]).let { if (it > 180f) 360f - it else it }
+            dh >= 24f
+        }?.rgb ?: palette.getDarkVibrantColor(palette.getMutedColor(palette.getDarkMutedColor(0xFF0F172A.toInt())))
+        val rawAccent = rankedChromatic.firstOrNull()?.rgb
+            ?: palette.getLightVibrantColor(palette.getVibrantColor(0xFF7DD3FC.toInt()))
+
+        fun enrichJewelGlow(col: Int, maxV: Float, minV: Float): Int {
             val hsv = FloatArray(3)
-            Color.colorToHSV(clamped, hsv)
+            Color.colorToHSV(col, hsv)
             if (hsv[1] > 0.08f) {
-                hsv[1] = hsv[1].coerceAtLeast(0.46f).coerceAtMost(0.92f)
-                hsv[2] = hsv[2].coerceIn(0.22f, maxV)
+                hsv[1] = hsv[1].coerceIn(0.68f, 0.98f)
+                hsv[2] = hsv[2].coerceIn(minV, maxV)
+            } else {
+                hsv[2] = hsv[2].coerceIn(0.24f, maxV * 0.65f)
             }
             return Color.HSVToColor(hsv)
         }
 
-        val primaryGlow = enrichJewelGlow(rawPrimary, maxV = 0.58f)
-        val secondaryGlow = enrichJewelGlow(rawSecondary, maxV = 0.48f)
+        val primaryGlow = enrichJewelGlow(rawPrimary, maxV = 0.86f, minV = 0.42f)
+        val secondaryGlow = enrichJewelGlow(rawSecondary, maxV = 0.74f, minV = 0.34f)
 
-        // Use the album cover's own richest vibrant hue (no hardcoded sky-blue override)
-        val bestRaw = palette.vibrantSwatch?.rgb
+        val bestRaw = rankedChromatic.firstOrNull()?.rgb
+            ?: palette.vibrantSwatch?.rgb
             ?: palette.lightVibrantSwatch?.rgb
-            ?: palette.darkVibrantSwatch?.rgb
             ?: palette.dominantSwatch?.rgb
             ?: rawAccent
         val finalHsv = FloatArray(3)
         Color.colorToHSV(bestRaw, finalHsv)
         if (finalHsv[1] > 0.08f) {
-            finalHsv[1] = finalHsv[1].coerceIn(0.72f, 0.94f)
+            finalHsv[1] = finalHsv[1].coerceIn(0.76f, 0.98f)
         } else {
-            finalHsv[1] = 0.22f // Subtle cool-pearl tint only on pure grayscale covers
+            finalHsv[1] = 0.22f
             finalHsv[0] = 210f
         }
-        finalHsv[2] = finalHsv[2].coerceIn(0.88f, 0.98f)
+        finalHsv[2] = finalHsv[2].coerceIn(0.92f, 1.0f)
         var accentGlow = Color.HSVToColor(finalHsv)
-        // Perceptual luminance floor (keeps pure red/deep blue luminous on dark backdrops without turning white)
         var guard = 0
-        while (ColorUtils.calculateLuminance(accentGlow) < 0.34 && guard < 6) {
+        while (ColorUtils.calculateLuminance(accentGlow) < 0.38 && guard < 6) {
             accentGlow = ColorUtils.blendARGB(accentGlow, Color.WHITE, 0.14f)
             guard++
         }
 
+        val domLum = ColorUtils.calculateLuminance(palette.dominantSwatch?.rgb ?: 0xFF202020.toInt())
+        val isBrightWhiteCover = domLum > 0.62
+
         val targetSlot = pool[poolIdx]
         poolIdx = (poolIdx + 1) % pool.size
 
-        renderBlurredBackdrop(rawCover, targetSlot, primaryGlow, secondaryGlow)
+        renderBlurredBackdrop(rawCover, targetSlot, primaryGlow, secondaryGlow, isBrightWhiteCover)
         val crispCover = scaleSquareCover(rawCover, 720)
 
-        val domHsl = palette.dominantSwatch?.hsl ?: palette.vibrantSwatch?.hsl
+        val domHsl = rankedChromatic.firstOrNull()?.hsl ?: palette.dominantSwatch?.hsl ?: palette.vibrantSwatch?.hsl
         val hue = domHsl?.getOrNull(0) ?: 210f
         val sat = domHsl?.getOrNull(1) ?: 0.35f
-        val lum = domHsl?.getOrNull(2) ?: 0.35f
         val (moodScale, breathSec, regime) = when {
-            sat < 0.18f || lum < 0.18f -> Triple(0.72f, 18.0, 0) // Deep Breathing Halo
-            hue <= 55f || hue >= 330f -> Triple(0.92f, 17.0, 1)  // Aurora Silk Drift
-            sat > 0.50f -> Triple(1.12f, 13.0, 2)                // Binary Orbital Nebula
-            else -> Triple(1.00f, 14.0, 2)
+            sat < 0.14f -> Triple(0.90f, 16.0, 0)                // Deep Breathing Halo (monochrome covers only)
+            hue <= 55f || hue >= 330f -> Triple(1.06f, 15.0, 1)  // Aurora Silk Drift
+            sat > 0.50f -> Triple(1.18f, 12.5, 2)                // Binary Orbital Nebula
+            else -> Triple(1.08f, 13.5, 2)
         }
 
         return ProcessedArt(
@@ -427,40 +439,47 @@ class ArtEffectProcessor {
         src: Bitmap,
         dest: Bitmap,
         primaryGlow: Int,
-        secondaryGlow: Int
+        secondaryGlow: Int,
+        isBrightWhiteCover: Boolean = false
     ) {
         val blurred = gpuBlurToBitmap(src, blurWidth, blurHeight, radius = 68f)
         val canvas = Canvas(dest)
-        canvas.drawColor(0xFF05060A.toInt())
+        canvas.drawColor(0xFF060810.toInt())
 
         if (blurred != null) {
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { alpha = 175 }
+            val satMatrix = ColorMatrix().apply { setSaturation(1.65f) }
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                alpha = 245
+                colorFilter = ColorMatrixColorFilter(satMatrix)
+            }
             canvas.drawBitmap(blurred, null, Rect(0, 0, blurWidth, blurHeight), paint)
             blurred.recycle()
         }
 
         val glowPaint1 = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = RadialGradient(
-                blurWidth * 0.30f, blurHeight * 0.36f, blurWidth * 0.92f,
-                intArrayOf(withAlpha(primaryGlow, 140), Color.TRANSPARENT),
+                blurWidth * 0.28f, blurHeight * 0.34f, blurWidth * 0.96f,
+                intArrayOf(withAlpha(primaryGlow, 175), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
         }
         val glowPaint2 = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = RadialGradient(
-                blurWidth * 0.74f, blurHeight * 0.62f, blurWidth * 0.92f,
-                intArrayOf(withAlpha(secondaryGlow, 130), Color.TRANSPARENT),
+                blurWidth * 0.74f, blurHeight * 0.64f, blurWidth * 0.96f,
+                intArrayOf(withAlpha(secondaryGlow, 160), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, blurWidth.toFloat(), blurHeight.toFloat(), glowPaint1)
         canvas.drawRect(0f, 0f, blurWidth.toFloat(), blurHeight.toFloat(), glowPaint2)
 
+        // Open whisper-light edge framing (0% center dimming on colorful covers; 26% cushion only on pure-white covers)
+        val midShade = if (isBrightWhiteCover) 0x4204050A else 0x00000000
         val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, blurHeight.toFloat(),
-                intArrayOf(0xBB040508.toInt(), 0x28000000, 0x28000000, 0xD4040508.toInt()),
-                floatArrayOf(0f, 0.28f, 0.72f, 1f),
+                intArrayOf(0x38040508, midShade, midShade, 0x48040508),
+                floatArrayOf(0f, 0.24f, 0.76f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
