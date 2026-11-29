@@ -1269,43 +1269,54 @@ class BeatWallService : WallpaperService() {
                     drawSoftOval(sunX, sunY, width * 0.16f, width * 0.16f, bloomRgb or (innerA shl 24))
                 }
 
-                // 3B. Rare high-altitude sunlit airplane contrail (daytime shooting star!)
+                // 3B. Rare high-altitude airplane contrail: covers the FULL path from entry edge -> jet tip,
+                //     then lingers across the entire sky while gently drifting & dissolving in the wind!
                 if (!isStormy && sky.sunAltDeg > 8f) {
-                    val cPeriod = 110.0
+                    val cPeriod = 125.0
                     val cCycle = kotlin.math.floor(timeSec / cPeriod).toLong()
                     val cPhase = timeSec % cPeriod
-                    val cDur = 28.0
-                    if (cPhase < cDur) {
+                    val flyDur = 24.0
+                    val lingerDur = 20.0
+                    if (cPhase < flyDur + lingerDur) {
                         val ch1 = abs(sin(cCycle * 17.31 + 1.1)).toFloat()
                         val ch2 = abs(sin(cCycle * 43.17 + 2.3)).toFloat()
                         val cDir = if (cCycle % 2L == 0L) 1f else -1f
-                        val prog = (cPhase / cDur).toFloat()
-                        val sx0 = if (cDir > 0f) -width * 0.06f else width * 1.06f
-                        val sy0 = height * (0.11f + 0.13f * ch1)
-                        val spanX = width * 1.14f * cDir
+                        val flyProg = (cPhase / flyDur).toFloat().coerceIn(0f, 1f)
+                        val lingerProg = ((cPhase - flyDur) / lingerDur).toFloat().coerceIn(0f, 1f)
+                        val windDriftY = lingerProg * height * 0.012f
+                        val sx0 = if (cDir > 0f) -width * 0.04f else width * 1.04f
+                        val sy0 = height * (0.10f + 0.13f * ch1) + windDriftY
+                        val spanX = width * 1.08f * cDir
                         val spanY = height * (0.04f + 0.05f * ch2) * (if (cCycle % 3L == 0L) -1f else 1f)
-                        val tipX = sx0 + spanX * prog
-                        val tipY = sy0 + spanY * prog
-                        val fadeEnv = sin(prog * PI).toFloat().coerceIn(0f, 1f) * dayFactor
-                        // Soft dissolving older contrail + crisp fresh inner trail
-                        val tailLong = 0.26f
-                        val tailShort = 0.10f
-                        val t1x = tipX - spanX * tailLong
-                        val t1y = tipY - spanY * tailLong
-                        val t2x = tipX - spanX * tailShort
-                        val t2y = tipY - spanY * tailShort
+                        val tipX = sx0 + spanX * flyProg
+                        val tipY = sy0 + spanY * flyProg
+                        val dissolve = (1f - lingerProg * lingerProg).coerceIn(0f, 1f) * dayFactor
+
+                        // Full-path soft outer plume (entry edge -> current jet position, puffs slightly as it lingers)
                         baselinePaint.color = Color.WHITE
-                        baselinePaint.strokeWidth = density * 2.2f
-                        baselinePaint.alpha = (masterAlpha * 0.10f * fadeEnv).toInt().coerceIn(0, 255)
-                        canvas.drawLine(t1x, t1y, tipX, tipY, baselinePaint)
-                        baselinePaint.strokeWidth = density * 0.95f
-                        baselinePaint.alpha = (masterAlpha * 0.26f * fadeEnv).toInt().coerceIn(0, 255)
-                        canvas.drawLine(t2x, t2y, tipX, tipY, baselinePaint)
-                        // Tiny sunlit jet glint at the tip
-                        orbPaint.shader = null
-                        orbPaint.color = Color.WHITE
-                        orbPaint.alpha = (masterAlpha * 0.72f * fadeEnv).toInt().coerceIn(0, 255)
-                        canvas.drawCircle(tipX, tipY, density * 1.25f, orbPaint)
+                        baselinePaint.strokeWidth = density * (2.2f + lingerProg * 3.0f)
+                        baselinePaint.alpha = (masterAlpha * 0.10f * dissolve).toInt().coerceIn(0, 255)
+                        canvas.drawLine(sx0, sy0, tipX, tipY, baselinePaint)
+
+                        // Full-path crisp inner vapor trail (fades smoothly during linger)
+                        baselinePaint.strokeWidth = density * (0.95f + lingerProg * 0.7f)
+                        baselinePaint.alpha = (masterAlpha * 0.24f * dissolve * (1f - lingerProg * 0.45f)).toInt().coerceIn(0, 255)
+                        canvas.drawLine(sx0, sy0, tipX, tipY, baselinePaint)
+
+                        // Brighter freshly-condensed core just behind the jet while flying
+                        if (cPhase < flyDur) {
+                            val freshStart = (flyProg - 0.18f).coerceAtLeast(0f)
+                            val fx = sx0 + spanX * freshStart
+                            val fy = sy0 + spanY * freshStart
+                            baselinePaint.strokeWidth = density * 1.15f
+                            baselinePaint.alpha = (masterAlpha * 0.34f * dayFactor).toInt().coerceIn(0, 255)
+                            canvas.drawLine(fx, fy, tipX, tipY, baselinePaint)
+
+                            orbPaint.shader = null
+                            orbPaint.color = Color.WHITE
+                            orbPaint.alpha = (masterAlpha * 0.80f * dayFactor).toInt().coerceIn(0, 255)
+                            canvas.drawCircle(tipX, tipY, density * 1.30f, orbPaint)
+                        }
                     }
                 }
 
@@ -1403,24 +1414,15 @@ class BeatWallService : WallpaperService() {
                     if (dSun < 1f) nearSunBeam = maxOf(nearSunBeam, 1f - dSun)
                 }
 
-                // 3E. Diagonal crepuscular god-rays fanning gently downward from the Sun
-                val rayStrength = maxOf(nearSunBeam, if (!isStormy && sky.sunAltDeg in 6f..34f) 0.35f else 0f)
+                // 3E. Soft dispersed atmospheric sunlight scatter toward the lower horizon (zero hard straight edges!)
+                val rayStrength = maxOf(nearSunBeam, if (!isStormy && sky.sunAltDeg in 6f..38f) 0.35f else 0f)
                 if (!isStormy && rayStrength > 0.05f && sky.sunAltDeg > 4f) {
-                    val spanY = (horizonY - sunY).coerceAtLeast(height * 0.10f)
-                    orbPaint.shader = null
-                    orbPaint.color = sky.sunColor
-                    for (rIdx in 0 until 3) {
-                        val spread = (rIdx - 1) * width * 0.14f + (sunX - width * 0.5f) * 0.10f
-                        val rayW = width * (0.045f + (rIdx % 2) * 0.025f)
-                        ribbonPath.reset()
-                        ribbonPath.moveTo(sunX - rayW * 0.25f, sunY)
-                        ribbonPath.lineTo(sunX + rayW * 0.25f, sunY)
-                        ribbonPath.lineTo(sunX + spread + rayW * 1.4f, horizonY)
-                        ribbonPath.lineTo(sunX + spread - rayW * 1.4f, horizonY)
-                        ribbonPath.close()
-                        orbPaint.alpha = (masterAlpha * (0.042f - rIdx * 0.006f) * rayStrength * dayFactor).toInt().coerceIn(0, 255)
-                        canvas.drawPath(ribbonPath, orbPaint)
-                    }
+                    val spanY = (horizonY - sunY).coerceAtLeast(height * 0.12f)
+                    val driftX = (sunX - width * 0.5f) * 0.08f
+                    val midA = (masterAlpha * 0.055f * rayStrength * dayFactor).toInt().coerceIn(0, 255)
+                    val lowA = (masterAlpha * 0.048f * rayStrength * dayFactor).toInt().coerceIn(0, 255)
+                    drawSoftOval(sunX + driftX * 0.5f, sunY + spanY * 0.58f, width * 0.26f, spanY * 0.38f, sunRimRgb or (midA shl 24))
+                    drawSoftOval(sunX + driftX, horizonY - spanY * 0.16f, width * 0.38f, spanY * 0.32f, sunRimRgb or (lowA shl 24))
                 }
 
                 // 3F. Aerial-perspective warm-pearl horizon mist (Firewatch atmospheric depth across all 20 worlds)

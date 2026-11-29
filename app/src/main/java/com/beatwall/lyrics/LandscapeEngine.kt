@@ -1528,18 +1528,16 @@ class LandscapeEngine {
                     }
                 }
 
-                // Curved underwater caustic ribbons & 5 sleek swimming fish
-                val cCol = if (isDay) ColorUtils.blendARGB(0xFF5EEAD4.toInt(), lightColor, 0.35f) else sky.moonColor
-                val cA = (masterAlpha * (if (isDay) 0.16f else 0.06f) * lightStrength).toInt().coerceIn(0, 110)
+                // Soft diffused underwater light caustics (no hard wire strokes!) & 5 sleek swimming fish
+                val cRgb = (if (isDay) ColorUtils.blendARGB(0xFF99F6E4.toInt(), lightColor, 0.30f) else sky.moonColor) and 0x00FFFFFF
+                val cA = (masterAlpha * (if (isDay) 0.11f else 0.045f) * lightStrength).toInt().coerceIn(0, 80)
                 if (cA > 2) {
-                    strokePaint.color = (cCol and 0x00FFFFFF) or (cA shl 24); strokePaint.strokeWidth = density * 1.8f
-                    val spd = 0.015 + (steadyWind / 450.0).coerceIn(0.0, 0.025)
-                    for (c in 0 until 5) {
-                        val prog = (((timeSec * spd * windDir) + c * 0.20) % 1.0 + 1.0) % 1.0
-                        val cx = (prog.toFloat() * 1.2f - 0.1f) * width; val cy = height * (0.74f + (c % 3) * 0.065f)
-                        val wave = sin(timeSec * 0.9 + c * 1.4).toFloat() * (height * 0.012f)
-                        dynPath.reset(); dynPath.moveTo(cx - width * 0.14f, cy - wave); dynPath.quadTo(cx, cy + wave, cx + width * 0.14f, cy - wave * 0.6f)
-                        canvas.drawPath(dynPath, strokePaint)
+                    val spd = 0.012 + (steadyWind / 500.0).coerceIn(0.0, 0.020)
+                    for (c in 0 until 4) {
+                        val prog = (((timeSec * spd * windDir) + c * 0.25) % 1.0 + 1.0) % 1.0
+                        val cx = (prog.toFloat() * 1.24f - 0.12f) * width
+                        val cy = height * (0.73f + (c % 3) * 0.068f) + sin(timeSec * 0.7 + c * 1.5).toFloat() * (height * 0.005f)
+                        drawSoftMist(cx, cy, width * 0.15f, height * 0.008f, cRgb or (cA shl 24))
                     }
                 }
                 drawCoveFish(canvas, width, height, density, botW, isDay, timeSec, masterAlpha)
