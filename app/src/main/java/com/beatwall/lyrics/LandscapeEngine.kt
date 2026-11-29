@@ -1406,6 +1406,7 @@ class LandscapeEngine {
                 fillPaint.alpha = masterAlpha; canvas.drawRect(0f, horizonY, width.toFloat(), height.toFloat(), fillPaint); fillPaint.shader = null
                 drawGradientLayer(canvas, reflectPath, horizonY, horizonY + height * 0.16f, ColorUtils.blendARGB(midTone, circ.horizonColor, 0.5f), waterTop, 0f, horizonShiftY, (masterAlpha * 0.38f).toInt())
                 drawWaterShimmer(canvas, width, height, density, horizonY, height * 0.85f, sky, weather, orbX, isDay, windDir, steadyWind, timeSec, masterAlpha)
+                drawLeapingFish(canvas, width, height, density, horizonY + height * 0.04f, horizonY + height * 0.13f, 0.22f, 0.78f, dayOfYear, isDay, lightColor, sky, weather, timeSec, masterAlpha, isKoi = false)
                 val mDrift = (((timeSec * (0.0020 + steadyWind * 0.00014) * windDir) % 1.0 + 1.0) % 1.0).toFloat()
                 drawSoftMist(canvas, (mDrift * 1.2f - 0.1f) * width, horizonY, width * 0.92f, height * 0.034f, mistRgb or ((masterAlpha * (0.15f + fogFactor * 0.28f)).toInt() shl 24))
                 val pineSway = (sin(timeSec * 0.62) * 0.7 + cos(timeSec * 1.38) * 0.3).toFloat() * density * (1.8f + steadyWind * 0.06f) * windDir
@@ -1495,6 +1496,7 @@ class LandscapeEngine {
                 fillPaint.shader = getCachedVerticalGradient(horizonY, height.toFloat(), topW, botW)
                 fillPaint.alpha = masterAlpha; canvas.drawRect(0f, horizonY, width.toFloat(), height.toFloat(), fillPaint); fillPaint.shader = null
                 drawWaterShimmer(canvas, width, height, density, horizonY, height * 0.94f, sky, weather, orbX, isDay, windDir, steadyWind, timeSec, masterAlpha)
+                drawLeapingFish(canvas, width, height, density, horizonY + height * 0.07f, horizonY + height * 0.21f, 0.20f, 0.78f, dayOfYear, isDay, lightColor, sky, weather, timeSec, masterAlpha, isKoi = false)
 
                 // Submerged pale-teal stones visible beneath crystal water
                 val subCol = if (isDay) 0x000A4A52 else 0x0005141C
@@ -1557,6 +1559,7 @@ class LandscapeEngine {
                 fillPaint.shader = getCachedVerticalGradient(horizonY, height.toFloat(), lakeTop, lakeBot)
                 fillPaint.alpha = masterAlpha; canvas.drawRect(0f, horizonY, width.toFloat(), height.toFloat(), fillPaint); fillPaint.shader = null
                 drawWaterShimmer(canvas, width, height, density, horizonY, height * 0.92f, sky, weather, orbX, isDay, windDir, steadyWind, timeSec, masterAlpha)
+                drawLeapingFish(canvas, width, height, density, horizonY + height * 0.08f, horizonY + height * 0.20f, 0.18f, 0.82f, dayOfYear, isDay, lightColor, sky, weather, timeSec, masterAlpha, isKoi = true)
                 // Silky Torii reflection + solid vermilion Torii gate
                 val toriiCol = ColorUtils.blendARGB(0xFFBC3028.toInt(), deepVelvet, if (isDay) 0.12f else 0.55f)
                 drawGradientLayer(canvas, reflectPath, horizonY, horizonY + height * 0.16f, toriiCol, lakeBot, 0f, horizonShiftY, (masterAlpha * 0.28f).toInt())
@@ -1712,6 +1715,7 @@ class LandscapeEngine {
                 fillPaint.shader = getCachedVerticalGradient(horizonY, height.toFloat(), riverTop, riverBot)
                 fillPaint.alpha = masterAlpha; canvas.drawRect(0f, horizonY, width.toFloat(), height.toFloat(), fillPaint); fillPaint.shader = null
                 drawWaterShimmer(canvas, width, height, density, horizonY, height * 0.94f, sky, weather, orbX, isDay, windDir, steadyWind, timeSec, masterAlpha)
+                drawLeapingFish(canvas, width, height, density, horizonY + height * 0.08f, horizonY + height * 0.20f, 0.16f, 0.56f, dayOfYear, isDay, lightColor, sky, weather, timeSec, masterAlpha, isKoi = false)
                 // Gentle horizontal river current ripples across the calm water
                 val ripCol = if (isDay) 0xFFD8F0F2.toInt() else 0xFF7B9AB8.toInt()
                 strokePaint.color = ripCol; strokePaint.strokeWidth = density * 0.95f
@@ -1883,6 +1887,7 @@ class LandscapeEngine {
                 fillPaint.shader = getCachedVerticalGradient(horizonY, height.toFloat(), lochTop, lochBot)
                 fillPaint.alpha = masterAlpha; canvas.drawRect(0f, horizonY, width.toFloat(), height.toFloat(), fillPaint); fillPaint.shader = null
                 drawWaterShimmer(canvas, width, height, density, horizonY, height * 0.92f, sky, weather, orbX, isDay, windDir, steadyWind, timeSec, masterAlpha)
+                drawLeapingFish(canvas, width, height, density, horizonY + height * 0.08f, horizonY + height * 0.19f, 0.14f, 0.54f, dayOfYear, isDay, lightColor, sky, weather, timeSec, masterAlpha, isKoi = false)
                 // Gentle drifting horizontal loch ripples
                 val ripCol = ColorUtils.blendARGB(lightColor, 0xFFDCE6F2.toInt(), if (isDay) 0.45f else 0.18f)
                 strokePaint.color = ripCol; strokePaint.strokeWidth = density * 0.95f
@@ -3728,4 +3733,179 @@ class LandscapeEngine {
         }
     }
 
+
+    /**
+     * Rare, natural leaping fish with parabolic gravity arc, nose-first dive,
+     * sunlit/moonlit apex glint, micro splash droplets & expanding elliptical surface ripples.
+     * Zero per-frame allocations; pauses automatically during thunderstorms.
+     */
+    private fun drawLeapingFish(
+        canvas: Canvas, w: Int, h: Int, density: Float,
+        minY: Float, maxY: Float, minXFrac: Float, maxXFrac: Float,
+        dayOfYear: Int, isDay: Boolean, lightColor: Int,
+        sky: SkySnapshot, weather: WeatherState, timeSec: Double, masterAlpha: Int,
+        isKoi: Boolean
+    ) {
+        if (weather.sky == SkyWeather.THUNDERSTORM || masterAlpha <= 4) return
+
+        // Unpredictable ~31s base cycle with deterministic per-cycle trigger jitter so it never feels robotic
+        val period = 31.0
+        val cycle = kotlin.math.floor(timeSec / period).toLong()
+        val phase = timeSec - cycle * period
+        val cSeed = (cycle.toInt() * 73 + dayOfYear * 17)
+        val startDelay = 4.0 + seedRand(cSeed, 5) * 16.0
+        val t = (phase - startDelay).toFloat()
+        val airDur = 1.05f
+        val rippleDur = 1.55f
+        if (t < 0f || t > airDur + rippleDur) return
+
+        val xFrac = minXFrac + seedRand(cSeed, 11) * (maxXFrac - minXFrac)
+        val yFrac = seedRand(cSeed, 19)
+        val startX = w * xFrac
+        val surfaceY = minY + (maxY - minY) * yFrac
+        val dir = if (seedRand(cSeed, 29) > 0.5f) 1f else -1f
+        val jumpSpanX = w * (0.068f + seedRand(cSeed, 37) * 0.032f) * dir
+        val jumpH = h * (0.024f + seedRand(cSeed, 43) * 0.012f)
+        val endX = startX + jumpSpanX
+
+        val prevFillColor = fillPaint.color
+        val prevFillAlpha = fillPaint.alpha
+        val prevFillShader = fillPaint.shader
+        val prevStrokeColor = strokePaint.color
+        val prevStrokeAlpha = strokePaint.alpha
+        val prevStrokeWidth = strokePaint.strokeWidth
+        val prevStrokeShader = strokePaint.shader
+
+        try {
+            fillPaint.shader = null
+            strokePaint.shader = null
+
+            val rippleCol = if (isDay) ColorUtils.blendARGB(0xFFE0F7FA.toInt(), lightColor, 0.25f) else sky.moonColor
+            strokePaint.color = rippleCol
+
+            // 1. Expanding elliptical surface ripple rings at takeoff (t = 0..rippleDur)
+            if (t in 0f..rippleDur) {
+                val rp = t / rippleDur
+                val rAlpha = (masterAlpha * 0.42f * (1f - rp) * (1f - rp)).toInt().coerceIn(0, 255)
+                if (rAlpha > 2) {
+                    strokePaint.alpha = rAlpha
+                    strokePaint.strokeWidth = density * (1.25f - 0.55f * rp)
+                    val rx1 = density * (4f + rp * 22f)
+                    val ry1 = rx1 * 0.28f
+                    rect.set(startX - rx1, surfaceY - ry1, startX + rx1, surfaceY + ry1)
+                    canvas.drawOval(rect, strokePaint)
+                    if (rp > 0.14f) {
+                        val rp2 = ((rp - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                        strokePaint.alpha = (rAlpha * 0.65f).toInt()
+                        val rx2 = density * (3f + rp2 * 15f)
+                        val ry2 = rx2 * 0.28f
+                        rect.set(startX - rx2, surfaceY - ry2, startX + rx2, surfaceY + ry2)
+                        canvas.drawOval(rect, strokePaint)
+                    }
+                }
+            }
+
+            // 2. Micro splash droplets at takeoff (t = 0..0.48s) and re-entry (t = airDur..airDur+0.52s)
+            fun drawSplashDrops(originX: Float, localT: Float, dur: Float) {
+                if (localT < 0f || localT > dur) return
+                val u = localT / dur
+                val dropA = (masterAlpha * 0.62f * (1f - u)).toInt().coerceIn(0, 255)
+                if (dropA <= 2) return
+                fillPaint.color = rippleCol
+                fillPaint.alpha = dropA
+                for (d in 0 until 4) {
+                    val spread = (d - 1.5f) * density * 5.2f
+                    val dx = originX + spread * u * 1.4f
+                    val peak = density * (7.5f + (d % 2) * 3.5f)
+                    val dy = surfaceY - 4f * peak * u * (1f - u)
+                    canvas.drawCircle(dx, dy, density * (1.15f - 0.5f * u), fillPaint)
+                }
+            }
+            drawSplashDrops(startX, t, 0.48f)
+            drawSplashDrops(endX, t - airDur, 0.52f)
+
+            // 3. Expanding surface ripple rings at re-entry (t = airDur..airDur+rippleDur)
+            val rt = t - airDur
+            if (rt in 0f..rippleDur) {
+                val rp = rt / rippleDur
+                val rAlpha = (masterAlpha * 0.48f * (1f - rp) * (1f - rp)).toInt().coerceIn(0, 255)
+                if (rAlpha > 2) {
+                    strokePaint.alpha = rAlpha
+                    strokePaint.strokeWidth = density * (1.35f - 0.60f * rp)
+                    val rx1 = density * (4f + rp * 25f)
+                    val ry1 = rx1 * 0.28f
+                    rect.set(endX - rx1, surfaceY - ry1, endX + rx1, surfaceY + ry1)
+                    canvas.drawOval(rect, strokePaint)
+                    if (rp > 0.12f) {
+                        val rp2 = ((rp - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                        strokePaint.alpha = (rAlpha * 0.65f).toInt()
+                        val rx2 = density * (3f + rp2 * 16f)
+                        val ry2 = rx2 * 0.28f
+                        rect.set(endX - rx2, surfaceY - ry2, endX + rx2, surfaceY + ry2)
+                        canvas.drawOval(rect, strokePaint)
+                    }
+                }
+            }
+
+            // 4. Airborne fish body along parabolic arc with tangent rotation & sunlit apex glint
+            if (t in 0f..airDur) {
+                val u = t / airDur
+                val fx = startX + jumpSpanX * u
+                val fy = surfaceY - 4f * jumpH * u * (1f - u)
+                val vx = jumpSpanX
+                val vy = -4f * jumpH * (1f - 2f * u)
+                val angleDeg = (kotlin.math.atan2(vy.toDouble(), vx.toDouble()) * 180.0 / PI).toFloat()
+                val airFade = when {
+                    u < 0.08f -> u / 0.08f
+                    u > 0.92f -> (1f - u) / 0.08f
+                    else -> 1f
+                }.coerceIn(0f, 1f)
+                val fishLen = density * (7.2f + yFrac * 2.6f)
+                val fishH = fishLen * 0.30f
+
+                val bodyCol = when {
+                    isKoi && isDay -> ColorUtils.blendARGB(0xFFE86A33.toInt(), lightColor, 0.25f)
+                    isKoi -> ColorUtils.blendARGB(0xFF9A3E24.toInt(), sky.moonColor, 0.30f)
+                    isDay -> ColorUtils.blendARGB(0xFF334E68.toInt(), lightColor, 0.35f)
+                    else -> ColorUtils.blendARGB(0xFF1E3248.toInt(), sky.moonColor, 0.32f)
+                }
+
+                canvas.save()
+                try {
+                    canvas.translate(fx, fy)
+                    canvas.rotate(angleDeg)
+                    dynPath.reset()
+                    dynPath.moveTo(fishLen * 0.55f, 0f)
+                    dynPath.quadTo(fishLen * 0.10f, -fishH, -fishLen * 0.45f, -fishH * 0.22f)
+                    dynPath.lineTo(-fishLen * 0.80f, -fishH * 0.72f)
+                    dynPath.lineTo(-fishLen * 0.64f, 0f)
+                    dynPath.lineTo(-fishLen * 0.80f, fishH * 0.72f)
+                    dynPath.lineTo(-fishLen * 0.45f, fishH * 0.22f)
+                    dynPath.quadTo(fishLen * 0.10f, fishH, fishLen * 0.55f, 0f)
+                    dynPath.close()
+
+                    fillPaint.color = bodyCol
+                    fillPaint.alpha = (masterAlpha * 0.90f * airFade).toInt().coerceIn(0, 255)
+                    canvas.drawPath(dynPath, fillPaint)
+
+                    val apexGlint = sin(u * PI).toFloat().let { it * it }
+                    val glintCol = if (isDay) ColorUtils.blendARGB(Color.WHITE, sky.sunColor, 0.30f) else sky.moonColor
+                    fillPaint.color = glintCol
+                    fillPaint.alpha = (masterAlpha * 0.68f * apexGlint * airFade).toInt().coerceIn(0, 255)
+                    rect.set(-fishLen * 0.22f, -fishH * 0.48f, fishLen * 0.34f, fishH * 0.10f)
+                    canvas.drawOval(rect, fillPaint)
+                } finally {
+                    canvas.restore()
+                }
+            }
+        } finally {
+            fillPaint.color = prevFillColor
+            fillPaint.alpha = prevFillAlpha
+            fillPaint.shader = prevFillShader
+            strokePaint.color = prevStrokeColor
+            strokePaint.alpha = prevStrokeAlpha
+            strokePaint.strokeWidth = prevStrokeWidth
+            strokePaint.shader = prevStrokeShader
+        }
+    }
 }
