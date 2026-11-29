@@ -1537,7 +1537,7 @@ class LandscapeEngine {
                         val prog = (((timeSec * spd * windDir) + c * 0.25) % 1.0 + 1.0) % 1.0
                         val cx = (prog.toFloat() * 1.24f - 0.12f) * width
                         val cy = height * (0.73f + (c % 3) * 0.068f) + sin(timeSec * 0.7 + c * 1.5).toFloat() * (height * 0.005f)
-                        drawSoftMist(cx, cy, width * 0.15f, height * 0.008f, cRgb or (cA shl 24))
+                        drawSoftMist(canvas, cx, cy, width * 0.15f, height * 0.008f, cRgb or (cA shl 24))
                     }
                 }
                 drawCoveFish(canvas, width, height, density, botW, isDay, timeSec, masterAlpha)
