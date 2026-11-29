@@ -1002,25 +1002,48 @@ class BeatWallService : WallpaperService() {
             }
 
             val art = state.processedArt
-            if (art != null) {
-                val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
-                val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
-                drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
-                // Gentle readability scrim so bright silver/peach covers never wash out 2-shade lyrics
-                orbPaint.shader = null
-                orbPaint.color = 0xFF05070D.toInt()
-                orbPaint.alpha = (masterAlpha * 0.30f).toInt().coerceIn(0, 255)
-                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), orbPaint)
+            val accent: Int
+            val primary: Int
+            val secondary: Int
+            val moodScale: Float
+            val physicsRegime: Int
+
+            if (state.isNotebookLm) {
+                // Unified serene 360-deg full-screen color wheel (~5.5 min/cycle, pauses cleanly with audio)
+                // Quantized to 3-deg steps for high shader cache hits & butter-smooth 120 Hz transitions
+                val baseHue = ((state.title.hashCode() and 0x7FFFFFFF) % 360).toFloat()
+                val rawHueA = (baseHue + (studioPhase * 1.1).toFloat()) % 360f
+                val hueA = ((rawHueA / 3f).toInt() * 3f) % 360f
+                val hueB = (hueA + 55f) % 360f
+                val hueC = (hueA + 115f) % 360f
+                nbHslBuf[0] = hueA; nbHslBuf[1] = 0.78f; nbHslBuf[2] = 0.48f
+                primary = ColorUtils.HSLToColor(nbHslBuf)
+                nbHslBuf[0] = hueB; nbHslBuf[1] = 0.84f; nbHslBuf[2] = 0.66f
+                accent = ColorUtils.HSLToColor(nbHslBuf)
+                nbHslBuf[0] = hueC; nbHslBuf[1] = 0.74f; nbHslBuf[2] = 0.36f
+                secondary = ColorUtils.HSLToColor(nbHslBuf)
+                moodScale = 0.92f
+                physicsRegime = 1 // Aurora Silk Drift sweeping the entire screen smoothly (skips heavy static bitmap + scrim!)
+            } else {
+                if (art != null) {
+                    val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
+                    val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
+                    drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
+                    // Gentle readability scrim so bright silver/peach covers never wash out 2-shade lyrics
+                    orbPaint.shader = null
+                    orbPaint.color = 0xFF05070D.toInt()
+                    orbPaint.alpha = (masterAlpha * 0.30f).toInt().coerceIn(0, 255)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), orbPaint)
+                }
+                accent = art?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
+                primary = art?.primaryGlowColor ?: 0xFF38BDF8.toInt()
+                secondary = art?.secondaryGlowColor ?: 0xFF1E293B.toInt()
+                moodScale = art?.moodGlowScale ?: 1.0f
+                physicsRegime = if (isLongFormFocus) 0 else (art?.moodRegime ?: 2)
             }
 
-            val accent = art?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
-            val primary = art?.primaryGlowColor ?: 0xFF38BDF8.toInt()
-            val secondary = art?.secondaryGlowColor ?: 0xFF1E293B.toInt()
-            val moodScale = art?.moodGlowScale ?: 1.0f
-            val physicsRegime = if (isLongFormFocus) 0 else (art?.moodRegime ?: 2)
-
-            val homeAnimFade = (1f - lockBlend).coerceIn(0f, 1f)
-            if (homeAnimFade > 0.02f && (state.isPlaying || proceduralAnimator.isCoasting()) && !isLowBattery) {
+            val homeAnimFade = if (state.isNotebookLm) (1f - lockBlend * 0.45f).coerceIn(0.55f, 1f) else (1f - lockBlend).coerceIn(0f, 1f)
+            if (homeAnimFade > 0.02f && (state.isPlaying || proceduralAnimator.isCoasting() || state.isNotebookLm) && !isLowBattery) {
                 val lyricCalm = if (state.showLyrics && state.lyrics.isNotEmpty()) 0.45f else 0.85f
                 val animScale = moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
@@ -1043,7 +1066,7 @@ class BeatWallService : WallpaperService() {
             drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
 
             if (state.isNotebookLm) {
-                drawNotebookTwoHostStudio(canvas, state, lb, timeSec, masterAlpha)
+                drawNotebookTwoHostStudio(canvas, state, lb, primary, secondary, accent, masterAlpha)
                 return
             }
 
@@ -1520,85 +1543,93 @@ class BeatWallService : WallpaperService() {
             canvas: Canvas,
             state: ActiveTrackState,
             lockBlendVal: Float,
-            timeSec: Double,
+            primaryCol: Int,
+            secondaryCol: Int,
+            accentCol: Int,
             masterAlpha: Int
         ) {
-            // Dual-Host AI Podcast Studio: serene continuous 360-deg color spectrum (~4 min/cycle, pauses cleanly with audio)
-            // Quantized to 4-deg hue steps for zero-allocation 24-slot RadialGradient cache hits at 120 Hz
-            val baseHue = (((state.title.hashCode() and 0x7FFFFFFF) % 360).toFloat())
-            val rawHueA = (baseHue + (studioPhase * 1.5).toFloat()) % 360f
-            val hueA = ((rawHueA / 4f).toInt() * 4f) % 360f
-            val hueB = (hueA + 70f) % 360f
-            nbHslBuf[0] = hueA; nbHslBuf[1] = 0.82f; nbHslBuf[2] = 0.62f
-            val hostACol = ColorUtils.HSLToColor(nbHslBuf)
-            nbHslBuf[0] = hueB; nbHslBuf[1] = 0.80f; nbHslBuf[2] = 0.66f
-            val hostBCol = ColorUtils.HSLToColor(nbHslBuf)
-            val hostARgb = hostACol and 0x00FFFFFF
-            val hostBRgb = hostBCol and 0x00FFFFFF
-
-            val cy = height * (0.50f + (0.56f - 0.50f) * lockBlendVal)
+            // Option 3 Hybrid Centerpiece: Layered Liquid-Silk Acoustic Ribbons + Soft Central Breathing Halo
+            // 100% color-locked to the unified full-screen color wheel; zero blur, zero allocations, 120 Hz butter.
             val cx = width * 0.50f
+            val cy = height * (0.50f + (0.56f - 0.50f) * lockBlendVal)
             val p = studioPhase
+            val liveAmp = (0.28f + 0.72f * eqAmp)
 
-            // Smooth conversational turn-taking between Host A (left-biased) and Host B (right-biased)
-            val turnA = (0.45f + 0.55f * (0.65f * sin(p * 1.45).toFloat() + 0.35f * sin(p * 2.35).toFloat())).coerceIn(0.15f, 1f)
-            val turnB = (0.45f + 0.55f * (0.65f * sin(p * 1.45 + PI).toFloat() + 0.35f * sin(p * 2.35 + 2.0).toFloat())).coerceIn(0.15f, 1f)
-
-            // Soft alternating studio halos behind the active speaking host
-            val sep = width * 0.16f
-            val rA = width * (0.24f + 0.08f * turnA * eqAmp)
-            val rB = width * (0.24f + 0.08f * turnB * eqAmp)
-            val shA = getCachedSoftRadialShader(hostARgb or (((masterAlpha * (0.24f + 0.24f * turnA) * eqAmp).toInt().coerceIn(0, 255)) shl 24))
-            shaderMatrix.reset(); shaderMatrix.setScale(rA, rA * 0.72f); shaderMatrix.postTranslate(cx - sep, cy)
-            shA.setLocalMatrix(shaderMatrix); orbPaint.shader = shA
-            backdropRect.set(cx - sep - rA, cy - rA * 0.72f, cx - sep + rA, cy + rA * 0.72f)
+            // 1. Soft central breathing halo (expands & contracts serenely behind the silk ribbons)
+            val breath = 1.0f + 0.09f * sin(p * 0.95).toFloat()
+            val haloRx = width * 0.42f * breath
+            val haloRy = width * 0.21f * breath
+            val haloA1 = (masterAlpha * 0.24f * liveAmp).toInt().coerceIn(0, 255)
+            val haloSh1 = getCachedSoftRadialShader((primaryCol and 0x00FFFFFF) or (haloA1 shl 24))
+            shaderMatrix.reset(); shaderMatrix.setScale(haloRx, haloRy); shaderMatrix.postTranslate(cx - width * 0.06f, cy)
+            haloSh1.setLocalMatrix(shaderMatrix)
+            orbPaint.shader = haloSh1
+            backdropRect.set(cx - width * 0.06f - haloRx, cy - haloRy, cx - width * 0.06f + haloRx, cy + haloRy)
             canvas.drawOval(backdropRect, orbPaint)
 
-            val shB = getCachedSoftRadialShader(hostBRgb or (((masterAlpha * (0.24f + 0.24f * turnB) * eqAmp).toInt().coerceIn(0, 255)) shl 24))
-            shaderMatrix.reset(); shaderMatrix.setScale(rB, rB * 0.72f); shaderMatrix.postTranslate(cx + sep, cy)
-            shB.setLocalMatrix(shaderMatrix); orbPaint.shader = shB
-            backdropRect.set(cx + sep - rB, cy - rB * 0.72f, cx + sep + rB, cy + rB * 0.72f)
+            val haloA2 = (masterAlpha * 0.20f * liveAmp).toInt().coerceIn(0, 255)
+            val haloSh2 = getCachedSoftRadialShader((accentCol and 0x00FFFFFF) or (haloA2 shl 24))
+            shaderMatrix.reset(); shaderMatrix.setScale(haloRx * 0.82f, haloRy * 0.85f); shaderMatrix.postTranslate(cx + width * 0.07f, cy)
+            haloSh2.setLocalMatrix(shaderMatrix)
+            orbPaint.shader = haloSh2
+            backdropRect.set(cx + width * 0.07f - haloRx * 0.82f, cy - haloRy * 0.85f, cx + width * 0.07f + haloRx * 0.82f, cy + haloRy * 0.85f)
             canvas.drawOval(backdropRect, orbPaint)
             orbPaint.shader = null
 
-            // Two intertwined living voice waveforms (Host A & Host B) crossing cleanly across center
-            val waveW = width * 0.84f
+            // 2. Four overlapping translucent liquid-silk filled acoustic ribbons (Siri / Gemini Live style)
+            val waveW = width * 0.88f
             val startX = cx - waveW * 0.5f
-            val steps = 48
-            for (host in 0..1) {
-                val hCol = if (host == 0) hostACol else hostBCol
-                val hTurn = if (host == 0) turnA else turnB
-                val freq = if (host == 0) 2.6 else 3.2
-                val speed = if (host == 0) 2.8 else -2.3
-                val amp = width * (0.042f + 0.056f * hTurn) * (0.25f + 0.75f * eqAmp)
+            val steps = 44
+            for (layer in 0 until 4) {
+                val lCol = when (layer) {
+                    0 -> secondaryCol
+                    1 -> primaryCol
+                    2 -> accentCol
+                    else -> ColorUtils.blendARGB(accentCol, Color.WHITE, 0.40f)
+                }
+                val freq = 1.65 + layer * 0.42
+                val speed = if (layer % 2 == 0) (1.35 + layer * 0.22) else -(1.20 + layer * 0.20)
+                val phaseOff = layer * 1.45
+                val maxAmp = width * (0.088f - layer * 0.011f) * liveAmp
+                val swell = 0.72f + 0.28f * sin(p * (0.85 + layer * 0.23) + phaseOff).toFloat()
 
+                // Closed tapered silk ribbon: upper contour left->right, lower counter-phase contour right->left
                 ribbonPath.reset()
                 for (s in 0..steps) {
                     val u = s / steps.toFloat()
                     val x = startX + u * waveW
                     val env = sin(u * PI).toFloat().let { it * it }
-                    val yOff = (sin(u * PI * 2.0 * freq + p * speed) * 0.65 +
-                        sin(u * PI * 2.0 * (freq * 1.75) - p * speed * 1.3) * 0.35).toFloat() * amp * env
-                    if (s == 0) ribbonPath.moveTo(x, cy + yOff) else ribbonPath.lineTo(x, cy + yOff)
+                    val topY = cy - (0.35f + 0.65f * (0.5f + 0.5f * sin(u * PI * 2.0 * freq + p * speed + phaseOff).toFloat())) * maxAmp * swell * env
+                    if (s == 0) ribbonPath.moveTo(x, topY) else ribbonPath.lineTo(x, topY)
                 }
-                // Soft glow under-stroke + crisp core voice wave
-                ribbonPaint.color = hCol
-                ribbonPaint.strokeWidth = density * (4.2f + 2.5f * hTurn)
-                ribbonPaint.alpha = (masterAlpha * (0.18f + 0.16f * hTurn)).toInt().coerceIn(0, 255)
-                canvas.drawPath(ribbonPath, ribbonPaint)
+                for (s in steps downTo 0) {
+                    val u = s / steps.toFloat()
+                    val x = startX + u * waveW
+                    val env = sin(u * PI).toFloat().let { it * it }
+                    val botY = cy + (0.35f + 0.65f * (0.5f + 0.5f * sin(u * PI * 2.0 * (freq * 0.85) - p * speed * 0.9 + phaseOff + 1.1).toFloat())) * maxAmp * swell * env
+                    ribbonPath.lineTo(x, botY)
+                }
+                ribbonPath.close()
 
-                ribbonPaint.color = ColorUtils.blendARGB(hCol, Color.WHITE, 0.32f * hTurn)
-                ribbonPaint.strokeWidth = density * (1.8f + 0.9f * hTurn)
-                ribbonPaint.alpha = (masterAlpha * (0.58f + 0.38f * hTurn)).toInt().coerceIn(0, 255)
-                canvas.drawPath(ribbonPath, ribbonPaint)
+                orbPaint.color = lCol
+                orbPaint.alpha = (masterAlpha * (0.14f + layer * 0.038f)).toInt().coerceIn(0, 255)
+                canvas.drawPath(ribbonPath, orbPaint)
             }
 
-            // Subtle speaker turn-indicator dots below the intertwined waves (no duplicate timer!)
-            val dotY = cy + width * 0.135f
-            dotPaint.color = hostACol; dotPaint.alpha = (masterAlpha * (0.35f + 0.65f * turnA)).toInt().coerceIn(0, 255)
-            canvas.drawCircle(cx - density * 9f, dotY, density * (2.6f + 1.4f * turnA), dotPaint)
-            dotPaint.color = hostBCol; dotPaint.alpha = (masterAlpha * (0.35f + 0.65f * turnB)).toInt().coerceIn(0, 255)
-            canvas.drawCircle(cx + density * 9f, dotY, density * (2.6f + 1.4f * turnB), dotPaint)
+            // 3. Single delicate pearl-white luminous core filament gliding smoothly through the heart of the silk
+            val coreAmp = width * 0.026f * liveAmp
+            ribbonPath.reset()
+            for (s in 0..steps) {
+                val u = s / steps.toFloat()
+                val x = startX + u * waveW
+                val env = sin(u * PI).toFloat().let { it * it }
+                val yOff = (sin(u * PI * 3.6 + p * 1.85) * 0.65 + sin(u * PI * 6.2 - p * 1.45) * 0.35).toFloat() * coreAmp * env
+                if (s == 0) ribbonPath.moveTo(x, cy + yOff) else ribbonPath.lineTo(x, cy + yOff)
+            }
+            ribbonPaint.color = ColorUtils.blendARGB(accentCol, Color.WHITE, 0.58f)
+            ribbonPaint.strokeWidth = density * 1.55f
+            ribbonPaint.alpha = (masterAlpha * (0.48f + 0.36f * eqAmp)).toInt().coerceIn(0, 255)
+            canvas.drawPath(ribbonPath, ribbonPaint)
         }
 
         private fun drawInstrumentalStudio(
@@ -1782,8 +1813,44 @@ class BeatWallService : WallpaperService() {
                 clipPath.reset()
                 clipPath.addRoundRect(miniArtRect, radius, radius, Path.Direction.CW)
                 canvas.clipPath(clipPath)
-                bmpPaint.alpha = headerAlpha
-                canvas.drawBitmap(art.coverArt, null, miniArtRect, bmpPaint)
+                if (state.isNotebookLm) {
+                    // Live color-wheel studio emblem matching the full-screen spectrum (never stuck to a static bitmap!)
+                    orbPaint.shader = null
+                    orbPaint.color = ColorUtils.blendARGB(0xFF070B16.toInt(), primary, 0.28f)
+                    orbPaint.alpha = headerAlpha
+                    canvas.drawRect(miniArtRect, orbPaint)
+
+                    val eR = thumbSize * 0.72f
+                    val eSh1 = getCachedSoftRadialShader((primary and 0x00FFFFFF) or (((headerAlpha * 0.65f).toInt()) shl 24))
+                    shaderMatrix.reset(); shaderMatrix.setScale(eR, eR); shaderMatrix.postTranslate(miniArtRect.left + thumbSize * 0.30f, miniArtRect.centerY())
+                    eSh1.setLocalMatrix(shaderMatrix); orbPaint.shader = eSh1
+                    canvas.drawRect(miniArtRect, orbPaint)
+
+                    val eSh2 = getCachedSoftRadialShader((accent and 0x00FFFFFF) or (((headerAlpha * 0.60f).toInt()) shl 24))
+                    shaderMatrix.reset(); shaderMatrix.setScale(eR, eR); shaderMatrix.postTranslate(miniArtRect.right - thumbSize * 0.28f, miniArtRect.centerY())
+                    eSh2.setLocalMatrix(shaderMatrix); orbPaint.shader = eSh2
+                    canvas.drawRect(miniArtRect, orbPaint)
+                    orbPaint.shader = null
+
+                    // Crisp minimalist acoustic wave icon inside the live studio badge
+                    ribbonPath.reset()
+                    val padX = thumbSize * 0.18f
+                    val wSpan = thumbSize - padX * 2f
+                    val midY = miniArtRect.centerY()
+                    for (k in 0..16) {
+                        val u = k / 16f
+                        val ex = miniArtRect.left + padX + u * wSpan
+                        val ey = midY + sin(u * PI * 3.0 + studioPhase * 1.4).toFloat() * (thumbSize * 0.14f) * sin(u * PI).toFloat()
+                        if (k == 0) ribbonPath.moveTo(ex, ey) else ribbonPath.lineTo(ex, ey)
+                    }
+                    ribbonPaint.color = Color.WHITE
+                    ribbonPaint.strokeWidth = density * 2.1f
+                    ribbonPaint.alpha = (headerAlpha * 0.92f).toInt().coerceIn(0, 255)
+                    canvas.drawPath(ribbonPath, ribbonPaint)
+                } else {
+                    bmpPaint.alpha = headerAlpha
+                    canvas.drawBitmap(art.coverArt, null, miniArtRect, bmpPaint)
+                }
                 canvas.restore()
 
                 rimPaint.alpha = (headerAlpha * 0.25f).toInt()
@@ -1856,18 +1923,19 @@ class BeatWallService : WallpaperService() {
             studioTimerPaint.alpha = (headerAlpha * 0.85f).toInt().coerceIn(0, 255)
             canvas.drawText(timeStr, artCenterX, subArtY, studioTimerPaint)
 
-            val noteY = subArtY + width * 0.042f
-            val noteGap = width * 0.036f
-            val noteSymbols = arrayOf("♪", "♫", "♪", "♬")
-            instNotePaint.textSize = width * 0.034f
-            instNotePaint.color = accent
-            for (n in 0 until 4) {
-                val nPhase = studioPhase * 3.6 - n * 0.85
-                val breath = 0.55f + 0.45f * ((sin(nPhase) + 1.0) * 0.5).toFloat()
-                val bounce = -kotlin.math.abs(sin(nPhase)).toFloat() * (width * 0.010f) * eqAmp
-                val nx = artCenterX + (n - 1.5f) * noteGap
-                instNotePaint.alpha = (headerAlpha * (0.35f + 0.65f * breath * eqAmp)).toInt().coerceIn(20, 255)
-                canvas.drawText(noteSymbols[n], nx, noteY + bounce, instNotePaint)
+            if (!state.isNotebookLm) {
+                val noteY = subArtY + width * 0.042f
+                val noteGap = width * 0.036f
+                instNotePaint.textSize = width * 0.034f
+                instNotePaint.color = accent
+                for (n in 0 until 4) {
+                    val nPhase = studioPhase * 3.6 - n * 0.85
+                    val breath = 0.55f + 0.45f * ((sin(nPhase) + 1.0) * 0.5).toFloat()
+                    val bounce = -kotlin.math.abs(sin(nPhase)).toFloat() * (width * 0.010f) * eqAmp
+                    val nx = artCenterX + (n - 1.5f) * noteGap
+                    instNotePaint.alpha = (headerAlpha * (0.35f + 0.65f * breath * eqAmp)).toInt().coerceIn(20, 255)
+                    canvas.drawText(interludeNotes[n], nx, noteY + bounce, instNotePaint)
+                }
             }
         }
 
