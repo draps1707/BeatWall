@@ -1114,7 +1114,7 @@ class BeatWallService : WallpaperService() {
             val sunY = projectAltitudeToY(sky.sunAltDeg, horizonY, lockBlend)
             val moonX = projectAzimuthToX(sky.moonAzDeg)
             val moonY = projectAltitudeToY(sky.moonAltDeg, horizonY, lockBlend)
-            val orbX = if (sky.sunAltDeg > -4f) sunX else moonX
+            val orbX = if (sky.sunAltDeg > -0.5f) sunX else moonX
 
             fun drawSoftOval(cx: Float, cy: Float, rx: Float, ry: Float, colWithAlpha: Int) {
                 val sh = getCachedSoftRadialShader(colWithAlpha)

@@ -726,7 +726,9 @@ class LandscapeEngine {
                 layerPaths[2].moveTo(lx[0], ly[0])
                 for (i in 1 until lx.size) layerPaths[2].lineTo(lx[i], ly[i])
                 layerPaths[2].close()
-                addFeatheryPine(layerPaths[2], wf * 0.07f, baseH - hf * 0.088f, hf * 0.105f, hf * 0.026f, dayOfYear + 311)
+                // Separate dark evergreen pines into layerPaths[3] so they never inherit the pale granite top-clamp gradient!
+                addFeatheryPine(layerPaths[3], wf * 0.07f, baseH - hf * 0.084f, hf * 0.105f, hf * 0.026f, dayOfYear + 311)
+                addFeatheryPine(layerPaths[3], wf * 0.125f, baseH - hf * 0.076f, hf * 0.068f, hf * 0.018f, dayOfYear + 317)
 
                 val rx = floatArrayOf(wf * 0.76f, wf * 0.82f, wf * 0.92f, wf, wf)
                 val ry = floatArrayOf(baseH + 4f, baseH - hf * 0.032f, baseH - hf * 0.058f, baseH - hf * 0.072f, baseH + 12f)
@@ -1241,7 +1243,7 @@ class LandscapeEngine {
         // rather than changing linearly and feeling like a uniform overlay switch.
         val fogRaw = ((4500f - weather.visibilityM) / 4000f).coerceIn(0f, 1f)
         val fogFactor = fogRaw * fogRaw * (3f - 2f * fogRaw)
-        val orbX = if (sky.sunAltDeg > -4f) sunX else moonX
+        val orbX = if (sky.sunAltDeg > -0.5f) sunX else moonX
 
         val deepVelvet = if (isDay) ColorUtils.blendARGB(0xFF0A0D18.toInt(), circ.primary, 0.22f) else 0xFF050612.toInt()
         val midTone = ColorUtils.blendARGB(circ.primary, circ.horizonColor, if (isDay) 0.38f else 0.25f)
@@ -1541,7 +1543,10 @@ class LandscapeEngine {
                     }
                 }
                 drawCoveFish(canvas, width, height, density, botW, isDay, timeSec, masterAlpha)
-                val rockTop = ColorUtils.blendARGB(0xFF64748B.toInt(), lightColor, 0.38f * lightStrength)
+                val rockTop = ColorUtils.blendARGB(midTone, if (isDay) 0xFF475569.toInt() else 0xFF1E293B.toInt(), 0.45f)
+                val pineTop = ColorUtils.blendARGB(deepVelvet, if (isDay) 0xFF134E4A.toInt() else 0xFF0A1926.toInt(), if (isDay) 0.48f else 0.22f)
+                val covePineSway = sin(timeSec * 0.72).toFloat() * density * (1.2f + steadyWind * 0.04f) * windDir
+                drawGradientLayer(canvas, layerPaths[3], horizonY - height * 0.20f, horizonY - height * 0.06f, pineTop, deepVelvet, covePineSway, horizonShiftY, masterAlpha)
                 drawGradientLayer(canvas, layerPaths[2], horizonY - height * 0.10f, horizonY + 18f, rockTop, deepVelvet, 0f, horizonShiftY, masterAlpha)
                 if (isDay) drawBirds(canvas, width, height, density, windDir, timeSec, masterAlpha)
             }
@@ -2289,14 +2294,15 @@ class LandscapeEngine {
         windDir: Float, steadyWind: Float, timeSec: Double, masterAlpha: Int
     ) {
         val seaSpan = (shoreY - horizonY).coerceAtLeast(1f)
-        val orbVis = if (sky.sunAltDeg > -4f) {
-            ((sky.sunAltDeg + 4f) / 4f).coerceIn(0f, 1f)
+        val sunVisible = sky.sunAltDeg > -0.5f
+        val orbVis = if (sunVisible) {
+            ((sky.sunAltDeg + 0.5f) / 3.5f).coerceIn(0f, 1f)
         } else {
-            ((sky.moonAltDeg + 2f) / 4f).coerceIn(0f, 1f)
+            ((sky.moonAltDeg + 1f) / 4f).coerceIn(0f, 1f)
         }
         if (orbVis > 0.02f) {
-            val shimRgb = if (sky.sunAltDeg > -4f) (sky.sunColor and 0x00FFFFFF) else (sky.moonColor and 0x00FFFFFF)
-            val lumBoost = (if (sky.sunAltDeg > -4f) 1.0f else (0.55f + 0.45f * sky.moonIllumination.coerceIn(0f, 1f))) * orbVis
+            val shimRgb = if (sunVisible) (sky.sunColor and 0x00FFFFFF) else (sky.moonColor and 0x00FFFFFF)
+            val lumBoost = (if (sunVisible) 1.0f else (0.55f + 0.45f * sky.moonIllumination.coerceIn(0f, 1f))) * orbVis
             val effectiveWind = max(steadyWind, weather.windGustsKmh * 0.35f).coerceAtLeast(0f)
             val windScale = (0.75f + (effectiveWind / 28f)).coerceIn(0.75f, 1.8f)
             val rainGlintFactor = when (weather.sky) {
