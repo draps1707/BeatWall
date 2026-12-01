@@ -22,8 +22,9 @@ object LrcParser {
         for (rawLine in rawLrc.lines()) {
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) continue
-            OFFSET_TAG_REGEX.matchEntire(trimmed)?.let { om ->
-                offsetMs = (om.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-10_000L, 10_000L)
+            val offsetMatch = OFFSET_TAG_REGEX.matchEntire(trimmed)
+            if (offsetMatch != null) {
+                offsetMs = (offsetMatch.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-10_000L, 10_000L)
                 continue
             }
             if (META_TAG_REGEX.matches(trimmed)) continue
