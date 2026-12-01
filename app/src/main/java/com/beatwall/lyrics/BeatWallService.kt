@@ -359,13 +359,16 @@ class BeatWallService : WallpaperService() {
             textAlign = Paint.Align.LEFT
             letterSpacing = 0.015f
         }
-        private val activeLyricPaint = TextPaint(
+        private fun createLyricTextPaint(): TextPaint = TextPaint(
             Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG
         ).apply {
             color = Color.WHITE
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             isDither = true
         }
+        private var activeLyricPaint = createLyricTextPaint()
+        private var prevLyricPaint = createLyricTextPaint()
+        private val lyricMeasurePaint = createLyricTextPaint()
         private val studioTimerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = 0xCCFFFFFF.toInt()
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -438,6 +441,7 @@ class BeatWallService : WallpaperService() {
             } catch (_: Exception) {
             }
             tracker.removeListener(this)
+            artProcessor.releaseCircadian()
             try {
                 unregisterReceiver(systemReceiver)
             } catch (_: Exception) {
@@ -480,7 +484,8 @@ class BeatWallService : WallpaperService() {
                 )
             }
             val sky = getSkySnapshot(keyguardManager.isKeyguardLocked)
-            val circ = artProcessor.getCircadianTheme(currentDayOfMonth(), currentMinuteOfDay(), sky.sunAltDeg)
+            val (_, effMin) = effectiveTimeMillisAndMinute()
+            val circ = artProcessor.getCircadianTheme(currentDayOfMonth(), effMin, sky.sunAltDeg)
             return WallpaperColors(
                 Color.valueOf(circ.accent),
                 Color.valueOf(circ.primary),
@@ -558,6 +563,9 @@ class BeatWallService : WallpaperService() {
                     if (activeState != null || state != null) {
                         // Preserve original outgoing scene if a rapid second metadata update arrives before dissolve begins
                         if (!isCrossfading || crossfadeProgress > 0.05f) {
+                            val tmpPaint = prevLyricPaint
+                            prevLyricPaint = activeLyricPaint
+                            activeLyricPaint = tmpPaint
                             prevState = activeState
                             prevCenteredLayouts = centeredLayouts
                             prevLyricYCenters = lyricYCenters
@@ -633,8 +641,8 @@ class BeatWallService : WallpaperService() {
             if (textLines.isEmpty()) return width * 0.072f
 
             val refSize = width * 0.075f
-            activeLyricPaint.textSize = refSize
-            val widths = textLines.map { activeLyricPaint.measureText(it.text) }.sorted()
+            lyricMeasurePaint.textSize = refSize
+            val widths = textLines.map { lyricMeasurePaint.measureText(it.text) }.sorted()
             val p75Width = widths[((widths.size - 1) * 0.75f).toInt().coerceIn(0, widths.lastIndex)]
             if (p75Width <= 1f) return width * 0.084f
 
@@ -1126,7 +1134,8 @@ class BeatWallService : WallpaperService() {
             val horizonY = landscapeEngine.horizonY(height, lockBlend)
             val weather = weatherState.sky
             val clarityBoost = landscapeEngine.skyClarityBoost(cachedDayOfYear)
-            val windDir = if (weatherState.windDirDeg in 0f..180f) -1f else 1f
+            val rawWindDir = -sin(Math.toRadians(weatherState.windDirDeg.toDouble())).toFloat()
+            val windDir = if (abs(rawWindDir) < 0.25f) (if (rawWindDir >= 0f) 0.25f else -0.25f) else rawWindDir
 
             val sunX = projectAzimuthToX(sky.sunAzDeg)
             val sunY = projectAltitudeToY(sky.sunAltDeg, horizonY, lockBlend)
@@ -1135,15 +1144,18 @@ class BeatWallService : WallpaperService() {
             val orbX = if (sky.sunAltDeg > -0.5f) sunX else moonX
 
             fun drawSoftOval(cx: Float, cy: Float, rx: Float, ry: Float, colWithAlpha: Int) {
+                if (rx <= 0.5f || ry <= 0.5f) return
                 val sh = getCachedSoftRadialShader(colWithAlpha)
-                shaderMatrix.reset()
-                shaderMatrix.setScale(rx, ry)
-                shaderMatrix.postTranslate(cx, cy)
-                sh.setLocalMatrix(shaderMatrix)
                 orbPaint.shader = sh
-                backdropRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
-                canvas.drawOval(backdropRect, orbPaint)
-                orbPaint.shader = null
+                canvas.save()
+                try {
+                    canvas.translate(cx, cy)
+                    canvas.scale(rx, ry)
+                    canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                } finally {
+                    orbPaint.shader = null
+                    canvas.restore()
+                }
             }
 
             // Clip all sky bodies strictly above the sea horizon
@@ -1343,7 +1355,7 @@ class BeatWallService : WallpaperService() {
                 val cirrusBoost = 0.72f + 0.50f * highMix
                 for (wIdx in 0 until 3) {
                     val wSpeed = (0.0012f + wIdx * 0.00035f) * windFactor * windDir
-                    val wx = ((((0.14f + wIdx * 0.34f + (timeSec * wSpeed).toFloat()) % 1.56f) + 1.56f) % 1.56f - 0.28f) * width
+                    val wx = ((((0.14 + wIdx * 0.34 + timeSec * wSpeed) % 1.56 + 1.56) % 1.56 - 0.28).toFloat()) * width
                     val wy = height * (0.145f + wIdx * 0.052f)
                     val rx = width * (0.24f + (wIdx % 2) * 0.07f)
                     val ry = height * (0.0065f + (wIdx % 2) * 0.0020f)
@@ -1403,7 +1415,7 @@ class BeatWallService : WallpaperService() {
                 // Distant horizon perspective cloudlets (4 tiny soft tufts receding into horizon mist)
                 for (dIdx in 0 until 4) {
                     val dSpeed = (0.0011f + dIdx * 0.00022f) * windFactor * windDir
-                    val dcx = ((((0.08f + dIdx * 0.28f + (timeSec * dSpeed).toFloat()) % 1.32f) + 1.32f) % 1.32f - 0.16f) * width
+                    val dcx = ((((0.08 + dIdx * 0.28 + timeSec * dSpeed) % 1.32 + 1.32) % 1.32 - 0.16).toFloat()) * width
                     val dcy = height * (0.495f + (dIdx % 2) * 0.032f)
                     drawVolumetricCumulus(dcx, dcy, width * (0.095f + (dIdx % 2) * 0.025f), height * 0.014f, 0.24f * cumulusBoost * dayFactor, dIdx + 10)
                 }
@@ -1411,7 +1423,7 @@ class BeatWallService : WallpaperService() {
                 // Mid-sky natural cumulus clouds (3 medium fluffy cotton clouds)
                 for (mIdx in 0 until 3) {
                     val mSpeed = (0.0020f + mIdx * 0.00045f) * windFactor * windDir
-                    val mcx = ((((0.15f + mIdx * 0.36f + (timeSec * mSpeed).toFloat()) % 1.48f) + 1.48f) % 1.48f - 0.24f) * width
+                    val mcx = ((((0.15 + mIdx * 0.36 + timeSec * mSpeed) % 1.48 + 1.48) % 1.48 - 0.24).toFloat()) * width
                     val mcy = height * (0.315f + mIdx * 0.056f)
                     val mw = width * (0.16f + (mIdx % 2) * 0.045f) * (0.88f + 0.24f * lowMix)
                     val mh = height * (0.024f + (mIdx % 2) * 0.006f) * (0.86f + 0.28f * lowMix)
@@ -1423,7 +1435,7 @@ class BeatWallService : WallpaperService() {
                 // Overhead foreground cumulus (2 larger, stately sunlit cotton clouds near the top)
                 for (hIdx in 0 until 2) {
                     val hSpeed = (0.0028f + hIdx * 0.0006f) * windFactor * windDir
-                    val hcx = ((((0.22f + hIdx * 0.56f + (timeSec * hSpeed).toFloat()) % 1.60f) + 1.60f) % 1.60f - 0.30f) * width
+                    val hcx = ((((0.22 + hIdx * 0.56 + timeSec * hSpeed) % 1.60 + 1.60) % 1.60 - 0.30).toFloat()) * width
                     val hcy = height * (0.195f + hIdx * 0.055f)
                     val hw = width * (0.24f + hIdx * 0.05f) * (0.90f + 0.22f * lowMix)
                     val hh = height * (0.036f + hIdx * 0.006f) * (0.88f + 0.25f * lowMix)
@@ -1555,21 +1567,27 @@ class BeatWallService : WallpaperService() {
             val haloRx = width * 0.42f * breath
             val haloRy = width * 0.21f * breath
             val haloA1 = (masterAlpha * 0.24f * liveAmp).toInt().coerceIn(0, 255)
-            val haloSh1 = getCachedSoftRadialShader((primaryCol and 0x00FFFFFF) or (haloA1 shl 24))
-            shaderMatrix.reset(); shaderMatrix.setScale(haloRx, haloRy); shaderMatrix.postTranslate(cx - width * 0.06f, cy)
-            haloSh1.setLocalMatrix(shaderMatrix)
-            orbPaint.shader = haloSh1
-            backdropRect.set(cx - width * 0.06f - haloRx, cy - haloRy, cx - width * 0.06f + haloRx, cy + haloRy)
-            canvas.drawOval(backdropRect, orbPaint)
+            orbPaint.shader = getCachedSoftRadialShader((primaryCol and 0x00FFFFFF) or (haloA1 shl 24))
+            canvas.save()
+            try {
+                canvas.translate(cx - width * 0.06f, cy)
+                canvas.scale(haloRx, haloRy)
+                canvas.drawCircle(0f, 0f, 1f, orbPaint)
+            } finally {
+                canvas.restore()
+            }
 
             val haloA2 = (masterAlpha * 0.20f * liveAmp).toInt().coerceIn(0, 255)
-            val haloSh2 = getCachedSoftRadialShader((accentCol and 0x00FFFFFF) or (haloA2 shl 24))
-            shaderMatrix.reset(); shaderMatrix.setScale(haloRx * 0.82f, haloRy * 0.85f); shaderMatrix.postTranslate(cx + width * 0.07f, cy)
-            haloSh2.setLocalMatrix(shaderMatrix)
-            orbPaint.shader = haloSh2
-            backdropRect.set(cx + width * 0.07f - haloRx * 0.82f, cy - haloRy * 0.85f, cx + width * 0.07f + haloRx * 0.82f, cy + haloRy * 0.85f)
-            canvas.drawOval(backdropRect, orbPaint)
-            orbPaint.shader = null
+            orbPaint.shader = getCachedSoftRadialShader((accentCol and 0x00FFFFFF) or (haloA2 shl 24))
+            canvas.save()
+            try {
+                canvas.translate(cx + width * 0.07f, cy)
+                canvas.scale(haloRx * 0.82f, haloRy * 0.85f)
+                canvas.drawCircle(0f, 0f, 1f, orbPaint)
+            } finally {
+                orbPaint.shader = null
+                canvas.restore()
+            }
 
             // 2. Four overlapping translucent liquid-silk filled acoustic ribbons (Siri / Gemini Live style)
             val waveW = width * 0.88f
@@ -1650,13 +1668,16 @@ class BeatWallService : WallpaperService() {
                 val auraRx = width * 0.44f * auraBreath
                 val auraRy = width * 0.18f * auraBreath
                 val auraAlpha = (masterAlpha * (if (isFocusMode) 0.16f else 0.28f) * eqAmp).toInt().coerceIn(0, 255)
-                val auraSh = getCachedSoftRadialShader((vibrant and 0x00FFFFFF) or (auraAlpha shl 24))
-                shaderMatrix.reset(); shaderMatrix.setScale(auraRx, auraRy); shaderMatrix.postTranslate(cx, cy)
-                auraSh.setLocalMatrix(shaderMatrix)
-                orbPaint.shader = auraSh
-                backdropRect.set(cx - auraRx, cy - auraRy, cx + auraRx, cy + auraRy)
-                canvas.drawOval(backdropRect, orbPaint)
-                orbPaint.shader = null
+                orbPaint.shader = getCachedSoftRadialShader((vibrant and 0x00FFFFFF) or (auraAlpha shl 24))
+                canvas.save()
+                try {
+                    canvas.translate(cx, cy)
+                    canvas.scale(auraRx, auraRy)
+                    canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                } finally {
+                    orbPaint.shader = null
+                    canvas.restore()
+                }
             }
 
             // 2. Two silky background harmonic ribbons weaving behind the spectrum
@@ -1790,19 +1811,19 @@ class BeatWallService : WallpaperService() {
             if (art != null) {
                 miniArtRect.set(leftMargin, headerTop, leftMargin + thumbSize, headerTop + thumbSize)
                 val backColor = (primary and 0x00FFFFFF) or (((headerAlpha * 0.36f).toInt()) shl 24)
-                val backShader = getCachedSoftRadialShader(backColor)
                 val backR = thumbSize * 1.15f
-                shaderMatrix.reset()
-                shaderMatrix.setScale(backR, backR)
-                shaderMatrix.postTranslate(miniArtRect.centerX(), miniArtRect.centerY())
-                backShader.setLocalMatrix(shaderMatrix)
-                backlightPaint.shader = backShader
-                canvas.drawCircle(miniArtRect.centerX(), miniArtRect.centerY(), backR, backlightPaint)
-                backlightPaint.shader = null
+                backlightPaint.shader = getCachedSoftRadialShader(backColor)
+                canvas.save()
+                try {
+                    canvas.translate(miniArtRect.centerX(), miniArtRect.centerY())
+                    canvas.scale(backR, backR)
+                    canvas.drawCircle(0f, 0f, 1f, backlightPaint)
+                } finally {
+                    backlightPaint.shader = null
+                    canvas.restore()
+                }
 
                 val radius = thumbSize * 0.18f
-                shadowPaint.alpha = headerAlpha
-                canvas.drawRoundRect(miniArtRect, radius, radius, shadowPaint)
 
                 canvas.save()
                 clipPath.reset()
@@ -1816,16 +1837,26 @@ class BeatWallService : WallpaperService() {
                     canvas.drawRect(miniArtRect, orbPaint)
 
                     val eR = thumbSize * 0.72f
-                    val eSh1 = getCachedSoftRadialShader((primary and 0x00FFFFFF) or (((headerAlpha * 0.65f).toInt()) shl 24))
-                    shaderMatrix.reset(); shaderMatrix.setScale(eR, eR); shaderMatrix.postTranslate(miniArtRect.left + thumbSize * 0.30f, miniArtRect.centerY())
-                    eSh1.setLocalMatrix(shaderMatrix); orbPaint.shader = eSh1
-                    canvas.drawRect(miniArtRect, orbPaint)
+                    orbPaint.shader = getCachedSoftRadialShader((primary and 0x00FFFFFF) or (((headerAlpha * 0.65f).toInt()) shl 24))
+                    canvas.save()
+                    try {
+                        canvas.translate(miniArtRect.left + thumbSize * 0.30f, miniArtRect.centerY())
+                        canvas.scale(eR, eR)
+                        canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                    } finally {
+                        canvas.restore()
+                    }
 
-                    val eSh2 = getCachedSoftRadialShader((accent and 0x00FFFFFF) or (((headerAlpha * 0.60f).toInt()) shl 24))
-                    shaderMatrix.reset(); shaderMatrix.setScale(eR, eR); shaderMatrix.postTranslate(miniArtRect.right - thumbSize * 0.28f, miniArtRect.centerY())
-                    eSh2.setLocalMatrix(shaderMatrix); orbPaint.shader = eSh2
-                    canvas.drawRect(miniArtRect, orbPaint)
-                    orbPaint.shader = null
+                    orbPaint.shader = getCachedSoftRadialShader((accent and 0x00FFFFFF) or (((headerAlpha * 0.60f).toInt()) shl 24))
+                    canvas.save()
+                    try {
+                        canvas.translate(miniArtRect.right - thumbSize * 0.28f, miniArtRect.centerY())
+                        canvas.scale(eR, eR)
+                        canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                    } finally {
+                        orbPaint.shader = null
+                        canvas.restore()
+                    }
 
                     // Crisp minimalist acoustic wave icon inside the live studio badge
                     ribbonPath.reset()

@@ -50,15 +50,31 @@ class ArtEffectProcessor {
     private val blurHeight = 1560
     private val circWidth = 1080
     private val circHeight = 2340
-    private val pool = arrayOf(
-        Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
-        Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
-        Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16)
-    )
+    // Lazy-allocated pools: BeatWallEngine never allocates the 36 MB blur pool,
+    // and MediaSessionTracker never allocates the 20 MB circadian sky bitmap!
+    private val pool by lazy {
+        arrayOf(
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16)
+        )
+    }
     private var poolIdx = 0
 
-    private val circadianBitmap = Bitmap.createBitmap(circWidth, circHeight, Bitmap.Config.RGBA_F16)
+    private var circadianBitmapBacking: Bitmap? = null
+    private val circadianBitmap: Bitmap
+        get() = circadianBitmapBacking ?: Bitmap.createBitmap(circWidth, circHeight, Bitmap.Config.RGBA_F16)
+            .also { circadianBitmapBacking = it }
     private var cachedCircadianTheme: CircadianTheme? = null
+
+    fun releaseCircadian() {
+        cachedCircadianTheme = null
+        circadianBitmapBacking?.let { bmp ->
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        circadianBitmapBacking = null
+    }
 
     private data class SkyAnchor(val minute: Int, val primary: Int, val secondary: Int, val accent: Int)
 

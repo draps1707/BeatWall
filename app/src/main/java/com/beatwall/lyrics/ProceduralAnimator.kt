@@ -187,12 +187,15 @@ class ProceduralAnimator {
                     .also { cachedColC = qCol; cachedShaderC = it }
             }
         }
-        shaderMatrix.reset()
-        shaderMatrix.setScale(rx, ry)
-        shaderMatrix.postTranslate(cx, cy)
-        sh.setLocalMatrix(shaderMatrix)
+        if (rx <= 0.5f || ry <= 0.5f) return
         paint.shader = sh
-        ovalRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
-        canvas.drawOval(ovalRect, paint)
+        canvas.save()
+        try {
+            canvas.translate(cx, cy)
+            canvas.scale(rx, ry)
+            canvas.drawCircle(0f, 0f, 1f, paint)
+        } finally {
+            canvas.restore()
+        }
     }
 }

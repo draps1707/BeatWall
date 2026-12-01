@@ -86,8 +86,10 @@ class LrcLibClient(context: Context) {
         }
 
         // Tier 4: LRCLIB plainLyrics gentle duration-paced fallback
+        var synthesizedWithUnknownDuration = false
         if (syncedLrc.isNullOrBlank() && !fallbackPlain.isNullOrBlank()) {
             syncedLrc = synthesizeLrcFromPlain(fallbackPlain, durationMs)
+            if (durationMs <= 0L) synthesizedWithUnknownDuration = true
         }
 
         trimCacheIfNeeded()
@@ -99,9 +101,12 @@ class LrcLibClient(context: Context) {
             }
             emptyList()
         } else {
-            cachedFile.writeText(syncedLrc)
             val parsed = LrcParser.parse(syncedLrc, durationMs)
-            memCache.put(memKey, parsed)
+            // Never poison disk cache with guessed 210s timestamps when real durationMs hasn't arrived yet
+            if (!synthesizedWithUnknownDuration) {
+                cachedFile.writeText(syncedLrc)
+                memCache.put(memKey, parsed)
+            }
             parsed
         }
     }

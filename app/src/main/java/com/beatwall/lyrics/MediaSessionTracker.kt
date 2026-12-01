@@ -112,6 +112,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private var artJob: Job? = null
     private var currentTrackKey: String? = null
     private var artLoadedForTrackKey: String? = null
+    private var pendingYouTubeArt: Pair<String, ProcessedArt>? = null
     private var currentArtSignature: String? = null
     private var currentState: ActiveTrackState? = null
     private var sessionsRegistered = false
@@ -408,6 +409,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         currentArtSignature = artSig
         if (isNewTrack) {
             artLoadedForTrackKey = null
+            pendingYouTubeArt = null
         }
 
         val clean = TitleSanitizer.clean(rawTitle, rawArtist)
@@ -453,7 +455,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     title = clean.title,
                     artist = clean.artist,
                     durationMs = durationMs,
-                    processedArt = currentState?.processedArt,
+                    processedArt = pendingYouTubeArt?.takeIf { it.first == trackKey }?.second ?: currentState?.processedArt,
                     lyrics = emptyList(),
                     isPlaying = stateCode == PlaybackState.STATE_PLAYING,
                     showLyrics = false,
@@ -504,7 +506,10 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 artProcessor.process(bmp)
             }
             if (trackKey != currentTrackKey) return@launch
-            if (pkg == youtubePkg && (currentState?.trackKey != trackKey)) return@launch
+            if (pkg == youtubePkg && (currentState?.trackKey != trackKey)) {
+                pendingYouTubeArt = trackKey to processed
+                return@launch
+            }
 
             artLoadedForTrackKey = trackKey
             currentState = (currentState ?: ActiveTrackState(
@@ -548,7 +553,14 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             val center = bmp.getPixel(w / 2, h / 2)
             val cMax = maxOf(Color.red(center), Color.green(center), Color.blue(center))
             val cMin = minOf(Color.red(center), Color.green(center), Color.blue(center))
-            grayCount >= 24 && (cMax - cMin) < 10
+            // Also require uniform dark-grey corners so real B&W album covers (Folklore, 21, Revolver) aren't rejected
+            val c1 = Color.red(bmp.getPixel(w / 10, h / 10))
+            val c2 = Color.red(bmp.getPixel((w * 9) / 10, h / 10))
+            val c3 = Color.red(bmp.getPixel(w / 10, (h * 9) / 10))
+            val c4 = Color.red(bmp.getPixel((w * 9) / 10, (h * 9) / 10))
+            val cornerMax = maxOf(c1, c2, c3, c4)
+            val cornerMin = minOf(c1, c2, c3, c4)
+            grayCount >= 24 && (cMax - cMin) < 10 && cornerMax < 75 && (cornerMax - cornerMin) < 12
         } catch (_: Exception) {
             false
         }
@@ -645,7 +657,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     }
 
     private fun notifyListeners(state: ActiveTrackState?) {
-        listeners.forEach { it.onTrackStateChanged(state) }
+        listeners.toList().forEach { it.onTrackStateChanged(state) }
     }
 
     companion object {

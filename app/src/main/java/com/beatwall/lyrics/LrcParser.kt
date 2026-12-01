@@ -9,6 +9,7 @@ data class LyricLine(
 object LrcParser {
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?]""")
     private val META_TAG_REGEX = Regex("""^\[(?:ti|ar|al|au|length|by|offset|re|ve):.*]$""", RegexOption.IGNORE_CASE)
+    private val OFFSET_TAG_REGEX = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val SYMBOL_ONLY_REGEX = Regex("""^[\s♪♫•·.\-_*~]+$""")
     private const val INTRO_GAP_MS = 3500L
     private const val INTERLUDE_GAP_MS = 10000L
@@ -16,10 +17,16 @@ object LrcParser {
     fun parse(rawLrc: String?, durationMs: Long = 0L): List<LyricLine> {
         if (rawLrc.isNullOrBlank()) return emptyList()
 
+        var offsetMs = 0L
         val parsed = mutableListOf<LyricLine>()
         for (rawLine in rawLrc.lines()) {
             val trimmed = rawLine.trim()
-            if (trimmed.isEmpty() || META_TAG_REGEX.matches(trimmed)) continue
+            if (trimmed.isEmpty()) continue
+            OFFSET_TAG_REGEX.matchEntire(trimmed)?.let { om ->
+                offsetMs = (om.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-10_000L, 10_000L)
+                continue
+            }
+            if (META_TAG_REGEX.matches(trimmed)) continue
 
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) continue
@@ -37,7 +44,7 @@ object LrcParser {
                     2 -> fracStr.toLong() * 10L
                     else -> fracStr.substring(0, 3).toLong()
                 }
-                val timeMs = min * 60_000L + sec * 1_000L + ms
+                val timeMs = (min * 60_000L + sec * 1_000L + ms - offsetMs).coerceAtLeast(0L)
                 parsed.add(
                     LyricLine(
                         timeMs = timeMs,

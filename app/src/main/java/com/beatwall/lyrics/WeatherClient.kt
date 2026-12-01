@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 enum class SkyWeather {
@@ -50,7 +51,7 @@ object WeatherClient {
     private const val CACHE_TTL_MS = 45 * 60 * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var inFlight = false
+    private val inFlight = AtomicBoolean(false)
     @Volatile private var cachedState: WeatherState? = null
     @Volatile private var lastCheckMs = 0L
 
@@ -81,9 +82,9 @@ object WeatherClient {
         val lastLon = prefs.getString(KEY_LON, null)?.toDoubleOrNull() ?: lon
         val moved = abs(lastLat - lat) > 0.15 || abs(lastLon - lon) > 0.15
 
-        if (!inFlight && (moved || (now - lastCheckMs) > CACHE_TTL_MS)) {
-            inFlight = true
+        if ((moved || (now - lastCheckMs) > CACHE_TTL_MS) && inFlight.compareAndSet(false, true)) {
             scope.launch {
+                var conn: HttpURLConnection? = null
                 try {
                     val url = URL(
                         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
@@ -91,7 +92,7 @@ object WeatherClient {
                             "cloud_cover,cloud_cover_low,cloud_cover_high,relative_humidity_2m," +
                             "temperature_2m,visibility,precipitation"
                     )
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                    conn = (url.openConnection() as HttpURLConnection).apply {
                         connectTimeout = 2500
                         readTimeout = 2500
                     }
@@ -132,12 +133,14 @@ object WeatherClient {
                             .putString(KEY_LAT, lat.toString())
                             .putString(KEY_LON, lon.toString())
                             .apply()
+                    } else {
+                        lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
                     }
-                    conn.disconnect()
                 } catch (_: Exception) {
                     lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
                 } finally {
-                    inFlight = false
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                    inFlight.set(false)
                 }
             }
         }
@@ -148,7 +151,7 @@ object WeatherClient {
         return when (code) {
             in 95..99 -> SkyWeather.THUNDERSTORM
             in 51..67, in 80..82 -> SkyWeather.RAIN
-            in 2..3, in 45..48 -> SkyWeather.CLOUDY
+            in 2..3, in 45..48, in 71..77, in 85..86 -> SkyWeather.CLOUDY
             else -> SkyWeather.CLEAR
         }
     }

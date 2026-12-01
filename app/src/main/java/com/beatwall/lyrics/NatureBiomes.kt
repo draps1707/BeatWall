@@ -67,15 +67,18 @@ object NatureBiomes {
      */
     fun getBlendedBiome(dayOfMonth: Int, minuteOfDay: Int): NatureBiome {
         val today = forDay(dayOfMonth)
+        val cal = java.util.Calendar.getInstance()
+        val maxDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
         return when {
             minuteOfDay >= 1430 -> {
-                val nextDay = if (dayOfMonth >= 31) 1 else dayOfMonth + 1
+                val nextDay = if (dayOfMonth >= maxDay) 1 else dayOfMonth + 1
                 val next = forDay(nextDay)
                 val t = ((minuteOfDay - 1430) / 20f).coerceIn(0f, 0.5f)
                 blend(today, next, t)
             }
             minuteOfDay <= 10 -> {
-                val prevDay = if (dayOfMonth <= 1) 31 else dayOfMonth - 1
+                val prevCal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, -1) }
+                val prevDay = prevCal.get(java.util.Calendar.DAY_OF_MONTH)
                 val prev = forDay(prevDay)
                 val t = (0.5f + minuteOfDay / 20f).coerceIn(0.5f, 1f)
                 blend(prev, today, t)

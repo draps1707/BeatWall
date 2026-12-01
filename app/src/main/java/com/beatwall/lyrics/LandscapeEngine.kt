@@ -1058,23 +1058,23 @@ class LandscapeEngine {
                 mistShaderCache[cacheIndex] = it
             }
         }
-        shaderMatrix.reset()
-        shaderMatrix.setScale(rx, ry)
-        shaderMatrix.postTranslate(cx, cy)
-        sh.setLocalMatrix(shaderMatrix)
+        if (rx <= 0.5f || ry <= 0.5f) return
         val previousColor = mistPaint.color
         val previousAlpha = mistPaint.alpha
         val previousStyle = mistPaint.style
         val previousShader = mistPaint.shader
         val previousStrokeWidth = mistPaint.strokeWidth
         val previousStrokeCap = mistPaint.strokeCap
+        canvas.save()
         try {
-            // Mist is a soft filled oval, independent of prior Paint configuration.
+            // Position/scale via Canvas so the cached unit RadialGradient never triggers discardNativeInstance().
             mistPaint.style = Paint.Style.FILL
             mistPaint.shader = sh
-            rect.set(cx - rx, cy - ry, cx + rx, cy + ry)
-            canvas.drawOval(rect, mistPaint)
+            canvas.translate(cx, cy)
+            canvas.scale(rx, ry)
+            canvas.drawCircle(0f, 0f, 1f, mistPaint)
         } finally {
+            canvas.restore()
             // Shared Paint state must not leak into a later landscape layer.
             mistPaint.color = previousColor
             mistPaint.alpha = previousAlpha
@@ -1098,21 +1098,23 @@ class LandscapeEngine {
     }
 
     private fun getCachedVerticalGradient(topY: Float, botY: Float, topCol: Int, botCol: Int): LinearGradient {
+        val qTop = (topY / 4f).roundToInt() * 4f
+        val qBot = (botY / 4f).roundToInt() * 4f
         val cachedTopCol = quantizeShaderColor(topCol)
         val cachedBotCol = quantizeShaderColor(botCol)
         for (i in gradientShaderCache.indices) {
-            if (gradientShaderCache[i] != null && gradientTopYCache[i] == topY &&
-                gradientBottomYCache[i] == botY && gradientTopColorCache[i] == cachedTopCol &&
+            if (gradientShaderCache[i] != null && gradientTopYCache[i] == qTop &&
+                gradientBottomYCache[i] == qBot && gradientTopColorCache[i] == cachedTopCol &&
                 gradientBottomColorCache[i] == cachedBotCol
             ) return gradientShaderCache[i]!!
         }
         val cacheIndex = gradientCacheCursor
         gradientCacheCursor = (gradientCacheCursor + 1) % gradientShaderCache.size
-        return LinearGradient(0f, topY, 0f, botY, intArrayOf(cachedTopCol, cachedBotCol), null, Shader.TileMode.CLAMP)
+        return LinearGradient(0f, qTop, 0f, qBot, intArrayOf(cachedTopCol, cachedBotCol), null, Shader.TileMode.CLAMP)
             .also {
                 gradientShaderCache[cacheIndex] = it
-                gradientTopYCache[cacheIndex] = topY
-                gradientBottomYCache[cacheIndex] = botY
+                gradientTopYCache[cacheIndex] = qTop
+                gradientBottomYCache[cacheIndex] = qBot
                 gradientTopColorCache[cacheIndex] = cachedTopCol
                 gradientBottomColorCache[cacheIndex] = cachedBotCol
             }
