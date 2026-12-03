@@ -18,6 +18,10 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
@@ -62,6 +66,48 @@ class BeatWallService : WallpaperService() {
         private val tracker = MediaSessionTracker.getInstance(applicationContext)
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
+        private val auraEngine = LuminousAuraEngine()
+        private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
+        private var targetPageOffset = 0f
+        private var rawTiltX = 0f
+        private var rawTiltY = 0f
+        private var tiltRegistered = false
+        private var prevChargingState: Boolean? = null
+        private var smoothZoom = 0f
+
+        private val tiltListener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent?) {
+                val vals = event?.values ?: return
+                if (vals.size >= 2) {
+                    rawTiltX = (vals[0] / 9.81f).coerceIn(-1f, 1f)
+                    rawTiltY = ((vals[1] - 4.5f) / 9.81f).coerceIn(-1f, 1f)
+                }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+
+        private fun updateTiltSensor() {
+            val sm = sensorManager ?: return
+            val shouldListen = visible && powerManager.isInteractive &&
+                activeState == null && auraConfig.mode == WallpaperMode.AURA &&
+                auraConfig.tiltShimmer && !isLowBattery
+            if (shouldListen && !tiltRegistered) {
+                val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                    ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                if (sensor != null) {
+                    try {
+                        sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_UI)
+                        tiltRegistered = true
+                    } catch (_: Exception) {}
+                }
+            } else if (!shouldListen && tiltRegistered) {
+                try { sm.unregisterListener(tiltListener) } catch (_: Exception) {}
+                tiltRegistered = false
+                rawTiltX = 0f
+                rawTiltY = 0f
+            }
+        }
         private val choreographer = Choreographer.getInstance()
         private val mainHandler = Handler(Looper.getMainLooper())
         private val proceduralAnimator = ProceduralAnimator()
@@ -148,8 +194,20 @@ class BeatWallService : WallpaperService() {
             return ColorUtils.HSLToColor(lyricHslBuf)
         }
 
-        // Instant live refresh when Quick Settings tile or MainActivity changes world/time
+        // Instant live refresh when Quick Settings tile or MainActivity changes Aura or Biomes settings
         private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (AuraPreferences.isAuraKey(key)) {
+                val prevMode = auraConfig.mode
+                auraConfig = AuraPreferences.load(applicationContext)
+                updateTiltSensor()
+                if (prevMode != auraConfig.mode || key == AuraPreferences.KEY_AURA_PINNED_PALETTE || key == AuraPreferences.KEY_AURA_SHUFFLE_SEED) {
+                    mainHandler.removeCallbacks(deferredColorsRunnable)
+                    mainHandler.postDelayed(deferredColorsRunnable, 900L)
+                }
+                if (visible && surfaceReady && powerManager.isInteractive) {
+                    updateLoopState()
+                }
+            }
             if (key == null || key == "loc_lat" || key == "loc_lon" || key == "loc_city" ||
                 key == "sky_preview_minute" || key == "preview_day_of_year" || key == "weather_ts"
             ) {
@@ -433,6 +491,10 @@ class BeatWallService : WallpaperService() {
 
         override fun onDestroy() {
             stopLoop()
+            if (tiltRegistered) {
+                try { sensorManager?.unregisterListener(tiltListener) } catch (_: Exception) {}
+                tiltRegistered = false
+            }
             mainHandler.removeCallbacks(deferredColorsRunnable)
             mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
             try {
@@ -463,6 +525,14 @@ class BeatWallService : WallpaperService() {
                 isCharging = batteryManager.isCharging
                 isLowBattery = (!isCharging && pct in 0..14) || powerManager.isPowerSaveMode
             }
+            val wasCharging = prevChargingState
+            prevChargingState = isCharging
+            if (wasCharging == false && isCharging && visible && powerManager.isInteractive &&
+                activeState == null && auraConfig.mode == WallpaperMode.AURA && auraConfig.chargingRipple
+            ) {
+                auraEngine.triggerChargingRipple()
+            }
+            updateTiltSensor()
             targetEqAmp = if (activeState?.isPlaying == true && !isLowBattery) 1f else 0f
         }
 
@@ -482,6 +552,9 @@ class BeatWallService : WallpaperService() {
                     Color.valueOf(art.secondaryGlowColor),
                     WallpaperColors.HINT_SUPPORTS_DARK_THEME
                 )
+            }
+            if (auraConfig.mode == WallpaperMode.AURA) {
+                return auraEngine.currentWallpaperColors()
             }
             val sky = getSkySnapshot(keyguardManager.isKeyguardLocked)
             val (_, effMin) = effectiveTimeMillisAndMinute()
@@ -519,11 +592,23 @@ class BeatWallService : WallpaperService() {
             super.onSurfaceDestroyed(holder)
         }
 
+        override fun onOffsetsChanged(
+            xOffset: Float,
+            yOffset: Float,
+            xOffsetStep: Float,
+            yOffsetStep: Float,
+            xPixelOffset: Int,
+            yPixelOffset: Int
+        ) {
+            targetPageOffset = ((xOffset - 0.5f) * 2f).coerceIn(-1f, 1f)
+            if (visible && surfaceReady && powerManager.isInteractive && !frameScheduled) {
+                updateLoopState()
+            }
+        }
+
         override fun onZoomChanged(zoom: Float) {
-            val prevZoomed = wallpaperZoom > 0.08f
             wallpaperZoom = zoom.coerceIn(0f, 1f)
-            val nowZoomed = wallpaperZoom > 0.08f
-            if (prevZoomed != nowZoomed && visible && powerManager.isInteractive) {
+            if (visible && powerManager.isInteractive) {
                 updateLoopState()
             }
         }
@@ -533,6 +618,12 @@ class BeatWallService : WallpaperService() {
             if (visible && powerManager.isInteractive) {
                 wallpaperZoom = 0f
                 val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
+                // Fresh-on-Unlock subtle composition & hue evolution after >90s sleep
+                if (hiddenMs > 90_000L && activeState == null &&
+                    auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
+                ) {
+                    auraEngine.nudgeFreshOnUnlock()
+                }
                 // Keep warm in-memory sky/weather caches on quick unlocks, app switches, shade & drawer toggles
                 if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
                     lastSkyComputeMs = 0L
@@ -543,11 +634,13 @@ class BeatWallService : WallpaperService() {
                     mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
                     mainHandler.postDelayed(deferredSessionRefreshRunnable, 350L)
                 }
+                updateTiltSensor()
                 snapToCurrentPosition()
                 updateLoopState()
             } else {
                 lastHiddenAtMs = SystemClock.elapsedRealtime()
                 mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                updateTiltSensor()
                 stopLoop()
             }
         }
@@ -600,7 +693,14 @@ class BeatWallService : WallpaperService() {
                     crossfadeStartNanos = 0L
                 }
 
+                val hadActive = activeState != null
                 activeState = state
+                if (state?.processedArt != null) {
+                    auraEngine.seedFromMusicArt(state.processedArt)
+                } else if (hadActive && state == null) {
+                    auraEngine.beginSongSoulRelease()
+                }
+                updateTiltSensor()
                 targetLyricsAlpha = if (state?.showLyrics == true && state.lyrics.isNotEmpty()) 1f else 0f
                 targetEqAmp = if (state?.isPlaying == true && !isLowBattery) 1f else 0f
                 if (prevKey == null && state == null) {
@@ -709,11 +809,20 @@ class BeatWallService : WallpaperService() {
 
         private fun needsAnimation(): Boolean {
             if (!visible || !surfaceReady || !powerManager.isInteractive) return false
-            // Pause to 0 fps while One UI blurs/zooms the wallpaper (App Drawer, folders, app open/close)
-            if (wallpaperZoom > 0.08f && !isCrossfading) return false
+            val isAuraIdle = activeState == null && auraConfig.mode == WallpaperMode.AURA
+            if (isAuraIdle) {
+                // Ultra-light GPU shader stays butter-smooth through app/shade zoom gestures,
+                // sleeping only once fully covered (zoom >= 0.98) and settled.
+                if (wallpaperZoom >= 0.98f && smoothZoom >= 0.98f && !isCrossfading) return false
+            } else {
+                // Heavy vector biomes yield GPU budget once launcher zoom crosses 0.18
+                if (wallpaperZoom > 0.18f && !isCrossfading) return false
+            }
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
+            if (abs(wallpaperZoom - smoothZoom) > 0.005f) return true
             if (isCrossfading) return true
+            if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
             if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
@@ -858,6 +967,19 @@ class BeatWallService : WallpaperService() {
                     eqVel = 0f
                 }
 
+                // Smooth launcher zoom interpolation (zero hitch on app launch / shade pull)
+                if (abs(wallpaperZoom - smoothZoom) > 0.002f) {
+                    val zBlend = 1f - kotlin.math.exp(-dtSec * 14f)
+                    smoothZoom += (wallpaperZoom - smoothZoom) * zBlend
+                } else {
+                    smoothZoom = wallpaperZoom
+                }
+
+                // Step Luminous Aura fluid shader when idle or crossfading to/from idle
+                if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null)) {
+                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                }
+
                 // Momentum & friction phase integrators for music physics + NotebookLM studio
                 val stNow = activeState
                 val isFocusNow = stNow != null && stNow.lyrics.isEmpty() &&
@@ -964,6 +1086,10 @@ class BeatWallService : WallpaperService() {
             val timeSec = frameTimeNanos / 1_000_000_000.0
 
             if (state == null) {
+                if (auraConfig.mode == WallpaperMode.AURA) {
+                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
+                    return
+                }
                 val sky = getSkySnapshot(isLock)
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs - lastEnvCacheMs >= 15_000L || lastEnvCacheMs == 0L) {

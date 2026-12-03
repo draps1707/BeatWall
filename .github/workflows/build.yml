@@ -1,4 +1,4 @@
-name: Build BeatWall v11.29 APK
+name: Build BeatWall v12.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v11.29)
+      - name: Build Signed Release APK (v12.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v11.29.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.0.apk
 
-      - name: Upload BeatWall v11.29 Release APK Artifact
+      - name: Upload BeatWall v12.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v11.29-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v11.29.apk"
+          name: BeatWall-v12.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.0.apk"
 
-      - name: Publish GitHub Release v11.29
+      - name: Publish GitHub Release v12.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v11.29
-          name: BeatWall v11.29
-          body: "BeatWall v11.29 — 20 polished 120 Hz LTPO worlds, true 9-line corner-to-corner 2-shade karaoke lyrics, zero-allocation rendering, and One UI Quick Settings tile."
-          files: "**/app/build/outputs/apk/release/BeatWall-v11.29.apk"
+          tag_name: v12.0
+          name: BeatWall v12.0
+          body: "BeatWall v12.0 — Luminous Aura 8K AGSL fluid shader (5 textures + Living Gallery auto-morph, 30 curated palettes + infinite OKLCH harmony, song-soul inheritance, page parallax, tilt shimmer, night OLED comfort, charging ripple), zero-stutter 120 Hz transitions, and all 20 Living Biomes preserved in a separate section."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.0.apk"
           fail_on_unmatched_files: false
