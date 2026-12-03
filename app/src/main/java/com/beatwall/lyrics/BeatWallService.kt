@@ -91,7 +91,7 @@ class BeatWallService : WallpaperService() {
         private fun updateTiltSensor() {
             val sm = sensorManager ?: return
             val shouldListen = visible && powerManager.isInteractive &&
-                activeState == null && (auraConfig.mode == WallpaperMode.AURA || auraConfig.mode == WallpaperMode.COSMIC) &&
+                activeState == null && auraConfig.mode == WallpaperMode.AURA &&
                 auraConfig.tiltShimmer && !isLowBattery
             if (shouldListen && !tiltRegistered) {
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
@@ -1011,10 +1011,6 @@ class BeatWallService : WallpaperService() {
                         auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
                     } else if (auraConfig.mode == WallpaperMode.COSMIC) {
                         cosmicEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
-                        if (cosmicEngine.consumeColorsDirty()) {
-                            mainHandler.removeCallbacks(deferredColorsRunnable)
-                            mainHandler.postDelayed(deferredColorsRunnable, 1200L)
-                        }
                     }
                 }
 
@@ -1103,7 +1099,9 @@ class BeatWallService : WallpaperService() {
                     val switchingTracks = prevState != null && activeState != null && prevState?.trackKey != activeState?.trackKey
                     val prevHeaderAlpha = if (switchingTracks) (1f - (t / 0.42f)).coerceIn(0f, 1f) else (1f - eased)
                     val nextHeaderAlpha = if (switchingTracks) ((t - 0.50f) / 0.50f).coerceIn(0f, 1f) else eased
-                    drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
+                    val cosmicMusicFade = auraConfig.mode == WallpaperMode.COSMIC && ((prevState == null) != (activeState == null))
+                    val prevBgAlpha = if (cosmicMusicFade) 1f else (1f - eased)
+                    drawState(canvas, prevState, isLock, prevBgAlpha, frameTimeNanos, prevHeaderAlpha)
                     drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
                 } else {
                     drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)

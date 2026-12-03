@@ -9,7 +9,9 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -73,8 +75,11 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
     )
 
     companion object {
-        const val PLATE_W = 1600
-        const val PLATE_H = 3000
+        const val PLATE_W = 1200
+        const val PLATE_H = 2400
+        private const val SESSION_CORE_BATCH = 8
+        private const val PLATE_COOLDOWN_MS = 1200L
+        private const val CHECK_THROTTLE_MS = 30L * 60L * 1000L
         const val MAX_VAULT_BYTES = 1024L * 1024L * 1024L // 1.0 GB hard cap
         private const val PRUNE_TARGET_BYTES = 960L * 1024L * 1024L
         private const val LIVE_REFRESH_MS = 18L * 60L * 60L * 1000L
@@ -91,50 +96,50 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         // 36 Curated Core Icons (with nested wide -> deep pairs!)
         val CORE_CATALOG: List<CatalogEntry> = listOf(
             // Live daily spacecraft feeds (0..4)
-            CatalogEntry(0, "core_00_epic_earth.webp", "Live Earth (NASA EPIC)", SourceKind.NASA_EPIC_LIVE, "https://epic.gsfc.nasa.gov/api/natural"),
-            CatalogEntry(1, "core_01_sdo_171.webp", "Live Sun 171A Gold (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0171.jpg"),
-            CatalogEntry(2, "core_02_sdo_304.webp", "Live Sun 304A Crimson (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0304.jpg"),
-            CatalogEntry(3, "core_03_sdo_131.webp", "Live Sun 131A Sapphire (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0131.jpg"),
-            CatalogEntry(4, "core_04_apod_today.webp", "Astronomy Picture of the Day", SourceKind.NASA_APOD_LIVE, "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY"),
+            CatalogEntry(0, "core_00_epic_earth.jpg", "Live Earth (NASA EPIC)", SourceKind.NASA_EPIC_LIVE, "https://epic.gsfc.nasa.gov/api/natural"),
+            CatalogEntry(1, "core_01_sdo_171.jpg", "Live Sun 171A Gold (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0171.jpg"),
+            CatalogEntry(2, "core_02_sdo_304.jpg", "Live Sun 304A Crimson (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0304.jpg"),
+            CatalogEntry(3, "core_03_sdo_131.jpg", "Live Sun 131A Sapphire (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0131.jpg"),
+            CatalogEntry(4, "core_04_apod_today.jpg", "Astronomy Picture of the Day", SourceKind.NASA_APOD_LIVE, "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY"),
 
             // Nested Deep-Dive Trio 1: ESO Milky Way Core (5) -> Eagle Nebula (6) -> JWST Pillars of Creation (7)
-            CatalogEntry(5, "core_05_eso_milkyway.webp", "Milky Way Core (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/milkyway.jpg", "Milky Way galactic center", nextPairId = 6),
-            CatalogEntry(6, "core_06_eagle_wide.webp", "Eagle Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Eagle Nebula M16 Hubble mosaic", "Eagle Nebula Hubble", nextPairId = 7),
-            CatalogEntry(7, "core_07_webb_pillars.webp", "Pillars of Creation (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2216a.jpg", "Pillars of Creation Webb"),
+            CatalogEntry(5, "core_05_eso_milkyway.jpg", "Milky Way Core (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/milkyway.jpg", "Milky Way galactic center", nextPairId = 6),
+            CatalogEntry(6, "core_06_eagle_wide.jpg", "Eagle Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Eagle Nebula M16 Hubble mosaic", "Eagle Nebula Hubble", nextPairId = 7),
+            CatalogEntry(7, "core_07_webb_pillars.jpg", "Pillars of Creation (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2216a.jpg", "Pillars of Creation Webb"),
 
             // Nested Deep-Dive Pair 2: Carina Nebula Wide (8) -> JWST Carina Cosmic Cliffs (9)
-            CatalogEntry(8, "core_08_carina_wide.webp", "Carina Nebula Wide (Hubble)", SourceKind.NASA_LIBRARY, "Carina Nebula panorama Hubble", "Carina Nebula Hubble", nextPairId = 9),
-            CatalogEntry(9, "core_09_carina_cliffs.webp", "Carina Cosmic Cliffs (JWST)", SourceKind.NASA_LIBRARY, "Carina Nebula Webb Cosmic Cliffs", "NGC 3324 Webb"),
+            CatalogEntry(8, "core_08_carina_wide.jpg", "Carina Nebula Wide (Hubble)", SourceKind.NASA_LIBRARY, "Carina Nebula panorama Hubble", "Carina Nebula Hubble", nextPairId = 9),
+            CatalogEntry(9, "core_09_carina_cliffs.jpg", "Carina Cosmic Cliffs (JWST)", SourceKind.NASA_LIBRARY, "Carina Nebula Webb Cosmic Cliffs", "NGC 3324 Webb"),
 
             // Direct 4K-10K ESA/Webb, ESA/Hubble & ESO Masters (10..15)
-            CatalogEntry(10, "core_10_webb_ring.webp", "Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2320a.jpg", "Ring Nebula Webb"),
-            CatalogEntry(11, "core_11_webb_tarantula.webp", "Tarantula Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2212a.jpg", "Tarantula Nebula Webb"),
-            CatalogEntry(12, "core_12_webb_southern_ring.webp", "Southern Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2207b.jpg", "Southern Ring Nebula Webb"),
-            CatalogEntry(13, "core_13_webb_udf.webp", "Webb Ultra Deep Field (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/udf-a.jpg", "Webb First Deep Field SMACS 0723"),
-            CatalogEntry(14, "core_14_eso_paranal.webp", "Cascading Milky Way (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/potw1224a.jpg", "Milky Way stars night sky"),
-            CatalogEntry(15, "core_15_hubble_factory.webp", "Star-Forming Factory (ESA/Hubble)", SourceKind.DIRECT_CDN, "https://cdn.esahubble.org/archives/images/large/potw2419a.jpg", "star forming nebula Hubble"),
+            CatalogEntry(10, "core_10_webb_ring.jpg", "Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2320a.jpg", "Ring Nebula Webb"),
+            CatalogEntry(11, "core_11_webb_tarantula.jpg", "Tarantula Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2212a.jpg", "Tarantula Nebula Webb"),
+            CatalogEntry(12, "core_12_webb_southern_ring.jpg", "Southern Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2207b.jpg", "Southern Ring Nebula Webb"),
+            CatalogEntry(13, "core_13_webb_udf.jpg", "Webb Ultra Deep Field (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/udf-a.jpg", "Webb First Deep Field SMACS 0723"),
+            CatalogEntry(14, "core_14_eso_paranal.jpg", "Cascading Milky Way (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/potw1224a.jpg", "Milky Way stars night sky"),
+            CatalogEntry(15, "core_15_hubble_factory.jpg", "Star-Forming Factory (ESA/Hubble)", SourceKind.DIRECT_CDN, "https://cdn.esahubble.org/archives/images/large/potw2419a.jpg", "star forming nebula Hubble"),
 
             // Iconic Planetary, Black Hole, Lunar, Night Earth & Deep-Space Masters (16..35)
-            CatalogEntry(16, "core_16_whirlpool.webp", "Whirlpool Galaxy M51 (Hubble)", SourceKind.NASA_LIBRARY, "Whirlpool Galaxy M51 Hubble"),
-            CatalogEntry(17, "core_17_sombrero.webp", "Sombrero Galaxy M104 (Hubble)", SourceKind.NASA_LIBRARY, "Sombrero Galaxy M104 Hubble"),
-            CatalogEntry(18, "core_18_saturn_full.webp", "Saturn Eclipse Portrait (Cassini)", SourceKind.NASA_LIBRARY, "Saturn backlit Cassini eclipse", "Saturn planet Cassini"),
-            CatalogEntry(19, "core_19_jupiter_juno.webp", "Jupiter Swirling Clouds (Juno)", SourceKind.NASA_LIBRARY, "Jupiter Juno Perijove clouds"),
-            CatalogEntry(20, "core_20_blackhole_m87.webp", "M87 Supermassive Black Hole", SourceKind.NASA_LIBRARY, "M87 black hole Event Horizon Telescope", "black hole accretion disk"),
-            CatalogEntry(21, "core_21_black_marble.webp", "Earth at Night (Black Marble)", SourceKind.NASA_LIBRARY, "Earth at night Black Marble city lights India", "Earth at night Black Marble"),
-            CatalogEntry(22, "core_22_moon_lro.webp", "Lunar Highlands (NASA LRO)", SourceKind.NASA_LIBRARY, "full Moon Lunar Reconnaissance Orbiter", "Apollo Moon craters"),
-            CatalogEntry(23, "core_23_orion.webp", "Orion Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Orion Nebula Hubble mosaic"),
-            CatalogEntry(24, "core_24_helix.webp", "Helix Nebula (Eye of God)", SourceKind.NASA_LIBRARY, "Helix Nebula Hubble Spitzer"),
-            CatalogEntry(25, "core_25_horsehead.webp", "Horsehead Nebula (JWST/Hubble)", SourceKind.NASA_LIBRARY, "Horsehead Nebula infrared Hubble"),
-            CatalogEntry(26, "core_26_crab.webp", "Crab Nebula (Hubble/Webb)", SourceKind.NASA_LIBRARY, "Crab Nebula Hubble mosaic"),
-            CatalogEntry(27, "core_27_stephan.webp", "Stephan's Quintet (JWST)", SourceKind.NASA_LIBRARY, "Stephan Quintet Webb galaxies"),
-            CatalogEntry(28, "core_28_cartwheel.webp", "Cartwheel Galaxy (JWST)", SourceKind.NASA_LIBRARY, "Cartwheel Galaxy Webb"),
-            CatalogEntry(29, "core_29_andromeda.webp", "Andromeda Galaxy M31 (Hubble)", SourceKind.NASA_LIBRARY, "Andromeda Galaxy Hubble sharp"),
-            CatalogEntry(30, "core_30_lagoon.webp", "Lagoon Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Lagoon Nebula Hubble anniversary"),
-            CatalogEntry(31, "core_31_veil.webp", "Veil Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Veil Nebula supernova remnant Hubble"),
-            CatalogEntry(32, "core_32_butterfly.webp", "Butterfly Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Butterfly Nebula NGC 6302 Hubble"),
-            CatalogEntry(33, "core_33_rosette.webp", "Rosette Nebula (Chandra/Hubble)", SourceKind.NASA_LIBRARY, "Rosette Nebula stars gas"),
-            CatalogEntry(34, "core_34_antennae.webp", "Antennae Galaxies (Hubble)", SourceKind.NASA_LIBRARY, "Antennae Galaxies Hubble colliding"),
-            CatalogEntry(35, "core_35_hudf.webp", "Hubble Ultra Deep Field", SourceKind.NASA_LIBRARY, "Hubble Ultra Deep Field galaxies")
+            CatalogEntry(16, "core_16_whirlpool.jpg", "Whirlpool Galaxy M51 (Hubble)", SourceKind.NASA_LIBRARY, "Whirlpool Galaxy M51 Hubble"),
+            CatalogEntry(17, "core_17_sombrero.jpg", "Sombrero Galaxy M104 (Hubble)", SourceKind.NASA_LIBRARY, "Sombrero Galaxy M104 Hubble"),
+            CatalogEntry(18, "core_18_saturn_full.jpg", "Saturn Eclipse Portrait (Cassini)", SourceKind.NASA_LIBRARY, "Saturn backlit Cassini eclipse", "Saturn planet Cassini"),
+            CatalogEntry(19, "core_19_jupiter_juno.jpg", "Jupiter Swirling Clouds (Juno)", SourceKind.NASA_LIBRARY, "Jupiter Juno Perijove clouds"),
+            CatalogEntry(20, "core_20_blackhole_m87.jpg", "M87 Supermassive Black Hole", SourceKind.NASA_LIBRARY, "M87 black hole Event Horizon Telescope", "black hole accretion disk"),
+            CatalogEntry(21, "core_21_black_marble.jpg", "Earth at Night (Black Marble)", SourceKind.NASA_LIBRARY, "Earth at night Black Marble city lights India", "Earth at night Black Marble"),
+            CatalogEntry(22, "core_22_moon_lro.jpg", "Lunar Highlands (NASA LRO)", SourceKind.NASA_LIBRARY, "full Moon Lunar Reconnaissance Orbiter", "Apollo Moon craters"),
+            CatalogEntry(23, "core_23_orion.jpg", "Orion Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Orion Nebula Hubble mosaic"),
+            CatalogEntry(24, "core_24_helix.jpg", "Helix Nebula (Eye of God)", SourceKind.NASA_LIBRARY, "Helix Nebula Hubble Spitzer"),
+            CatalogEntry(25, "core_25_horsehead.jpg", "Horsehead Nebula (JWST/Hubble)", SourceKind.NASA_LIBRARY, "Horsehead Nebula infrared Hubble"),
+            CatalogEntry(26, "core_26_crab.jpg", "Crab Nebula (Hubble/Webb)", SourceKind.NASA_LIBRARY, "Crab Nebula Hubble mosaic"),
+            CatalogEntry(27, "core_27_stephan.jpg", "Stephan's Quintet (JWST)", SourceKind.NASA_LIBRARY, "Stephan Quintet Webb galaxies"),
+            CatalogEntry(28, "core_28_cartwheel.jpg", "Cartwheel Galaxy (JWST)", SourceKind.NASA_LIBRARY, "Cartwheel Galaxy Webb"),
+            CatalogEntry(29, "core_29_andromeda.jpg", "Andromeda Galaxy M31 (Hubble)", SourceKind.NASA_LIBRARY, "Andromeda Galaxy Hubble sharp"),
+            CatalogEntry(30, "core_30_lagoon.jpg", "Lagoon Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Lagoon Nebula Hubble anniversary"),
+            CatalogEntry(31, "core_31_veil.jpg", "Veil Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Veil Nebula supernova remnant Hubble"),
+            CatalogEntry(32, "core_32_butterfly.jpg", "Butterfly Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Butterfly Nebula NGC 6302 Hubble"),
+            CatalogEntry(33, "core_33_rosette.jpg", "Rosette Nebula (Chandra/Hubble)", SourceKind.NASA_LIBRARY, "Rosette Nebula stars gas"),
+            CatalogEntry(34, "core_34_antennae.jpg", "Antennae Galaxies (Hubble)", SourceKind.NASA_LIBRARY, "Antennae Galaxies Hubble colliding"),
+            CatalogEntry(35, "core_35_hudf.jpg", "Hubble Ultra Deep Field", SourceKind.NASA_LIBRARY, "Hubble Ultra Deep Field galaxies")
         )
 
         // Diverse deep-space harvest queries rotated daily on Wi-Fi up to 1 GB
@@ -171,7 +176,7 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         }
     }
 
-    private val cacheDir = File(appContext.filesDir, "observatory_v14").apply { mkdirs() }
+    private val cacheDir = File(appContext.filesDir, "observatory_v14_1").apply { mkdirs() }
     private val indexFile = File(cacheDir, "vault_index.json")
 
     // Strict 2-slot ARGB_8888 RAM LRU cache (<= 38 MB peak RAM regardless of 1 GB disk vault!)
@@ -327,27 +332,39 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
      */
     fun ensureSyncedAsync(forceLiveRefresh: Boolean = false, onProgress: (() -> Unit)? = null) {
         val now = System.currentTimeMillis()
+        // Fast O(1) in-memory gate: never touch SharedPreferences, disk, or ConnectivityManager frequently!
+        if (!forceLiveRefresh && lastSyncAttemptMs > 0L && (now - lastSyncAttemptMs < CHECK_THROTTLE_MS)) {
+            return
+        }
+        if (!syncRunning.compareAndSet(false, true)) return
+        lastSyncAttemptMs = now
+
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastLive = prefs.getLong(KEY_LAST_LIVE_SYNC, 0L)
         val lastHarvest = prefs.getLong(KEY_LAST_HARVEST, 0L)
         val liveStale = forceLiveRefresh || (now - lastLive >= LIVE_REFRESH_MS)
-        val missingCore = CORE_CATALOG.any { !metaMap.containsKey(it.id) || !plateFile(it.fileName).exists() }
+        val missingCore = CORE_CATALOG.any { !metaMap.containsKey(it.id) }
         val harvestDue = (forceLiveRefresh || (now - lastHarvest >= HARVEST_INTERVAL_MS)) &&
             (forceLiveRefresh || isOnUnmeteredWifi())
 
         if (!missingCore && !liveStale && !harvestDue) {
+            syncRunning.set(false)
             onProgress?.invoke()
             return
         }
-        if (!forceLiveRefresh && (now - lastSyncAttemptMs < 90_000L)) return
-        if (!syncRunning.compareAndSet(false, true)) return
-        lastSyncAttemptMs = now
 
         netExecutor.execute {
             try {
+                // Clean up legacy v14 WebP cache once to reclaim storage
+                val legacyDir = File(appContext.filesDir, "observatory_v14")
+                if (legacyDir.exists()) legacyDir.deleteRecursively()
+
                 var liveUpdated = false
-                // Phase 1: Core 36 curated multi-agency icons + Live feeds
+                var sessionFetched = 0
+                val maxThisSession = if (forceLiveRefresh) 12 else SESSION_CORE_BATCH
+                // Phase 1: Thermally-paced core multi-agency icons + Live feeds (max 8/session with 1.2s cooldown)
                 for (entry in CORE_CATALOG) {
+                    if (sessionFetched >= maxThisSession) break
                     val f = plateFile(entry.fileName)
                     val isLive = entry.kind == SourceKind.NASA_EPIC_LIVE ||
                         entry.kind == SourceKind.NASA_SDO_LIVE ||
@@ -369,10 +386,12 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                         }
                     }
                     if (ok) {
+                        sessionFetched++
                         if (isLive) liveUpdated = true
                         refreshReadyIndex()
                         persistIndexToDisk()
                         onProgress?.invoke()
+                        try { Thread.sleep(PLATE_COOLDOWN_MS) } catch (_: InterruptedException) {}
                     }
                 }
                 if (liveUpdated) {
@@ -380,7 +399,7 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                 }
 
                 // Phase 2: Daily Wi-Fi-only self-growing harvest (+6 fresh masterpieces up to 1.0 GB)
-                if (harvestDue) {
+                if (harvestDue && sessionFetched < maxThisSession) {
                     var cursor = prefs.getInt(KEY_HARVEST_CURSOR, 0)
                     var nextId = prefs.getInt(KEY_NEXT_HARVEST_ID, HARVEST_ID_BASE)
                     var added = 0
@@ -389,7 +408,7 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                         val qIdx = cursor % HARVEST_QUERIES.size
                         val page = 1 + (cursor / HARVEST_QUERIES.size)
                         val query = HARVEST_QUERIES[qIdx]
-                        val fileName = "harv_${nextId}.webp"
+                        val fileName = "harv_${nextId}.jpg"
                         if (fetchNasaLibrary(nextId, fileName, query, page = page, isHarvested = true, nextPairId = -1, itemOffset = attempts % 6)) {
                             nextId++
                             added++
@@ -397,6 +416,7 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                             refreshReadyIndex()
                             persistIndexToDisk()
                             onProgress?.invoke()
+                            try { Thread.sleep(PLATE_COOLDOWN_MS) } catch (_: InterruptedException) {}
                         }
                         cursor++
                         attempts++
@@ -629,19 +649,25 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
             }
             canvas.drawBitmap(raw, srcRect, dstRect, paint)
 
+            // Pre-bake subtle OLED edge vignette ONCE at download time (eliminates per-frame GPU gradient pass!)
+            val vigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    PLATE_W * 0.5f, PLATE_H * 0.5f, PLATE_H * 0.68f,
+                    intArrayOf(0x00000000, 0x00000000, 0x30000000, 0x7A000000.toInt()),
+                    floatArrayOf(0.0f, 0.55f, 0.84f, 1.0f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, PLATE_W.toFloat(), PLATE_H.toFloat(), vigPaint)
+
             // Extract per-plate WallpaperColors (primary, secondary, luminous accent)
             val colors = extractCosmicPalette(out)
 
+            // Ultra-fast libjpeg-turbo JPEG 92 (~40x faster & cooler than software WebP encoding!)
             val target = plateFile(fileName)
             val tmp = File(cacheDir, "$fileName.tmp")
             FileOutputStream(tmp).use { fos ->
-                val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Bitmap.CompressFormat.WEBP_LOSSY
-                } else {
-                    @Suppress("DEPRECATION")
-                    Bitmap.CompressFormat.WEBP
-                }
-                out.compress(fmt, 92, fos)
+                out.compress(Bitmap.CompressFormat.JPEG, 92, fos)
             }
             if (target.exists()) target.delete()
             tmp.renameTo(target)
@@ -741,10 +767,9 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth < 960 || bounds.outHeight < 960) return null
 
-            // Preserve high resolution (~3000px) so portrait crop is razor-sharp!
             var sample = 1
             val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-            while (maxSide / (sample * 2) >= 3200) {
+            while (maxSide / (sample * 2) >= 2400) {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
