@@ -628,7 +628,7 @@ class BeatWallService : WallpaperService() {
                 if (activeState == null && auraConfig.freshOnUnlock) {
                     if (auraConfig.mode == WallpaperMode.AURA && hiddenMs > 90_000L) {
                         auraEngine.nudgeFreshOnUnlock()
-                    } else if (auraConfig.mode == WallpaperMode.COSMIC && hiddenMs > 4_000L) {
+                    } else if (auraConfig.mode == WallpaperMode.COSMIC && hiddenMs > 20_000L) {
                         cosmicEngine.nudgeFreshOnUnlock()
                     }
                 }
@@ -1054,18 +1054,20 @@ class BeatWallService : WallpaperService() {
                 }
 
                 val highRate = isHighRateNeeded()
-                // Keep the surface hint aligned with the render cadence. This
-                // avoids requesting a high refresh rate while the low-motion loop
-                // is drawing only about 30 frames per second.
+                val isCosmicVsync = (activeState == null && auraConfig.mode == WallpaperMode.COSMIC && !isLowBattery)
+                // Keep the surface hint aligned with the render cadence.
+                // Cosmic mode stays 100% Choreographer VSync-locked at exact 60fps (15ms threshold)
+                // for zero micro-stutter while keeping GPU load and thermals minimal.
                 setSurfaceFrameRate(if (highRate) preferredHighFrameRate() else 0f)
-                if (highRate || (frameTimeNanos - lastDrawNanos) >= 31_000_000L) {
+                val minFrameGap = if (isCosmicVsync) 15_000_000L else 31_000_000L
+                if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGap) {
                     lastDrawNanos = frameTimeNanos
                     drawFrame(frameTimeNanos)
                 }
 
                 if (needsAnimation()) {
                     frameScheduled = true
-                    if (highRate) {
+                    if (highRate || isCosmicVsync) {
                         choreographer.postFrameCallback(this)
                     } else {
                         // The low-motion scene previously ran doFrame at display

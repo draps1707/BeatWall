@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             syncNasaStatus(forceLive = false)
         }
         btnRefreshNasa.setOnClickListener {
-            txtCosmicStatus.text = "● Fetching today's NASA GIBS & EPIC Earth..."
+            txtCosmicStatus.text = "● Refreshing Live Earth, Sun & Observatory Vault..."
             syncNasaStatus(forceLive = true)
         }
         btnModeBiomes.setOnClickListener {
@@ -257,13 +257,15 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
 
     private fun syncNasaStatus(forceLive: Boolean) {
         val mgr = NasaCosmicAssetManager.getInstance(applicationContext)
+        val total = NasaCosmicAssetManager.TOTAL_CATALOG_COUNT
         val updateLabel = {
             runOnUiThread {
                 val n = mgr.cachedCount()
-                txtCosmicStatus.text = if (n >= NasaCosmicAssetManager.NASA_PLATE_COUNT) {
-                    "● $n/${NasaCosmicAssetManager.NASA_PLATE_COUNT} NASA Plates Cached • Live Earth Ready"
+                val mb = String.format(Locale.US, "%.1f", mgr.totalCacheSizeMb())
+                txtCosmicStatus.text = if (n >= total) {
+                    "● $n/$total 8K Observatory Plates Ready ($mb MB) • NASA + ESA + ESO"
                 } else {
-                    "● Syncing NASA Public Archive ($n/${NasaCosmicAssetManager.NASA_PLATE_COUNT})..."
+                    "● Syncing Observatory Vault ($n/$total • $mb MB)..."
                 }
             }
         }
