@@ -13,16 +13,17 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Resolution-independent 8K-quality GPU Fluid Glass Engine (AGSL RuntimeShader on API 33+,
+ * Resolution-independent 8K GPU Fluid Engine (AGSL RuntimeShader on API 33+,
  * with zero-allocation Canvas fallback on API 31-32 or software canvases).
  *
- * Fully automated aesthetic:
- * - Large, sweeping, macro-blurred luminous silk & glass fields (matching the glowing
- *   richness of blurred album art — never dark or blotchy).
- * - Automatically alternates between curated masterpiece palettes & infinite OKLCH
- *   harmonies, seamlessly inherits paused music's vibrant colors, gently morphs across
- *   5 serene macro-fluid compositions, responds to home swipes & phone tilt, softens
- *   for late-night OLED comfort, and emits a warm ripple on charger connect.
+ * Directly inspired by BeatWall's ArtEffectProcessor + ProceduralAnimator music aesthetic:
+ * - True high-contrast OLED depth: sculpted dark velvet shadows (~35% of frame) framing
+ *   two spatially-separated, blazing jewel color masses + a localized luminous highlight.
+ * - Built-in 1.38x OLED vibrance boost so colors glow with breathtaking richness, never
+ *   washing out into flat pastel.
+ * - ZERO zoom-dimming or zoom-rescaling (App Drawer & Notification Shade never jump brightness).
+ * - Smoothly auto-morphs across 5 distinct luxury fluid compositions + infinite OKLCH
+ *   & curated jewel palettes + seamless Song-Soul continuity + zero OLED banding.
  */
 class LuminousAuraEngine {
 
@@ -44,11 +45,11 @@ class LuminousAuraEngine {
     private var songSoulWeight = 0f
     private var songSoulDecayActive = false
 
-    // Start on Saffron Ember (warm radiant glow immediately on first frame)
-    private var curCol0 = 0xFF3D1105.toInt()
-    private var curCol1 = 0xFFA82C0B.toInt()
-    private var curCol2 = 0xFFF25C0C.toInt()
-    private var curCol3 = 0xFFFFAB5E.toInt()
+    // Start on Saffron & Charcoal (rich, dramatic jewel glow immediately on Frame 1)
+    private var curCol0 = 0xFF0E0503.toInt()
+    private var curCol1 = 0xFF7A1C06.toInt()
+    private var curCol2 = 0xFFFF5500.toInt()
+    private var curCol3 = 0xFFFFB057.toInt()
 
     private val lin0 = FloatArray(3)
     private val lin1 = FloatArray(3)
@@ -99,7 +100,7 @@ class LuminousAuraEngine {
 
     fun nudgeFreshOnUnlock() {
         unlockNudgeOffset += 7.5
-        colorDriftSec += 22.0
+        colorDriftSec += 24.0
     }
 
     fun isActivelyAnimatingExtra(): Boolean {
@@ -116,9 +117,9 @@ class LuminousAuraEngine {
     ) {
         val dt = dtSec.coerceIn(0.001f, 0.05f)
 
-        // Smoothly damp fluid velocity as One UI zooms/blurs (zero abrupt freeze)
-        val zoomEase = (1f - zoomAmount.coerceIn(0f, 1f) * 0.85f).coerceIn(0.14f, 1f)
-        fluidPhase = (fluidPhase + dt.toDouble() * 0.22 * zoomEase) % 100000.0
+        // Ease fluid speed gently when fully covered; never alter brightness or scale on zoom
+        val zoomEase = (1f - zoomAmount.coerceIn(0f, 1f) * 0.75f).coerceIn(0.20f, 1f)
+        fluidPhase = (fluidPhase + dt.toDouble() * 0.24 * zoomEase) % 100000.0
         colorDriftSec += dt.toDouble()
         gallerySec += dt.toDouble()
 
@@ -151,9 +152,9 @@ class LuminousAuraEngine {
             manualBlendT = (manualBlendT + dt / 1.1f).coerceIn(0f, 1f)
         }
 
-        // Smoothly drift away from the last paused song's colors over ~12 minutes
+        // Gradually drift away from paused music colors over ~10 minutes
         if (songSoulDecayActive && songSoulWeight > 0f) {
-            songSoulWeight = (songSoulWeight - dt / 720f).coerceAtLeast(0f)
+            songSoulWeight = (songSoulWeight - dt / 600f).coerceAtLeast(0f)
             if (songSoulWeight <= 0.001f) {
                 songSoulWeight = 0f
                 songSoulDecayActive = false
@@ -165,7 +166,7 @@ class LuminousAuraEngine {
     }
 
     private fun paletteForAutoStep(stepIdx: Int): AuraPalette {
-        // Seamlessly weave curated masterpiece palettes (even steps) with infinite OKLCH harmonies (odd steps)
+        // Alternate hand-crafted multi-hue masterpieces with infinite OKLCH harmonies
         return if ((stepIdx and 1) == 0) {
             AuraPaletteEngine.curatedAt(stepIdx / 2)
         } else {
@@ -174,7 +175,6 @@ class LuminousAuraEngine {
     }
 
     private fun updateTargetColors(config: AuraConfig) {
-        // Continuous autonomous flow: ~45 seconds per luminous color mood
         val flowPos = colorDriftSec / 45.0 + config.paletteShuffleSeed
         val idxA = kotlin.math.floor(flowPos).toInt()
         val frac = smoothstep((flowPos - idxA).toFloat())
@@ -182,15 +182,15 @@ class LuminousAuraEngine {
         val pB = paletteForAutoStep(idxA + 1)
 
         val base0 = AuraPaletteEngine.lerpOklab(pA.darkBase, pB.darkBase, frac, labScratchA, labScratchB)
-        val base1 = AuraPaletteEngine.lerpOklab(pA.midShadow, pB.midShadow, frac, labScratchA, labScratchB)
-        val base2 = AuraPaletteEngine.lerpOklab(pA.primaryGlow, pB.primaryGlow, frac, labScratchA, labScratchB)
+        val base1 = AuraPaletteEngine.lerpOklab(pA.secondaryJewel, pB.secondaryJewel, frac, labScratchA, labScratchB)
+        val base2 = AuraPaletteEngine.lerpOklab(pA.primaryJewel, pB.primaryJewel, frac, labScratchA, labScratchB)
         val base3 = AuraPaletteEngine.lerpOklab(pA.accentHighlight, pB.accentHighlight, frac, labScratchA, labScratchB)
 
         val soul = songSoulPalette
         val sW = if (soul != null) smoothstep(songSoulWeight) else 0f
         val target0 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base0, soul.darkBase, sW, labScratchA, labScratchB) else base0
-        val target1 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base1, soul.midShadow, sW, labScratchA, labScratchB) else base1
-        val target2 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base2, soul.primaryGlow, sW, labScratchA, labScratchB) else base2
+        val target1 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base1, soul.secondaryJewel, sW, labScratchA, labScratchB) else base1
+        val target2 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base2, soul.primaryJewel, sW, labScratchA, labScratchB) else base2
         val target3 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(base3, soul.accentHighlight, sW, labScratchA, labScratchB) else base3
 
         if (manualBlendT < 0.999f) {
@@ -227,10 +227,9 @@ class LuminousAuraEngine {
     ) {
         if (width <= 0 || height <= 0 || masterAlpha <= 2) return
 
-        // Gentle late-night OLED comfort (subtle 14% softening after 11 PM, never dull)
         val nightDim = computeNightComfortFactor()
 
-        // Automated Living Gallery: spends ~75s per macro-fluid texture, then smoothly morphs over 14s
+        // Smoothly morphs across all 5 high-contrast fluid compositions (~75s each, 14s cross-morph)
         val cycle = ((gallerySec / 75.0) + config.paletteShuffleSeed * 0.35) % 5.0
         val idxA = cycle.toInt().coerceIn(0, 4)
         val idxB = (idxA + 1) % 5
@@ -252,7 +251,6 @@ class LuminousAuraEngine {
             sh.setFloatUniform("uStyleB", styleB)
             sh.setFloatUniform("uStyleMix", styleMix)
             sh.setFloatUniform("uLockBlend", lockBlend.coerceIn(0f, 1f))
-            sh.setFloatUniform("uZoom", zoomAmount.coerceIn(0f, 1f))
             sh.setFloatUniform("uNightDim", nightDim)
             sh.setFloatUniform("uChargeRipple", if (chargeRippleActive) chargeRippleProgress else -1f)
             sh.setFloatUniform("uOffset", smoothPageOffset * 0.24f + smoothTiltX * 0.08f, smoothTiltY * 0.07f)
@@ -266,7 +264,7 @@ class LuminousAuraEngine {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shaderPaint)
             shaderPaint.shader = null
         } else {
-            drawFallbackCanvas(canvas, width, height, lockBlend, zoomAmount, nightDim, masterAlpha)
+            drawFallbackCanvas(canvas, width, height, lockBlend, nightDim, masterAlpha)
         }
     }
 
@@ -290,13 +288,12 @@ class LuminousAuraEngine {
         w: Int,
         h: Int,
         lockBlend: Float,
-        zoomAmount: Float,
         nightDim: Float,
         masterAlpha: Int
     ) {
-        val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f) * (1f - nightDim * 0.14f) * (1f - zoomAmount * 0.06f)
+        val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f) * (1f - nightDim * 0.08f)
         fallbackPaint.shader = null
-        fallbackPaint.color = curCol1
+        fallbackPaint.color = curCol0
         fallbackPaint.alpha = masterAlpha
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fallbackPaint)
 
@@ -304,16 +301,16 @@ class LuminousAuraEngine {
         val pxOff = (smoothPageOffset * 0.12f + smoothTiltX * 0.05f) * w
         val pyOff = (smoothTiltY * 0.04f + lockBlend * 0.03f) * h
 
-        val cx1 = w * (0.42f + 0.28f * sin(t * 0.72).toFloat()) + pxOff
-        val cy1 = h * (0.36f + 0.18f * cos(t * 0.56 * 1.414).toFloat()) + pyOff
-        val cx2 = w * (0.58f - 0.26f * cos(t * 0.64 * 1.618).toFloat()) + pxOff * 1.3f
-        val cy2 = h * (0.64f + 0.16f * sin(t * 0.52).toFloat()) + pyOff
-        val cx3 = w * (0.50f + 0.22f * sin(t * 0.48 * 1.618 + 1.2).toFloat()) + pxOff * 1.6f
-        val cy3 = h * (0.48f - 0.18f * cos(t * 0.62 + 0.7).toFloat()) + pyOff
+        val cx1 = w * (0.28f + 0.24f * sin(t * 0.65).toFloat()) + pxOff
+        val cy1 = h * (0.30f + 0.16f * cos(t * 0.52 * 1.414).toFloat()) + pyOff
+        val cx2 = w * (0.74f - 0.24f * cos(t * 0.58 * 1.618).toFloat()) + pxOff * 1.3f
+        val cy2 = h * (0.68f + 0.14f * sin(t * 0.48).toFloat()) + pyOff
+        val cx3 = w * (0.48f + 0.20f * sin(t * 0.44 * 1.618 + 1.2).toFloat()) + pxOff * 1.6f
+        val cy3 = h * (0.44f - 0.16f * cos(t * 0.54 + 0.7).toFloat()) + pyOff
 
-        drawFallbackPool(canvas, 0, cx1, cy1, w * 0.88f, h * 0.54f, withAlpha(curCol2, (235 * alphaF).toInt()))
-        drawFallbackPool(canvas, 1, cx2, cy2, w * 0.76f, h * 0.48f, withAlpha(curCol0, (175 * alphaF).toInt()))
-        drawFallbackPool(canvas, 2, cx3, cy3, w * 0.64f, h * 0.38f, withAlpha(curCol3, (190 * alphaF).toInt()))
+        drawFallbackPool(canvas, 0, cx1, cy1, w * 0.72f, h * 0.42f, withAlpha(curCol2, (235 * alphaF).toInt()))
+        drawFallbackPool(canvas, 1, cx2, cy2, w * 0.68f, h * 0.40f, withAlpha(curCol1, (220 * alphaF).toInt()))
+        drawFallbackPool(canvas, 2, cx3, cy3, w * 0.46f, h * 0.28f, withAlpha(curCol3, (175 * alphaF).toInt()))
     }
 
     private fun drawFallbackPool(
@@ -328,18 +325,18 @@ class LuminousAuraEngine {
         val rgb = col and 0x00FFFFFF
         val qA = (((Color.alpha(col) + 4) / 8) * 8).coerceIn(0, 255)
         val qCol = rgb or (qA shl 24)
-        val midCol = rgb or (((qA * 0.48f).toInt()) shl 24)
+        val midCol = rgb or (((qA * 0.42f).toInt()) shl 24)
         val sh = when (slot) {
             0 -> if (fbColA == qCol && fbShA != null) fbShA!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP)
+                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.50f, 1f), Shader.TileMode.CLAMP)
                     .also { fbColA = qCol; fbShA = it }
             }
             1 -> if (fbColB == qCol && fbShB != null) fbShB!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP)
+                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.50f, 1f), Shader.TileMode.CLAMP)
                     .also { fbColB = qCol; fbShB = it }
             }
             else -> if (fbColC == qCol && fbShC != null) fbShC!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP)
+                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.50f, 1f), Shader.TileMode.CLAMP)
                     .also { fbColC = qCol; fbShC = it }
             }
         }
@@ -359,8 +356,8 @@ class LuminousAuraEngine {
         val cal = Calendar.getInstance()
         val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         return when {
-            mins >= 23 * 60 || mins < 5 * 60 -> 1f
-            mins >= 21 * 60 + 30 -> ((mins - (21 * 60 + 30)) / 90f).coerceIn(0f, 1f)
+            mins >= 23 * 60 + 30 || mins < 5 * 60 -> 1f
+            mins >= 22 * 60 -> ((mins - 22 * 60) / 90f).coerceIn(0f, 1f)
             mins < 6 * 60 + 30 -> (1f - (mins - 5 * 60) / 90f).coerceIn(0f, 1f)
             else -> 0f
         }
@@ -376,9 +373,9 @@ class LuminousAuraEngine {
     }
 
     companion object {
-        // AGSL (SkSL) Macro-Silk 8K Liquid Glass Shader (Android 13+ / API 33+)
-        // Engineered for huge, sweeping, ultra-smooth luminous blurred-glass forms
-        // with zero small-scale muddy blotches and zero OLED banding.
+        // AGSL (SkSL) High-Contrast OLED Liquid Glass Shader (Android 13+ / API 33+)
+        // Modeled on ArtEffectProcessor: spatially separated blazing jewel masses +
+        // deep sculptural dark velvet shadows + 1.38x saturation punch + zero zoom-dimming.
         private const val AGSL_LUMINOUS_AURA = """
             uniform float2 uRes;
             uniform float uTime;
@@ -386,7 +383,6 @@ class LuminousAuraEngine {
             uniform float uStyleB;
             uniform float uStyleMix;
             uniform float uLockBlend;
-            uniform float uZoom;
             uniform float uNightDim;
             uniform float uChargeRipple;
             uniform float2 uOffset;
@@ -402,96 +398,107 @@ class LuminousAuraEngine {
                 return fract(p.x * p.y);
             }
 
-            // Smooth low-frequency organic fluid warp (silky liquid glass, never noisy mud)
-            float2 silkWarp(float2 p, float t) {
+            // Smooth organic domain warp (recreates luxury 68px GPU-blurred oil-glass curves)
+            float2 fluidWarp(float2 p, float t) {
                 float2 w1 = float2(
-                    sin(p.y * 1.45 + t * 0.55) * 0.34 + cos(p.x * 1.15 - t * 0.41) * 0.22,
-                    cos(p.x * 1.35 + t * 0.48) * 0.34 + sin(p.y * 1.25 - t * 0.37) * 0.22
+                    sin(p.y * 1.65 + t * 0.48) * 0.28 + cos(p.x * 1.25 - t * 0.36) * 0.18,
+                    cos(p.x * 1.55 + t * 0.42) * 0.28 + sin(p.y * 1.35 - t * 0.32) * 0.18
                 );
-                float2 p2 = p + w1 * 0.65;
+                float2 q = p + w1 * 0.60;
                 float2 w2 = float2(
-                    sin(p2.y * 1.95 - t * 0.38 + 1.3) * 0.18,
-                    cos(p2.x * 1.85 + t * 0.33 + 2.1) * 0.18
+                    sin(q.y * 2.10 - t * 0.31 + 1.4) * 0.14,
+                    cos(q.x * 1.95 + t * 0.27 + 2.2) * 0.14
                 );
                 return p + w1 + w2;
             }
 
-            // Returns linear RGB color for each of the 5 luminous macro-fluid textures
+            // Evaluates each of 5 spatially-separated, high-contrast OLED compositions
             float3 evalStyleColor(float styleId, float2 p, float t) {
                 if (styleId < 0.5) {
-                    // 0: Liquid Glass Velvet — sweeping radiant primary lobes + sculptural shadow depth
-                    float2 wp = silkWarp(p * 0.85, t);
-                    float2 cPri1 = float2(sin(t * 0.42) * 0.52, cos(t * 0.35 * 1.414) * 0.58);
-                    float2 cPri2 = float2(cos(t * 0.37 * 1.618) * 0.56, sin(t * 0.44 + 1.2) * 0.54);
-                    float2 cAcc  = float2(-sin(t * 0.33 * 1.618 + 0.8) * 0.46, cos(t * 0.39 + 2.1) * 0.48);
-                    float2 cShad = float2(cos(t * 0.29 + 2.4) * 0.42, sin(t * 0.31 * 1.414 + 0.7) * 0.46);
+                    // 0: Velvet Eclipse (ArtEffectProcessor signature: bold opposing jewel masses + sculptural dark valley)
+                    float2 wp = fluidWarp(p, t);
+                    // Opposing diagonal focal anchors so primary & secondary NEVER wash into one flat color
+                    float2 cPri = float2(-0.34 + sin(t * 0.38) * 0.24, -0.36 + cos(t * 0.31 * 1.414) * 0.26);
+                    float2 cSec = float2( 0.36 + cos(t * 0.34 * 1.618) * 0.24,  0.38 + sin(t * 0.36) * 0.26);
+                    float2 cAcc = float2( 0.28 + sin(t * 0.42 + 1.5) * 0.28, -0.18 + cos(t * 0.33 + 0.9) * 0.34);
+                    float2 cShd = float2(-0.18 + cos(t * 0.27 + 2.1) * 0.32,  0.22 + sin(t * 0.29 * 1.414) * 0.30);
 
-                    float gPri1 = exp(-dot(wp - cPri1, wp - cPri1) * 0.85);
-                    float gPri2 = exp(-dot(wp - cPri2, wp - cPri2) * 0.95);
-                    float gAcc  = exp(-dot(wp - cAcc,  wp - cAcc)  * 1.35);
-                    float gShad = exp(-dot(wp - cShad, wp - cShad) * 1.15);
+                    float gPri = exp(-dot(wp - cPri, wp - cPri) * 2.15);
+                    float gSec = exp(-dot(wp - cSec, wp - cSec) * 2.05);
+                    float gAcc = exp(-dot(wp - cAcc, wp - cAcc) * 3.40);
+                    float gShd = exp(-dot(wp - cShd, wp - cShd) * 2.30);
 
-                    float3 col = mix(uCol0, uCol1, clamp(0.42 + 0.58 * (gPri1 + gPri2) * 0.65, 0.0, 1.0));
-                    col = mix(col, uCol2, clamp(gPri1 * 0.78 + gPri2 * 0.62, 0.0, 1.0));
-                    col = mix(col, uCol0 * 0.72, clamp(gShad * 0.48, 0.0, 0.52));
-                    col += uCol3 * (gAcc * 0.58 + gPri1 * gPri2 * 0.32);
+                    float3 col = uCol0;
+                    col = mix(col, uCol1, clamp(gSec * 0.95, 0.0, 1.0));
+                    col = mix(col, uCol2, clamp(gPri * 0.96, 0.0, 1.0));
+                    // Sculptural dark silhouette pocket cutting dramatically through the light
+                    col = mix(col, uCol0 * 0.55, clamp(gShd * 0.78, 0.0, 0.80));
+                    // Localized backlit jewel hotspot
+                    col += uCol3 * clamp(gAcc * 0.62 + gPri * gSec * 0.35, 0.0, 0.85);
                     return col;
                 } else if (styleId < 1.5) {
-                    // 1: Silk Aurora Waves — wide luminous backlit satin curtains
-                    float2 wp = silkWarp(p * 0.78, t * 0.9);
-                    float wave1 = sin(wp.x * 1.75 + wp.y * 0.75 + t * 0.52);
-                    float wave2 = cos(wp.x * 1.35 - wp.y * 1.15 - t * 0.44);
-                    float silk1 = exp(-wave1 * wave1 * 1.35);
-                    float silk2 = exp(-wave2 * wave2 * 1.55);
-                    float glow = smoothstep(-0.8, 0.9, sin(wp.y * 1.2 + t * 0.35));
+                    // 1: Silk Aurora Curtains — blazing backlit ribbons separated by deep velvet night
+                    float2 wp = fluidWarp(p * 0.92, t * 0.88);
+                    float s1 = sin(wp.x * 2.15 + wp.y * 0.85 + t * 0.52);
+                    float s2 = cos(wp.x * 1.55 - wp.y * 1.25 - t * 0.44);
+                    float rib1 = exp(-(s1 * s1) * 3.4);
+                    float rib2 = exp(-(s2 * s2) * 3.8);
+                    float darkMask = smoothstep(-0.25, 0.65, sin(wp.y * 1.3 - wp.x * 0.7 + t * 0.25));
 
-                    float3 col = mix(uCol0, uCol1, 0.45 + 0.45 * glow);
-                    col = mix(col, uCol2, clamp(silk1 * 0.85 + silk2 * 0.45, 0.0, 1.0));
-                    col += uCol3 * clamp(silk1 * silk2 * 0.85 + silk2 * 0.32, 0.0, 0.95);
+                    float3 col = uCol0;
+                    col = mix(col, uCol1, clamp(rib2 * 0.92, 0.0, 1.0));
+                    col = mix(col, uCol2, clamp(rib1 * 0.95 * (0.35 + 0.65 * darkMask), 0.0, 1.0));
+                    col += uCol3 * clamp(rib1 * rib2 * 0.95 + rib1 * rib1 * 0.28, 0.0, 0.88);
                     return col;
                 } else if (styleId < 2.5) {
-                    // 2: Radiant Bokeh Mist — oversized creamy out-of-focus luminous orbs
-                    float2 wp = p + float2(sin(p.y * 1.1 + t * 0.35), cos(p.x * 1.1 - t * 0.31)) * 0.16;
-                    float2 b1 = float2(sin(t * 0.46) * 0.48, cos(t * 0.38 * 1.414) * 0.55);
-                    float2 b2 = float2(cos(t * 0.39 * 1.618) * 0.52, sin(t * 0.43 + 1.5) * 0.48);
-                    float2 b3 = float2(sin(t * 0.34 * 1.618 + 2.2) * 0.44, -cos(t * 0.47 + 0.9) * 0.52);
-                    float2 b4 = float2(-cos(t * 0.31 + 0.5) * 0.50, sin(t * 0.35 * 1.414 + 2.5) * 0.42);
+                    // 2: Smoked Glass Bokeh — 3 crisp jewel orbs floating in deep obsidian space
+                    float2 wp = p + float2(sin(p.y * 1.2 + t * 0.32), cos(p.x * 1.2 - t * 0.28)) * 0.14;
+                    float2 b1 = float2(-0.30 + sin(t * 0.44) * 0.34, -0.28 + cos(t * 0.36 * 1.414) * 0.38);
+                    float2 b2 = float2( 0.32 + cos(t * 0.38 * 1.618) * 0.34,  0.30 + sin(t * 0.41) * 0.36);
+                    float2 b3 = float2(sin(t * 0.33 * 1.618 + 2.0) * 0.38, -cos(t * 0.45 + 1.1) * 0.42);
 
-                    float o1 = exp(-dot(wp - b1, wp - b1) * 1.25);
-                    float o2 = exp(-dot(wp - b2, wp - b2) * 1.45);
-                    float o3 = exp(-dot(wp - b3, wp - b3) * 1.75);
-                    float o4 = exp(-dot(wp - b4, wp - b4) * 1.10);
+                    float o1 = exp(-dot(wp - b1, wp - b1) * 2.65);
+                    float o2 = exp(-dot(wp - b2, wp - b2) * 2.50);
+                    float o3 = exp(-dot(wp - b3, wp - b3) * 4.10);
 
-                    float3 col = mix(uCol0, uCol1, clamp(0.38 + o4 * 0.72 + o1 * 0.35, 0.0, 1.0));
-                    col = mix(col, uCol2, clamp(o1 * 0.82 + o2 * 0.74, 0.0, 1.0));
-                    col += uCol3 * clamp(o3 * 0.68 + o1 * o2 * 0.45, 0.0, 1.0);
+                    float3 col = uCol0;
+                    col = mix(col, uCol1, clamp(o2 * 0.95, 0.0, 1.0));
+                    col = mix(col, uCol2, clamp(o1 * 0.95, 0.0, 1.0));
+                    col += uCol3 * clamp(o3 * 0.72 + o1 * o2 * 0.55, 0.0, 0.92);
                     return col;
                 } else if (styleId < 3.5) {
-                    // 3: Prismatic Satin Flow — broad diagonal iridescent light ribbons
-                    float2 wp = silkWarp(p * 0.82, t * 0.85);
-                    float diag = wp.x * 0.78 + wp.y * 0.62;
-                    float bandA = 0.5 + 0.5 * sin(diag * 2.15 + t * 0.48);
-                    float bandB = 0.5 + 0.5 * cos((wp.x * 0.55 - wp.y * 0.85) * 1.85 - t * 0.39);
-                    float sv = sin(diag * 1.65 + t * 0.42);
-                    float sheen = exp(-(sv * sv) * 3.2);
+                    // 3: Backlit Onyx Flow — deep dark obsidian bands parted by glowing molten jewel currents
+                    float2 wp = fluidWarp(p * 0.95, t * 0.82);
+                    float d1 = wp.x * 0.82 + wp.y * 0.58;
+                    float d2 = wp.x * 0.52 - wp.y * 0.85;
+                    float v1 = sin(d1 * 2.25 + t * 0.44);
+                    float v2 = cos(d2 * 1.95 - t * 0.36);
+                    float veinPri = exp(-(v1 * v1) * 4.2);
+                    float veinSec = exp(-(v2 * v2) * 3.6);
+                    float core = exp(-(v1 * v1) * 11.0);
 
-                    float3 col = mix(uCol0, uCol1, smoothstep(0.12, 0.88, bandA));
-                    col = mix(col, uCol2, smoothstep(0.18, 0.92, bandB * 0.75 + bandA * 0.35));
-                    col += uCol3 * (sheen * 0.56);
+                    float3 col = uCol0;
+                    col = mix(col, uCol1, clamp(veinSec * 0.88, 0.0, 1.0));
+                    col = mix(col, uCol2, clamp(veinPri * 0.94, 0.0, 1.0));
+                    col += uCol3 * clamp(core * 0.65 + veinPri * veinSec * 0.45, 0.0, 0.90);
                     return col;
                 } else {
-                    // 4: Luminous Halo Bloom — expansive breathing jewel centerpiece
-                    float2 wp = silkWarp(p * 0.75, t * 0.78);
-                    float breath = 0.92 + 0.10 * sin(t * 0.65);
-                    float r2 = dot(wp * float2(1.05, 0.72), wp * float2(1.05, 0.72));
-                    float halo = exp(-r2 * (0.95 / breath));
-                    float core = exp(-r2 * (2.35 / breath));
-                    float rd = sqrt(max(r2, 0.001)) - 0.68;
-                    float rim  = exp(-(rd * rd) * 4.5);
+                    // 4: Binary Orbital Nebula (directly inspired by ProceduralAnimator)
+                    float2 wp = fluidWarp(p * 0.90, t * 0.78);
+                    float ang1 = t * 0.42;
+                    float ang2 = -t * 0.34 * 1.618;
+                    float2 orb1 = float2(cos(ang1) * 0.42, sin(ang1) * 0.52);
+                    float2 orb2 = float2(cos(ang2) * 0.44, sin(ang2) * 0.48);
+                    float2 rimC = float2(sin(t * 0.31 + 1.2) * 0.34, cos(t * 0.37) * 0.36);
 
-                    float3 col = mix(uCol0, uCol1, clamp(0.32 + halo * 0.78, 0.0, 1.0));
-                    col = mix(col, uCol2, clamp(halo * 0.72 + rim * 0.42, 0.0, 1.0));
-                    col += uCol3 * clamp(core * 0.68 + rim * 0.30, 0.0, 1.0);
+                    float g1 = exp(-dot(wp - orb1, wp - orb1) * 2.35);
+                    float g2 = exp(-dot(wp - orb2, wp - orb2) * 2.45);
+                    float g3 = exp(-dot(wp - rimC, wp - rimC) * 3.80);
+
+                    float3 col = uCol0;
+                    col = mix(col, uCol1, clamp(g2 * 0.94, 0.0, 1.0));
+                    col = mix(col, uCol2, clamp(g1 * 0.95, 0.0, 1.0));
+                    col += uCol3 * clamp(g3 * 0.58 + g1 * g2 * 0.55, 0.0, 0.90);
                     return col;
                 }
             }
@@ -500,9 +507,10 @@ class LuminousAuraEngine {
                 float2 uv = fragCoord / max(uRes, float2(1.0, 1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
 
-                float bloomScale = 1.0 + uLockBlend * 0.06 + uZoom * 0.04;
+                // Subtle Lock->Home choreography only; ZERO zoom-rescaling on App Drawer / Shade
+                float bloomScale = 1.0 + uLockBlend * 0.05;
                 float2 p = (uv - 0.5) * float2(aspect * 2.0, 2.0) * bloomScale;
-                p.y -= uLockBlend * 0.07;
+                p.y -= uLockBlend * 0.06;
                 p += uOffset;
 
                 float3 col = evalStyleColor(uStyleA, p, uTime);
@@ -519,26 +527,26 @@ class LuminousAuraEngine {
                     col += (uCol3 * 0.55 + float3(0.20, 0.28, 0.24)) * band;
                 }
 
-                // Gentle status-bar & dock contrast cushion (keeps icons legible without killing glow)
-                float topGuard = smoothstep(0.0, 0.16, uv.y);
-                float botGuard = smoothstep(1.0, 0.84, uv.y);
-                float edgeSoft = mix(0.86, 1.0, topGuard * botGuard);
-                float lockTop = mix(1.0, mix(0.82, 1.0, smoothstep(0.0, 0.34, uv.y)), uLockBlend);
-                col *= edgeSoft * lockTop;
+                // ArtEffectProcessor-inspired 1.38x OLED jewel vibrance boost (keeps shadows deep & hues electric!)
+                float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
+                col = max(mix(float3(luma), col, 1.38), float3(0.0));
 
-                // Subtle night comfort & One UI zoom comfort
-                col *= (1.0 - uNightDim * 0.14) * (1.0 - uZoom * 0.06);
+                // Whisper-light top/bottom edge framing (0% center dimming; ZERO zoom dimming!)
+                float topGuard = smoothstep(0.0, 0.14, uv.y);
+                float botGuard = smoothstep(1.0, 0.86, uv.y);
+                float edgeFrame = mix(0.84, 1.0, topGuard * botGuard);
+                col *= edgeFrame * (1.0 - uNightDim * 0.08);
 
-                // Gentle highlight rolloff preserving vivid jewel saturation
-                col = col / (1.0 + col * 0.16);
+                // Gentle highlight rolloff so peak highlights stay velvety & colorful
+                col = col / (1.0 + col * 0.18);
 
                 // Linear -> sRGB
                 float3 srgb = pow(max(col, float3(0.0)), float3(1.0 / 2.2));
 
-                // Fine per-pixel triangular dither (eliminates 100% of OLED color banding)
+                // Fine per-pixel triangular film-grain dither (zero OLED banding)
                 float nA = hash21(fragCoord + fract(uTime * 0.13));
                 float nB = hash21(fragCoord * 1.13 + float2(31.7, 17.3) - fract(uTime * 0.11));
-                float triDither = (nA + nB - 1.0) * (1.25 / 255.0);
+                float triDither = (nA + nB - 1.0) * (1.35 / 255.0);
                 srgb = clamp(srgb + triDither, 0.0, 1.0);
 
                 return half4(srgb * uAlpha, uAlpha);

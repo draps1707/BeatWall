@@ -1,4 +1,4 @@
-name: Build BeatWall v12.1 APK
+name: Build BeatWall v12.2 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v12.1)
+      - name: Build Signed Release APK (v12.2)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.1.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.2.apk
 
-      - name: Upload BeatWall v12.1 Release APK Artifact
+      - name: Upload BeatWall v12.2 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v12.1-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v12.1.apk"
+          name: BeatWall-v12.2-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.2.apk"
 
-      - name: Publish GitHub Release v12.1
+      - name: Publish GitHub Release v12.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12.1
-          name: BeatWall v12.1
-          body: "BeatWall v12.1 — Radiant macro-silk 8K Luminous Aura shader, 100% automated zero-clutter UI, Android 15 status-bar inset fix, and zero-flash track-skip continuity."
-          files: "**/app/build/outputs/apk/release/BeatWall-v12.1.apk"
+          tag_name: v12.2
+          name: BeatWall v12.2
+          body: "BeatWall v12.2 — High-contrast ArtEffectProcessor-inspired Luminous Aura 8K OLED shader (spatially separated multi-hue jewel pools + deep sculptural velvet shadows + 1.38x vibrance), zero zoom-dimming on App Drawer/Shade, and original karaoke lyrics preserved untouched."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.2.apk"
           fail_on_unmatched_files: false

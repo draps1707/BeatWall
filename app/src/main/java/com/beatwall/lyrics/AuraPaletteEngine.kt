@@ -9,55 +9,55 @@ import kotlin.math.sin
 
 data class AuraPalette(
     val name: String,
-    val darkBase: Int,
-    val midShadow: Int,
-    val primaryGlow: Int,
-    val accentHighlight: Int
+    val darkBase: Int,        // True deep velvety OLED shadow anchor (L ~ 0.08..0.13)
+    val secondaryJewel: Int,  // Bold contrasting secondary jewel hue (L ~ 0.36..0.50)
+    val primaryJewel: Int,    // Blazing primary jewel hue (L ~ 0.55..0.66)
+    val accentHighlight: Int  // Localized luminous backlit hotspot (L ~ 0.78..0.88)
 )
 
 /**
- * Perceptual OKLab / OKLCH color engine powering Luminous Aura:
- * - 30 hand-crafted radiant jewel palettes inspired by flagship OLED music backdrops.
- * - Infinite deterministic OKLCH color-theory generator (Analogous Silk,
- *   Split-Complementary Drama, Luminous Velvet, Opal Prism).
- * - True OKLab color interpolation so transitions glow vibrantly and never turn muddy grey.
+ * High-contrast perceptual OKLab / OKLCH color engine modeled on BeatWall's
+ * ArtEffectProcessor music aesthetic:
+ * - True deep velvety shadows framing blazing, spatially-separated jewel hues.
+ * - 30 hand-crafted multi-hue masterpiece palettes + infinite OKLCH harmony generator.
+ * - True OKLab interpolation so transitions glow richly and never turn flat or muddy.
  */
 object AuraPaletteEngine {
 
     val curatedPalettes: List<AuraPalette> = listOf(
-        // Directly calibrated to the vibrant, luminous richness of the music backdrops
-        AuraPalette("Saffron Ember", 0xFF3D1105.toInt(), 0xFFA82C0B.toInt(), 0xFFF25C0C.toInt(), 0xFFFFAB5E.toInt()),
-        AuraPalette("Temple Gold", 0xFF211804.toInt(), 0xFF6B4F08.toInt(), 0xFFC79710.toInt(), 0xFFFFDF73.toInt()),
-        AuraPalette("Honey Mahogany", 0xFF3A1A0D.toInt(), 0xFF9E511B.toInt(), 0xFFE3922B.toInt(), 0xFFFFCF7D.toInt()),
-        AuraPalette("Velvet Rose", 0xFF2D121D.toInt(), 0xFF7A2842.toInt(), 0xFFB84764.toInt(), 0xFFF29BB0.toInt()),
-        AuraPalette("Crimson Indigo", 0xFF190E47.toInt(), 0xFF6A1DA8.toInt(), 0xFFE6274D.toInt(), 0xFFFF8599.toInt()),
-        AuraPalette("Electric Cyan", 0xFF072336.toInt(), 0xFF0A6685.toInt(), 0xFF14B4D4.toInt(), 0xFF8CEBFF.toInt()),
-        AuraPalette("Midnight Lavender", 0xFF1B1E4A.toInt(), 0xFF53409E.toInt(), 0xFF9B64CC.toInt(), 0xFFECB0EB.toInt()),
+        // Directly modeled on the breathtaking contrast of the flagship music screenshots
+        AuraPalette("Saffron & Charcoal", 0xFF0E0503.toInt(), 0xFF7A1C06.toInt(), 0xFFFF5500.toInt(), 0xFFFFB057.toInt()),
+        AuraPalette("Crimson & Royal Indigo", 0xFF07041A.toInt(), 0xFF4C14A8.toInt(), 0xFFE6194B.toInt(), 0xFFFF7A9E.toInt()),
+        AuraPalette("Temple Gold & Obsidian", 0xFF080602.toInt(), 0xFF5C3E04.toInt(), 0xFFD99B08.toInt(), 0xFFFFE47A.toInt()),
+        AuraPalette("Midnight Blue & Orchid", 0xFF07091C.toInt(), 0xFF1D4ED8.toInt(), 0xFFC026D3.toInt(), 0xFFF5A3F5.toInt()),
+        AuraPalette("Electric Cyan & Abyss", 0xFF030B14.toInt(), 0xFF0369A1.toInt(), 0xFF06D6D6.toInt(), 0xFF99F6FF.toInt()),
+        AuraPalette("Honey & Deep Mahogany", 0xFF120704.toInt(), 0xFF6B260E.toInt(), 0xFFE8871E.toInt(), 0xFFFFD37A.toInt()),
+        AuraPalette("Velvet Wine & Rose", 0xFF100409.toInt(), 0xFF6E1436.toInt(), 0xFFD93860.toInt(), 0xFFFF9EB5.toInt()),
 
-        // Radiant jewel & atmospheric combinations
-        AuraPalette("Emerald Glow", 0xFF072923.toInt(), 0xFF10755F.toInt(), 0xFF1CC796.toInt(), 0xFF8FF7DB.toInt()),
-        AuraPalette("Ocean Sapphire", 0xFF0A1D42.toInt(), 0xFF1452A8.toInt(), 0xFF2589F5.toInt(), 0xFF93D1FF.toInt()),
-        AuraPalette("Volcanic Ruby", 0xFF360813.toInt(), 0xFF991230.toInt(), 0xFFF02B5B.toInt(), 0xFFFF94AC.toInt()),
-        AuraPalette("Aurora Silk", 0xFF0C223B.toInt(), 0xFF157A8C.toInt(), 0xFF34D3A8.toInt(), 0xFFA5B4FC.toInt()),
-        AuraPalette("Tangerine Flare", 0xFF421208.toInt(), 0xFFB83512.toInt(), 0xFFFF6D2E.toInt(), 0xFFFFCF75.toInt()),
-        AuraPalette("Rose Gold Silk", 0xFF381622.toInt(), 0xFF943D56.toInt(), 0xFFE07D92.toInt(), 0xFFFFD4C2.toInt()),
-        AuraPalette("Jade & Copper", 0xFF122B27.toInt(), 0xFF257566.toInt(), 0xFFD96F36.toInt(), 0xFFFFBD8A.toInt()),
-        AuraPalette("Solar Amber", 0xFF3D1405.toInt(), 0xFFA8320D.toInt(), 0xFFFA7316.toInt(), 0xFFFFEA70.toInt()),
-        AuraPalette("Amethyst Glow", 0xFF230E3D.toInt(), 0xFF6026A6.toInt(), 0xFFA23DF2.toInt(), 0xFFE6C7FF.toInt()),
-        AuraPalette("Peacock Lagoon", 0xFF082636.toInt(), 0xFF116D87.toInt(), 0xFF14B8A6.toInt(), 0xFF8EF5FF.toInt()),
-        AuraPalette("Desert Gold", 0xFF381B10.toInt(), 0xFF9E4C28.toInt(), 0xFFEB9044.toInt(), 0xFFFFE180.toInt()),
-        AuraPalette("Nordic Frost & Plum", 0xFF1D1538.toInt(), 0xFF56368A.toInt(), 0xFF6691DB.toInt(), 0xFFCDEEFF.toInt()),
-        AuraPalette("Sakura Dusk", 0xFF2E122D.toInt(), 0xFF852B6B.toInt(), 0xFFE34B95.toInt(), 0xFFFFBFE0.toInt()),
-        AuraPalette("Cobalt & Sunset", 0xFF111E4D.toInt(), 0xFF2B54C4.toInt(), 0xFFEB6B34.toInt(), 0xFFFFCA8C.toInt()),
-        AuraPalette("Canopy Sunbeam", 0xFF0F2B1A.toInt(), 0xFF247541.toInt(), 0xFF6AB545.toInt(), 0xFFEDE079.toInt()),
-        AuraPalette("Opaline Dream", 0xFF1D1F40.toInt(), 0xFF515AA8.toInt(), 0xFFA473FF.toInt(), 0xFFFFB5C2.toInt()),
-        AuraPalette("Cinnamon Rose", 0xFF2B1815.toInt(), 0xFF78453B.toInt(), 0xFFC96844.toInt(), 0xFFFFBD96.toInt()),
-        AuraPalette("Electric Orchid", 0xFF2A0D3D.toInt(), 0xFF831FB0.toInt(), 0xFFE855FA.toInt(), 0xFFFFBDFC.toInt()),
-        AuraPalette("Turquoise Dream", 0xFF08262B.toInt(), 0xFF107880.toInt(), 0xFF1FD6C1.toInt(), 0xFFB0FFF2.toInt()),
-        AuraPalette("Terracotta Glow", 0xFF3B1410.toInt(), 0xFFA33829.toInt(), 0xFFEB6847.toInt(), 0xFFFFBA91.toInt()),
-        AuraPalette("Starlight Indigo", 0xFF0E1538.toInt(), 0xFF2F3F99.toInt(), 0xFF5E52ED.toInt(), 0xFFBFCBFF.toInt()),
-        AuraPalette("Champagne Silk", 0xFF261F18.toInt(), 0xFF6B5942.toInt(), 0xFFC2A77D.toInt(), 0xFFFFECC9.toInt()),
-        AuraPalette("Prism Violet", 0xFF1D0E47.toInt(), 0xFF5729B0.toInt(), 0xFFA84AF7.toInt(), 0xFF85C2FF.toInt())
+        // Dramatic multi-hue OLED masterpieces
+        AuraPalette("Emerald & Cobalt", 0xFF030E12.toInt(), 0xFF1E3A8A.toInt(), 0xFF10B981.toInt(), 0xFF6EE7B7.toInt()),
+        AuraPalette("Volcanic Ember", 0xFF120305.toInt(), 0xFF881337.toInt(), 0xFFFA4616.toInt(), 0xFFFDE047.toInt()),
+        AuraPalette("Aurora Emerald & Violet", 0xFF050A18.toInt(), 0xFF5B21B6.toInt(), 0xFF14B8A6.toInt(), 0xFF99F6E4.toInt()),
+        AuraPalette("Cobalt & Tangelo", 0xFF050B1F.toInt(), 0xFF1D4ED8.toInt(), 0xFFF95716.toInt(), 0xFFFDBA74.toInt()),
+        AuraPalette("Ruby & Amethyst", 0xFF0F0416.toInt(), 0xFF6D28D9.toInt(), 0xFFE11D48.toInt(), 0xFFFDA4AF.toInt()),
+        AuraPalette("Bioluminescent Teal", 0xFF020C14.toInt(), 0xFF0E7490.toInt(), 0xFF22D3EE.toInt(), 0xFFBAE6FD.toInt()),
+        AuraPalette("Jade & Molten Copper", 0xFF06120F.toInt(), 0xFF0F766E.toInt(), 0xFFD95B26.toInt(), 0xFFFFC085.toInt()),
+        AuraPalette("Sapphire & Neon Magenta", 0xFF06081C.toInt(), 0xFF2563EB.toInt(), 0xFFEC4899.toInt(), 0xFFF9A8D4.toInt()),
+        AuraPalette("Burnished Amber & Plum", 0xFF120612.toInt(), 0xFF6B1D5C.toInt(), 0xFFE87A14.toInt(), 0xFFFDE68A.toInt()),
+        AuraPalette("Deep Forest & Sunbeam", 0xFF041008.toInt(), 0xFF15803D.toInt(), 0xFF84CC16.toInt(), 0xFFFEF08A.toInt()),
+        AuraPalette("Scarlet & Midnight Teal", 0xFF041014.toInt(), 0xFF0F766E.toInt(), 0xFFE62E3D.toInt(), 0xFFFF9B85.toInt()),
+        AuraPalette("Ultraviolet & Coral", 0xFF0A051E.toInt(), 0xFF4F46E5.toInt(), 0xFFFF5E62.toInt(), 0xFFFFC4A3.toInt()),
+        AuraPalette("Obsidian & Liquid Gold", 0xFF070604.toInt(), 0xFF45300A.toInt(), 0xFFEAB308.toInt(), 0xFFFEF3C7.toInt()),
+        AuraPalette("Peacock & Royal Purple", 0xFF040D18.toInt(), 0xFF6D28D9.toInt(), 0xFF06B6D4.toInt(), 0xFF67E8F9.toInt()),
+        AuraPalette("Sakura & Deep Indigo", 0xFF0B061A.toInt(), 0xFF3730A3.toInt(), 0xFFEC4899.toInt(), 0xFFFBCFE8.toInt()),
+        AuraPalette("Terracotta & Slate Blue", 0xFF0D080A.toInt(), 0xFF1E40AF.toInt(), 0xFFEA580C.toInt(), 0xFFFED7AA.toInt()),
+        AuraPalette("Imperial Violet & Gold", 0xFF0B0418.toInt(), 0xFF581C87.toInt(), 0xFFD97706.toInt(), 0xFFFDE68A.toInt()),
+        AuraPalette("Turquoise & Crimson", 0xFF050E14.toInt(), 0xFF0D9488.toInt(), 0xFFBE123C.toInt(), 0xFF99F6E4.toInt()),
+        AuraPalette("Electric Indigo & Cyan", 0xFF04071A.toInt(), 0xFF4338CA.toInt(), 0xFF0EA5E9.toInt(), 0xFF7DD3FC.toInt()),
+        AuraPalette("Cinnamon & Espresso", 0xFF0E0705.toInt(), 0xFF6B2A14.toInt(), 0xFFC2592A.toInt(), 0xFFFFC196.toInt()),
+        AuraPalette("Neon Orchid & Navy", 0xFF06091C.toInt(), 0xFF1E3A8A.toInt(), 0xFFD946EF.toInt(), 0xFFF5D0FE.toInt()),
+        AuraPalette("Lagoon & Sunset Peach", 0xFF041016.toInt(), 0xFF0E7490.toInt(), 0xFFFB7185.toInt(), 0xFFFDE68A.toInt()),
+        AuraPalette("Cosmos Indigo & Rose", 0xFF060516.toInt(), 0xFF312E81.toInt(), 0xFFE11D48.toInt(), 0xFFC4B5FD.toInt())
     )
 
     fun curatedAt(index: Int): AuraPalette {
@@ -66,86 +66,67 @@ object AuraPaletteEngine {
     }
 
     /**
-     * Generates an infinite, never-repeating sequence of radiant, harmonious 4-color palettes
-     * in OKLCH space using golden-angle hue progression and 4 color-theory rules.
+     * Infinite OKLCH color-theory engine guaranteed to produce bold, high-contrast
+     * multi-hue OLED jewel combinations (never flat pastel or muddy grey).
      */
     fun generateHarmonicPalette(stepIndex: Int): AuraPalette {
         val idx = stepIndex.toLong()
-        val baseHue = normHue(idx * 137.507764 + 28.0)
-        val scheme = ((stepIndex % 4) + 4) % 4
+        val baseHue = normHue(idx * 137.507764 + 18.0)
+        val scheme = ((stepIndex % 3) + 3) % 3
         val varWave = sin(stepIndex * 1.6180339)
 
-        val h0: Double
-        val h1: Double
-        val h2: Double
-        val h3: Double
-        val c1: Double
-        val c2: Double
-        val c3: Double
+        val hDark: Double
+        val hSec: Double
+        val hPri: Double
+        val hAcc: Double
         val label: String
 
         when (scheme) {
             0 -> {
-                val dir = if ((stepIndex and 1) == 0) 1.0 else -1.0
-                h0 = normHue(baseHue - 18.0 * dir)
-                h1 = normHue(baseHue - 5.0 * dir)
-                h2 = normHue(baseHue + 18.0 * dir)
-                h3 = normHue(baseHue + 38.0 * dir)
-                c1 = 0.16 + 0.03 * varWave
-                c2 = 0.22 + 0.03 * varWave
-                c3 = 0.15
-                label = "Analogous Silk"
-            }
-            1 -> {
-                h0 = normHue(baseHue)
-                h1 = normHue(baseHue + 28.0)
-                h2 = normHue(baseHue + 148.0)
-                h3 = normHue(baseHue + 182.0)
-                c1 = 0.17
-                c2 = 0.22 + 0.02 * varWave
-                c3 = 0.15
+                // Split-Complementary Drama (e.g. Royal Indigo + Blazing Crimson + Warm Rose)
+                hDark = normHue(baseHue)
+                hSec = normHue(baseHue + 16.0)
+                hPri = normHue(baseHue + 150.0)
+                hAcc = normHue(baseHue + 180.0)
                 label = "Split Drama"
             }
-            2 -> {
-                h0 = normHue(baseHue - 8.0)
-                h1 = normHue(baseHue)
-                h2 = normHue(baseHue + 8.0)
-                h3 = normHue(baseHue + 16.0)
-                c1 = 0.14 + 0.02 * varWave
-                c2 = 0.19 + 0.03 * varWave
-                c3 = 0.12
-                label = "Luminous Velvet"
+            1 -> {
+                // Triadic Jewel Contrast (e.g. Deep Cobalt + Vibrant Emerald + Warm Gold)
+                hDark = normHue(baseHue - 15.0)
+                hSec = normHue(baseHue + 115.0)
+                hPri = normHue(baseHue + 235.0)
+                hAcc = normHue(baseHue + 265.0)
+                label = "Jewel Triad"
             }
             else -> {
-                h0 = normHue(baseHue - 22.0)
-                h1 = normHue(baseHue + 44.0)
-                h2 = normHue(baseHue + 114.0)
-                h3 = normHue(baseHue + 202.0)
-                c1 = 0.16
-                c2 = 0.21 + 0.02 * varWave
-                c3 = 0.14
-                label = "Opal Prism"
+                // Rich Analogous Fire / Ocean (deep shadow + bold shift + blazing core)
+                val dir = if ((stepIndex and 1) == 0) 1.0 else -1.0
+                hDark = normHue(baseHue - 35.0 * dir)
+                hSec = normHue(baseHue - 18.0 * dir)
+                hPri = normHue(baseHue + 26.0 * dir)
+                hAcc = normHue(baseHue + 52.0 * dir)
+                label = "Velvet Flame"
             }
         }
 
-        // Rich, glowing lightness curve (vibrant and luminous, never dark mud)
-        val darkBase = oklchToArgb(0.24 + 0.03 * varWave, 0.075, h0)
-        val midShadow = oklchToArgb(0.46 + 0.04 * varWave, c1, h1)
-        val primaryGlow = oklchToArgb(0.67 + 0.04 * varWave, c2, h2)
-        val accentHighlight = oklchToArgb(0.84 + 0.03 * varWave, c3, h3)
-        return AuraPalette(label, darkBase, midShadow, primaryGlow, accentHighlight)
+        // Strict high-contrast OLED dynamic range: deep velvet shadow + vivid jewel hues
+        val darkBase = oklchToArgb(0.105 + 0.015 * varWave, 0.048, hDark)
+        val secondaryJewel = oklchToArgb(0.41 + 0.04 * varWave, 0.19, hSec)
+        val primaryJewel = oklchToArgb(0.60 + 0.04 * varWave, 0.23, hPri)
+        val accentHighlight = oklchToArgb(0.82 + 0.03 * varWave, 0.15, hAcc)
+        return AuraPalette(label, darkBase, secondaryJewel, primaryJewel, accentHighlight)
     }
 
     /**
-     * Builds a radiant, faithful 4-color AuraPalette from an active/recent song's ProcessedArt
-     * so pausing music melts into the exact same glowing mood without ever turning dark/muddy.
+     * Faithfully translates an active song's ProcessedArt into the same high-contrast
+     * 4-stop OLED jewel profile so pausing music feels completely seamless.
      */
     fun fromProcessedArt(art: ProcessedArt): AuraPalette {
-        val darkBase = tuneLightnessOklab(art.secondaryGlowColor, minL = 0.22f, maxL = 0.34f, chromaBoost = 1.08f)
-        val midShadow = tuneLightnessOklab(art.secondaryGlowColor, minL = 0.42f, maxL = 0.56f, chromaBoost = 1.15f)
-        val primaryGlow = tuneLightnessOklab(art.primaryGlowColor, minL = 0.60f, maxL = 0.74f, chromaBoost = 1.18f)
-        val accentHighlight = tuneLightnessOklab(art.lyricAccentColor, minL = 0.78f, maxL = 0.90f, chromaBoost = 1.05f)
-        return AuraPalette("Song Soul", darkBase, midShadow, primaryGlow, accentHighlight)
+        val darkBase = tuneLightnessOklab(art.secondaryGlowColor, minL = 0.08f, maxL = 0.14f, chromaBoost = 0.90f)
+        val secondaryJewel = tuneLightnessOklab(art.secondaryGlowColor, minL = 0.34f, maxL = 0.48f, chromaBoost = 1.25f)
+        val primaryJewel = tuneLightnessOklab(art.primaryGlowColor, minL = 0.54f, maxL = 0.66f, chromaBoost = 1.28f)
+        val accentHighlight = tuneLightnessOklab(art.lyricAccentColor, minL = 0.78f, maxL = 0.88f, chromaBoost = 1.10f)
+        return AuraPalette("Song Soul", darkBase, secondaryJewel, primaryJewel, accentHighlight)
     }
 
     fun argbToLinearRgb(argb: Int, out: FloatArray, offset: Int = 0) {
@@ -170,8 +151,8 @@ object AuraPaletteEngine {
         val lab = FloatArray(3)
         argbToOklab(argb, lab)
         val l = lab[0].coerceIn(minL, maxL)
-        val a = (lab[1] * chromaBoost).coerceIn(-0.28f, 0.28f)
-        val b = (lab[2] * chromaBoost).coerceIn(-0.28f, 0.28f)
+        val a = (lab[1] * chromaBoost).coerceIn(-0.30f, 0.30f)
+        val b = (lab[2] * chromaBoost).coerceIn(-0.30f, 0.30f)
         return oklabToArgb(l.toDouble(), a.toDouble(), b.toDouble())
     }
 
