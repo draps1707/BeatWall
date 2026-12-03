@@ -1,4 +1,4 @@
-name: Build BeatWall v12.3 APK
+name: Build BeatWall v12.4 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v12.3)
+      - name: Build Signed Release APK (v12.4)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.3.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.4.apk
 
-      - name: Upload BeatWall v12.3 Release APK Artifact
+      - name: Upload BeatWall v12.4 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v12.3-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v12.3.apk"
+          name: BeatWall-v12.4-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.4.apk"
 
-      - name: Publish GitHub Release v12.3
+      - name: Publish GitHub Release v12.4
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12.3
-          name: BeatWall v12.3
-          body: "BeatWall v12.3 — 6-Color Gaussian Painterly Mesh 8K AGSL shader (24 curated multi-color tapestries + infinite 6-color OKLCH harmonies + multi-color Song-Soul inheritance), zero zoom-dimming, and original karaoke lyrics untouched."
-          files: "**/app/build/outputs/apk/release/BeatWall-v12.3.apk"
+          tag_name: v12.4
+          name: BeatWall v12.4
+          body: "BeatWall v12.4 — 3-Layer Volumetric 8K Luminous Aura shader (6-color jewel atmosphere + multiplicative OLED dark silhouettes + localized glowing light pockets + 3-depth parallax), zero zoom-dimming, and original karaoke lyrics untouched."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.4.apk"
           fail_on_unmatched_files: false
