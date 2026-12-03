@@ -300,9 +300,10 @@
                     android:padding="18dp">
 
                     <TextView
+                        android:id="@+id/txtCosmicStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="● Infinite Logarithmic Loop"
+                        android:text="● Syncing Live NASA Imagery..."
                         android:textColor="#A78BFA"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -311,7 +312,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Ananta — Cosmic Loop"
+                        android:text="Ananta — NASA Cosmic Loop"
                         android:textColor="#F8FAFC"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -321,9 +322,18 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="A seamless, never-ending journey through the universe within us and around us: Inner Spark → Earth → Ringed Solar Worlds → Spiral Galaxy → Cosmic Web &amp; Neurons → Quantum Atom → back into the Inner Spark. Fully automated, OLED pitch-black, and cool-running."
+                        android:text="Infinite real-imagery zoom powered by public-domain NASA satellites and telescopes: Today's Satellite View of Your City (GIBS) → Live Earth (DSCOVR EPIC) → Cassini Saturn → JWST Carina Nebula → Hubble M51 Galaxy → JWST Deep Field → Ouroboros Inner Spark."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnRefreshNasa"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="12dp"
+                        android:text="Refresh Live NASA Earth"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

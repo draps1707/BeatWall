@@ -47,6 +47,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var sectionAura: View
     private lateinit var sectionCosmic: View
     private lateinit var sectionBiomes: View
+    private lateinit var txtCosmicStatus: TextView
+    private lateinit var btnRefreshNasa: Button
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -94,6 +96,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         sectionAura = findViewById(R.id.sectionAura)
         sectionCosmic = findViewById(R.id.sectionCosmic)
         sectionBiomes = findViewById(R.id.sectionBiomes)
+        txtCosmicStatus = findViewById(R.id.txtCosmicStatus)
+        btnRefreshNasa = findViewById(R.id.btnRefreshNasa)
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -128,6 +132,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeCosmic.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.COSMIC)
             updateModeUi()
+            syncNasaStatus(forceLive = false)
+        }
+        btnRefreshNasa.setOnClickListener {
+            txtCosmicStatus.text = "● Fetching today's NASA GIBS & EPIC Earth..."
+            syncNasaStatus(forceLive = true)
         }
         btnModeBiomes.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.BIOMES)
@@ -207,6 +216,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         updatePreviewButtons()
         refreshUi()
         refreshSkyCard()
+        if (AuraPreferences.load(this).mode == WallpaperMode.COSMIC) {
+            syncNasaStatus(forceLive = false)
+        }
     }
 
     override fun onPause() {
@@ -241,6 +253,22 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeCosmic.setTextColor(if (isCosmic) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
         btnModeBiomes.setBackgroundColor(if (isBiomes) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeBiomes.setTextColor(if (isBiomes) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+    }
+
+    private fun syncNasaStatus(forceLive: Boolean) {
+        val mgr = NasaCosmicAssetManager.getInstance(applicationContext)
+        val updateLabel = {
+            runOnUiThread {
+                val n = mgr.cachedCount()
+                txtCosmicStatus.text = if (n >= NasaCosmicAssetManager.NASA_PLATE_COUNT) {
+                    "● $n/${NasaCosmicAssetManager.NASA_PLATE_COUNT} NASA Plates Cached • Live Earth Ready"
+                } else {
+                    "● Syncing NASA Public Archive ($n/${NasaCosmicAssetManager.NASA_PLATE_COUNT})..."
+                }
+            }
+        }
+        updateLabel()
+        mgr.ensureSyncedAsync(forceLiveRefresh = forceLive, onProgress = updateLabel)
     }
 
     private fun refreshUi() {
