@@ -1,4 +1,4 @@
-name: Build BeatWall v12.0 APK
+name: Build BeatWall v12.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v12.0)
+      - name: Build Signed Release APK (v12.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.1.apk
 
-      - name: Upload BeatWall v12.0 Release APK Artifact
+      - name: Upload BeatWall v12.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v12.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v12.0.apk"
+          name: BeatWall-v12.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.1.apk"
 
-      - name: Publish GitHub Release v12.0
+      - name: Publish GitHub Release v12.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12.0
-          name: BeatWall v12.0
-          body: "BeatWall v12.0 — Luminous Aura 8K AGSL fluid shader (5 textures + Living Gallery auto-morph, 30 curated palettes + infinite OKLCH harmony, song-soul inheritance, page parallax, tilt shimmer, night OLED comfort, charging ripple), zero-stutter 120 Hz transitions, and all 20 Living Biomes preserved in a separate section."
-          files: "**/app/build/outputs/apk/release/BeatWall-v12.0.apk"
+          tag_name: v12.1
+          name: BeatWall v12.1
+          body: "BeatWall v12.1 — Radiant macro-silk 8K Luminous Aura shader, 100% automated zero-clutter UI, Android 15 status-bar inset fix, and zero-flash track-skip continuity."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.1.apk"
           fail_on_unmatched_files: false

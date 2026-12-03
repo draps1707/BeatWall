@@ -976,7 +976,7 @@ class BeatWallService : WallpaperService() {
                 }
 
                 // Step Luminous Aura fluid shader when idle or crossfading to/from idle
-                if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null)) {
+                if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null || activeState?.processedArt == null)) {
                     auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
                 }
 
@@ -1163,10 +1163,13 @@ class BeatWallService : WallpaperService() {
                     val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
                     val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
                     drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
+                } else if (auraConfig.mode == WallpaperMode.AURA) {
+                    // Keep the live Luminous Aura seamlessly visible while incoming cover art loads (zero dark-blue flash!)
+                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
                 }
-                accent = art?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
-                primary = art?.primaryGlowColor ?: 0xFF38BDF8.toInt()
-                secondary = art?.secondaryGlowColor ?: 0xFF1E293B.toInt()
+                accent = art?.lyricAccentColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentAccentColor() else 0xFF7DD3FC.toInt()
+                primary = art?.primaryGlowColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentPrimaryColor() else 0xFF38BDF8.toInt()
+                secondary = art?.secondaryGlowColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentSecondaryColor() else 0xFF1E293B.toInt()
                 moodScale = art?.moodGlowScale ?: 1.0f
                 physicsRegime = if (isLongFormFocus) 0 else (art?.moodRegime ?: 2)
             }

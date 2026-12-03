@@ -23,7 +23,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import com.google.android.material.materialswitch.MaterialSwitch
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Calendar
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -45,18 +46,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var sectionAura: View
     private lateinit var sectionBiomes: View
 
-    // Luminous Aura controls
-    private lateinit var btnAuraShuffle: Button
-    private lateinit var btnAuraStyle: Button
-    private lateinit var btnAuraColorMode: Button
-    private lateinit var btnAuraPalettePicker: Button
-    private lateinit var btnAuraSpeed: Button
-    private lateinit var swInheritSong: MaterialSwitch
-    private lateinit var swFreshUnlock: MaterialSwitch
-    private lateinit var swTiltShimmer: MaterialSwitch
-    private lateinit var swCircadianComfort: MaterialSwitch
-    private lateinit var swChargingRipple: MaterialSwitch
-
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
     private lateinit var txtSkyMetrics: TextView
@@ -66,8 +55,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var txtAlmanacHeader: TextView
     private lateinit var txtAlmanacBody: TextView
     private lateinit var btnSetWallpaper: Button
-
-    private var bindingAuraSwitches = false
 
     private val locationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -83,6 +70,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        // Prevent Android 15 edge-to-edge status bar / navigation bar overlap
+        val rootScroll = findViewById<View>(R.id.rootScroll)
+        ViewCompat.setOnApplyWindowInsetsListener(rootScroll) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
         cardNotif = findViewById(R.id.cardNotif)
         cardBattery = findViewById(R.id.cardBattery)
         cardNowPlaying = findViewById(R.id.cardNowPlaying)
@@ -95,17 +90,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeBiomes = findViewById(R.id.btnModeBiomes)
         sectionAura = findViewById(R.id.sectionAura)
         sectionBiomes = findViewById(R.id.sectionBiomes)
-
-        btnAuraShuffle = findViewById(R.id.btnAuraShuffle)
-        btnAuraStyle = findViewById(R.id.btnAuraStyle)
-        btnAuraColorMode = findViewById(R.id.btnAuraColorMode)
-        btnAuraPalettePicker = findViewById(R.id.btnAuraPalettePicker)
-        btnAuraSpeed = findViewById(R.id.btnAuraSpeed)
-        swInheritSong = findViewById(R.id.swInheritSong)
-        swFreshUnlock = findViewById(R.id.swFreshUnlock)
-        swTiltShimmer = findViewById(R.id.swTiltShimmer)
-        swCircadianComfort = findViewById(R.id.swCircadianComfort)
-        swChargingRipple = findViewById(R.id.swChargingRipple)
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -132,104 +116,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             startActivity(intent)
         }
 
-        // Mode switcher: Luminous Aura vs Living Biomes
+        // Mode switcher: Luminous Aura (100% automated) vs Living Biomes
         btnModeAura.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.AURA)
-            updateAuraUi()
+            updateModeUi()
         }
         btnModeBiomes.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.BIOMES)
-            updateAuraUi()
-        }
-
-        // Luminous Aura Studio controls
-        btnAuraShuffle.setOnClickListener {
-            val cfg = AuraPreferences.load(this)
-            if (cfg.colorMode == AuraColorMode.FIXED_PALETTE) {
-                val next = (cfg.pinnedPaletteIndex + 1) % AuraPaletteEngine.curatedPalettes.size
-                AuraPreferences.setPinnedPaletteIndex(this, next)
-                Toast.makeText(this, "Palette: ${AuraPaletteEngine.curatedAt(next).name}", Toast.LENGTH_SHORT).show()
-            } else {
-                AuraPreferences.bumpShuffleSeed(this)
-                Toast.makeText(this, "Shuffled to a fresh Aura mood", Toast.LENGTH_SHORT).show()
-            }
-            updateAuraUi()
-        }
-
-        btnAuraStyle.setOnClickListener {
-            val styles = AuraStyle.values()
-            val labels = Array(styles.size) { i -> "${styles[i].title}\n${styles[i].subtitle}" }
-            val current = AuraPreferences.load(this).style.id
-            AlertDialog.Builder(this)
-                .setTitle("Select Fluid Texture")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    AuraPreferences.setStyle(this, styles[which])
-                    updateAuraUi()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        btnAuraColorMode.setOnClickListener {
-            val modes = AuraColorMode.values()
-            val labels = Array(modes.size) { i -> modes[i].title }
-            val current = AuraPreferences.load(this).colorMode.id
-            AlertDialog.Builder(this)
-                .setTitle("Select Color Engine")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    AuraPreferences.setColorMode(this, modes[which])
-                    updateAuraUi()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        btnAuraPalettePicker.setOnClickListener {
-            val palettes = AuraPaletteEngine.curatedPalettes
-            val labels = Array(palettes.size) { i -> "${i + 1}. ${palettes[i].name}" }
-            val current = AuraPreferences.load(this).pinnedPaletteIndex.coerceIn(0, palettes.lastIndex)
-            AlertDialog.Builder(this)
-                .setTitle("Pin Masterpiece Palette")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    AuraPreferences.setPinnedPaletteIndex(this, which)
-                    updateAuraUi()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        btnAuraSpeed.setOnClickListener {
-            val speeds = AuraMotionSpeed.values()
-            val labels = Array(speeds.size) { i -> speeds[i].title }
-            val current = AuraPreferences.load(this).speed.id
-            AlertDialog.Builder(this)
-                .setTitle("Select Motion Tempo")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    AuraPreferences.setSpeed(this, speeds[which])
-                    updateAuraUi()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        swInheritSong.setOnCheckedChangeListener { _, checked ->
-            if (!bindingAuraSwitches) AuraPreferences.setBool(this, AuraPreferences.KEY_AURA_INHERIT_SONG, checked)
-        }
-        swFreshUnlock.setOnCheckedChangeListener { _, checked ->
-            if (!bindingAuraSwitches) AuraPreferences.setBool(this, AuraPreferences.KEY_AURA_FRESH_UNLOCK, checked)
-        }
-        swTiltShimmer.setOnCheckedChangeListener { _, checked ->
-            if (!bindingAuraSwitches) AuraPreferences.setBool(this, AuraPreferences.KEY_AURA_TILT, checked)
-        }
-        swCircadianComfort.setOnCheckedChangeListener { _, checked ->
-            if (!bindingAuraSwitches) AuraPreferences.setBool(this, AuraPreferences.KEY_AURA_CIRCADIAN, checked)
-        }
-        swChargingRipple.setOnCheckedChangeListener { _, checked ->
-            if (!bindingAuraSwitches) AuraPreferences.setBool(this, AuraPreferences.KEY_AURA_CHARGING, checked)
+            updateModeUi()
         }
 
         // Living Biomes & Sky controls
@@ -301,7 +195,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     override fun onResume() {
         super.onResume()
         MediaSessionTracker.getInstance(applicationContext).addListener(this)
-        updateAuraUi()
+        updateModeUi()
         updatePreviewButtons()
         refreshUi()
         refreshSkyCard()
@@ -323,10 +217,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         runOnUiThread { updateNowPlayingCard(state) }
     }
 
-    private fun updateAuraUi() {
-        val cfg = AuraPreferences.load(this)
-        val isAura = cfg.mode == WallpaperMode.AURA
-
+    private fun updateModeUi() {
+        val isAura = AuraPreferences.load(this).mode == WallpaperMode.AURA
         sectionAura.visibility = if (isAura) View.VISIBLE else View.GONE
         sectionBiomes.visibility = if (isAura) View.GONE else View.VISIBLE
 
@@ -334,29 +226,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeAura.setTextColor(if (isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
         btnModeBiomes.setBackgroundColor(if (!isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeBiomes.setTextColor(if (!isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-
-        btnAuraStyle.text = "Texture: ${cfg.style.title} ▾"
-        btnAuraColorMode.text = "Colors: ${cfg.colorMode.title} ▾"
-        btnAuraSpeed.text = "Motion: ${cfg.speed.title} ▾"
-
-        if (cfg.colorMode == AuraColorMode.FIXED_PALETTE) {
-            val pal = AuraPaletteEngine.curatedAt(cfg.pinnedPaletteIndex)
-            val displayIdx = ((cfg.pinnedPaletteIndex % AuraPaletteEngine.curatedPalettes.size) + AuraPaletteEngine.curatedPalettes.size) % AuraPaletteEngine.curatedPalettes.size + 1
-            btnAuraPalettePicker.text = "Palette: $displayIdx. ${pal.name} ▾"
-            btnAuraPalettePicker.visibility = View.VISIBLE
-            btnAuraShuffle.text = "Next"
-        } else {
-            btnAuraPalettePicker.visibility = View.GONE
-            btnAuraShuffle.text = "Shuffle"
-        }
-
-        bindingAuraSwitches = true
-        swInheritSong.isChecked = cfg.inheritSongPalette
-        swFreshUnlock.isChecked = cfg.freshOnUnlock
-        swTiltShimmer.isChecked = cfg.tiltShimmer
-        swCircadianComfort.isChecked = cfg.circadianComfort
-        swChargingRipple.isChecked = cfg.chargingRipple
-        bindingAuraSwitches = false
     }
 
     private fun refreshUi() {
