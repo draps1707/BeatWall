@@ -11,8 +11,8 @@ android {
         applicationId = "com.beatwall.lyrics"
         minSdk = 31
         targetSdk = 35
-        versionCode = 91
-        versionName = "12.2.0"
+        versionCode = 92
+        versionName = "12.3.0"
     }
 
     signingConfigs {
