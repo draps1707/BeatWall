@@ -491,6 +491,7 @@ class BeatWallService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            cosmicEngine.release()
             stopLoop()
             if (tiltRegistered) {
                 try { sensorManager?.unregisterListener(tiltListener) } catch (_: Exception) {}
@@ -904,7 +905,10 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun updateLoopState() {
-            if (needsAnimation()) {
+            val anim = needsAnimation()
+            val runVideo = anim && auraConfig.mode == WallpaperMode.COSMIC && (activeState == null || prevState == null)
+            cosmicEngine.setVideoActive(runVideo)
+            if (anim) {
                 setSurfaceFrameRate(if (isHighRateNeeded()) preferredHighFrameRate() else 0f)
                 scheduleNextFrame()
             } else {
@@ -913,6 +917,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun stopLoop() {
+            cosmicEngine.setVideoActive(false)
             frameScheduled = false
             lowRateCallbackPending = false
             choreographer.removeFrameCallback(this)

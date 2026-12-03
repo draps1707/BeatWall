@@ -1,4 +1,4 @@
-name: Build BeatWall v14.2 APK
+name: Build BeatWall v15.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v14.2)
+      - name: Build Signed Release APK (v15.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v14.2.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v15.0.apk
 
-      - name: Upload BeatWall v14.2 Release APK Artifact
+      - name: Upload BeatWall v15.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v14.2-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v14.2.apk"
+          name: BeatWall-v15.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v15.0.apk"
 
-      - name: Publish GitHub Release v14.2
+      - name: Publish GitHub Release v15.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v14.2
-          name: BeatWall v14.2
-          body: "BeatWall v14.2 — Cool & Silent Edition (~8x lower idle GPU power via smart adaptive 32/120 Hz refresh, CPU-precomputed shader nodes, 1-octave silk warp, and App Drawer sleep) with identical v12.5 8K volumetric depth and 120 Hz gesture smoothness."
-          files: "**/app/build/outputs/apk/release/BeatWall-v14.2.apk"
+          tag_name: v15.0
+          name: BeatWall v15.0
+          body: "BeatWall v15.0 — Cool & Silent Edition (~8x lower idle GPU power via smart adaptive 32/120 Hz refresh, CPU-precomputed shader nodes, 1-octave silk warp, and App Drawer sleep) with identical v12.5 8K volumetric depth and 120 Hz gesture smoothness."
+          files: "**/app/build/outputs/apk/release/BeatWall-v15.0.apk"
           fail_on_unmatched_files: false

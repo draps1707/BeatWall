@@ -16,19 +16,15 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * BeatWall v14.2 — Ananta 8K Living Observatory (Pure Butter Edition)
+ * BeatWall v15.0 — Ananta Living Universe (4K Cinema + 8K Portrait Stills)
  *
- * Renders native portrait 1200x2400 ARGB_8888 OLED-graded masterpieces from NASA,
- * ESA/Webb, ESA/Hubble, and ESO in a serene, zero-snap, continuous inward cosmic glide:
- *   - Zero-snap continuous handoff: incoming plate runs on its exact clock (0..8.5s) and
- *     continues seamlessly from 8.5s when promoted (mathematically impossible to jump/snap)
- *   - True optical 8.5-second quintic S-curve dissolve (outgoing stays 100% opaque underneath,
- *     incoming fades 0% -> 100% on top -> zero brightness dip)
- *   - Gyroscope completely removed (rock-steady, zero sensor wakeups)
- *   - 120 Hz tactile depth restored: Lock <-> Home (lockBlend) & App <-> Home (smoothZoom)
- *     pure geometric 2-layer parallax (zero brightness flash)
- *   - Liquid-butter Cosmic <-> Music crossfade (zero black wash when masterAlpha < 254)
- *   - Hard 2-slot RAM ceiling + pre-baked OLED vignettes + VSync-locked 60/120 fps
+ * Seamlessly unifies:
+ *   - Zero-copy hardware 4K space videos (rotated 90 deg portrait, 0.85x IMAX dream pace,
+ *     10 GB Wi-Fi-only rolling vault from ESO, ESA/Webb & NASA)
+ *   - 8K Portrait OLED-graded observatory stills (1200x2400 ARGB_8888, zero-snap 8.5s dissolves)
+ *   - 3 clean Cosmic sub-modes: MIXED (default), CINEMA (4K videos only), STILLS (8K stills only)
+ *   - 120 Hz Lock <-> Home & App <-> Home pure geometric 2-layer parallax (gyroscope disabled)
+ *   - Liquid-butter Cosmic <-> Music crossfade + hard decoder pause at 0% power when hidden
  */
 class CosmicLoopEngine(context: Context) {
 
@@ -38,11 +34,15 @@ class CosmicLoopEngine(context: Context) {
         private const val MIN_ZOOM = 1.00f
         private const val MAX_ZOOM = 1.24f
         private const val STAR_COUNT = 54
+        private const val VIDEO_FADE_SEC = 3.6f
+        private const val MAX_VIDEO_PLAY_SEC = 48.0f
     }
 
     private val assets = NasaCosmicAssetManager.getInstance(context)
+    private val videoVault = CosmicVideoVaultManager.getInstance(context)
+    private val cinemaPlayer = CosmicCinemaPlayer()
 
-    // Non-repeating Fisher-Yates shuffled deck of verified ready plate IDs
+    // Non-repeating Fisher-Yates shuffled deck of verified 8K stills
     private var deck = IntArray(0)
     private var deckPos = 0
     private var currentId = -1
@@ -52,7 +52,17 @@ class CosmicLoopEngine(context: Context) {
     private var lastShuffleSeed = -1
     private var chargeRipple = 0f
 
-    // Smooth home-page swipe parallax (gyroscope removed per user request)
+    // Non-repeating Fisher-Yates shuffled deck of verified 4K space videos
+    private var videoDeck = IntArray(0)
+    private var videoDeckPos = 0
+    private var showingVideo = false
+    private var videoAlpha = 0f
+    private var videoPlayElapsed = 0f
+    private var videoFadingOut = false
+    private var mixedStillHoldSec = 0f
+    private var videoLifecycleActive = true
+
+    // Smooth home-page swipe parallax (gyroscope removed)
     private var smoothPage = 0f
     private var currentRotDir = 1f
     private var nextRotDir = -1f
@@ -97,6 +107,21 @@ class CosmicLoopEngine(context: Context) {
             starColor[i] = palette[i % palette.size]
         }
         assets.ensureSyncedAsync()
+        videoVault.ensureSyncedAsync()
+    }
+
+    fun setVideoActive(active: Boolean) {
+        if (videoLifecycleActive == active) return
+        videoLifecycleActive = active
+        if (active && showingVideo) {
+            cinemaPlayer.resume()
+        } else {
+            cinemaPlayer.pause()
+        }
+    }
+
+    fun release() {
+        cinemaPlayer.release()
     }
 
     fun seedFromMusicArt(art: ProcessedArt?) {
@@ -121,15 +146,21 @@ class CosmicLoopEngine(context: Context) {
     }
 
     fun nudgeFreshOnUnlock() {
-        val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-        if (sceneElapsed < crossfadeStart && currentId >= 0) {
-            sceneElapsed = crossfadeStart
+        if (showingVideo) {
+            videoFadingOut = true
+        } else {
+            val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
+            if (sceneElapsed < crossfadeStart && currentId >= 0) {
+                sceneElapsed = crossfadeStart
+            }
         }
         assets.ensureSyncedAsync()
+        videoVault.ensureSyncedAsync()
     }
 
     fun triggerChargingRipple() {
         chargeRipple = 1.0f
+        videoVault.ensureSyncedAsync()
     }
 
     fun isActivelyAnimatingExtra(): Boolean = chargeRipple > 0.01f
@@ -177,6 +208,45 @@ class CosmicLoopEngine(context: Context) {
         }
     }
 
+    private fun pickNextVideo(ready: IntArray, avoidId: Int): Int {
+        if (ready.isEmpty()) return -1
+        if (ready.size == 1) return ready[0]
+        if (videoDeck.isEmpty() || videoDeckPos >= videoDeck.size || videoDeck.size < ready.size) {
+            val copy = ready.copyOf()
+            for (i in copy.size - 1 downTo 1) {
+                val j = Random.nextInt(i + 1)
+                val tmp = copy[i]
+                copy[i] = copy[j]
+                copy[j] = tmp
+            }
+            if (copy.size > 1 && copy[0] == avoidId) {
+                val tmp = copy[0]
+                copy[0] = copy[copy.size - 1]
+                copy[copy.size - 1] = tmp
+            }
+            videoDeck = copy
+            videoDeckPos = 0
+        }
+        val candidate = videoDeck[videoDeckPos++]
+        return if (candidate == avoidId && videoDeckPos < videoDeck.size) {
+            videoDeck[videoDeckPos++]
+        } else {
+            candidate
+        }
+    }
+
+    private fun startNextVideoClip(readyVideos: IntArray) {
+        val vidId = pickNextVideo(readyVideos, cinemaPlayer.activeId())
+        val meta = videoVault.getMeta(vidId) ?: return
+        val file = videoVault.videoFile(meta)
+        if (!file.exists()) return
+        showingVideo = true
+        videoFadingOut = false
+        videoPlayElapsed = 0f
+        cinemaPlayer.startClip(meta, file)
+        if (!videoLifecycleActive) cinemaPlayer.pause()
+    }
+
     fun step(
         dtSec: Float,
         config: AuraConfig,
@@ -188,53 +258,101 @@ class CosmicLoopEngine(context: Context) {
         val dt = dtSec.coerceIn(0.001f, 0.1f)
         totalTime += dt
 
-        // Quick Settings tile tap -> smoothly dissolve immediately into next cosmic vista
+        // Quick Settings tile tap -> skip smoothly to next vista/clip
         if (lastShuffleSeed != -1 && config.paletteShuffleSeed != lastShuffleSeed) {
-            val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-            if (sceneElapsed < crossfadeStart) {
-                sceneElapsed = crossfadeStart
+            if (showingVideo) {
+                videoFadingOut = true
+            } else {
+                val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
+                if (sceneElapsed < crossfadeStart) sceneElapsed = crossfadeStart
             }
         }
         lastShuffleSeed = config.paletteShuffleSeed
 
-        val ready = assets.readyIds()
-        if (ready.isNotEmpty()) {
+        // 1. Always keep the zero-snap 8K Stills engine gently stepping as base/fallback layer
+        val readyStills = assets.readyIds()
+        if (readyStills.isNotEmpty()) {
             if (currentId < 0) {
-                currentId = pickNextPlate(ready, -1)
-                nextId = pickNextPlate(ready, currentId)
+                currentId = pickNextPlate(readyStills, -1)
+                nextId = pickNextPlate(readyStills, currentId)
                 applyMetaColors(currentId)
                 assets.prefetch(currentId)
                 if (nextId >= 0) assets.prefetch(nextId)
                 sceneElapsed = 0f
             } else {
-                if (nextId < 0 || (nextId == currentId && ready.size > 1)) {
-                    nextId = pickNextPlate(ready, currentId)
+                if (nextId < 0 || (nextId == currentId && readyStills.size > 1)) {
+                    nextId = pickNextPlate(readyStills, currentId)
                 }
-                sceneElapsed += dt
-
-                // Proactively decode upcoming plate well before the 8.5s dissolve begins
-                if (sceneElapsed >= SCENE_DURATION_SEC - CROSSFADE_SEC - 3.5f && nextId >= 0) {
-                    assets.prefetch(nextId)
-                }
-
-                // ZERO-SNAP HANDOFF: incoming plate was at exact clock (0 -> CROSSFADE_SEC),
-                // so when promoted to currentId we continue from CROSSFADE_SEC (NOT 0f!)
-                if (sceneElapsed >= SCENE_DURATION_SEC) {
-                    val nextReady = (nextId >= 0 && assets.getPlate(nextId) != null)
-                    if (nextReady && nextId != currentId) {
-                        val overshoot = (sceneElapsed - SCENE_DURATION_SEC).coerceIn(0f, 0.5f)
-                        currentId = nextId
-                        nextId = pickNextPlate(ready, currentId)
-                        applyMetaColors(currentId)
-                        currentRotDir = nextRotDir
-                        nextRotDir = -currentRotDir
-                        currentPanAngle = nextPanAngle
-                        nextPanAngle = (nextPanAngle + 2.1f) % (2.0 * PI).toFloat()
-                        sceneElapsed = CROSSFADE_SEC + overshoot
-                    } else {
-                        sceneElapsed = SCENE_DURATION_SEC - 0.05f
+                // Advance stills when not fully covered by a 4K video
+                if (videoAlpha < 0.98f) {
+                    sceneElapsed += dt
+                    if (sceneElapsed >= SCENE_DURATION_SEC - CROSSFADE_SEC - 3.5f && nextId >= 0) {
+                        assets.prefetch(nextId)
+                    }
+                    if (sceneElapsed >= SCENE_DURATION_SEC) {
+                        val nextReady = (nextId >= 0 && assets.getPlate(nextId) != null)
+                        if (nextReady && nextId != currentId) {
+                            val overshoot = (sceneElapsed - SCENE_DURATION_SEC).coerceIn(0f, 0.5f)
+                            currentId = nextId
+                            nextId = pickNextPlate(readyStills, currentId)
+                            applyMetaColors(currentId)
+                            currentRotDir = nextRotDir
+                            nextRotDir = -currentRotDir
+                            currentPanAngle = nextPanAngle
+                            nextPanAngle = (nextPanAngle + 2.1f) % (2.0 * PI).toFloat()
+                            sceneElapsed = CROSSFADE_SEC + overshoot
+                        } else {
+                            sceneElapsed = SCENE_DURATION_SEC - 0.05f
+                        }
                     }
                 }
+            }
+        }
+
+        // 2. Orchestrate 4K Cinema Video layer (MIXED / CINEMA / STILLS)
+        val subMode = config.cosmicSubMode
+        val readyVideos = videoVault.readyIds()
+        if (subMode == CosmicSubMode.STILLS || readyVideos.isEmpty()) {
+            if (showingVideo) {
+                videoFadingOut = true
+            }
+            if (videoAlpha > 0f) {
+                videoAlpha = (videoAlpha - dt / VIDEO_FADE_SEC).coerceAtLeast(0f)
+                if (videoAlpha <= 0.001f) {
+                    showingVideo = false
+                    cinemaPlayer.pause()
+                }
+            }
+        } else if (showingVideo) {
+            videoPlayElapsed += dt
+            val remSec = cinemaPlayer.remainingSeconds()
+            if (cinemaPlayer.isCompleted() || remSec <= VIDEO_FADE_SEC || videoPlayElapsed >= MAX_VIDEO_PLAY_SEC) {
+                videoFadingOut = true
+            }
+            if (videoFadingOut) {
+                videoAlpha = (videoAlpha - dt / VIDEO_FADE_SEC).coerceAtLeast(0f)
+                if (videoAlpha <= 0.002f) {
+                    videoAlpha = 0f
+                    videoFadingOut = false
+                    if (subMode == CosmicSubMode.CINEMA) {
+                        // Immediately transition into next unvisited 4K video
+                        startNextVideoClip(readyVideos)
+                    } else {
+                        // MIXED mode: pause video decoder cleanly and glide through 1 serene 8K still
+                        showingVideo = false
+                        cinemaPlayer.pause()
+                        mixedStillHoldSec = 0f
+                    }
+                }
+            } else if (cinemaPlayer.isReady()) {
+                videoAlpha = (videoAlpha + dt / VIDEO_FADE_SEC).coerceAtMost(1f)
+            }
+        } else {
+            // Not currently playing a video: start immediately in CINEMA, or after 22s still in MIXED
+            mixedStillHoldSec += dt
+            val readyToLaunchVideo = (subMode == CosmicSubMode.CINEMA) || (mixedStillHoldSec >= 22.0f)
+            if (readyToLaunchVideo) {
+                startNextVideoClip(readyVideos)
             }
         }
 
@@ -259,22 +377,9 @@ class CosmicLoopEngine(context: Context) {
         val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f)
         val nightDim = computeCircadianDim(config)
 
-        // Only fill solid OLED black when fully opaque (never wash over outgoing Music during crossfade!)
         if (masterAlpha >= 254) {
             canvas.drawColor(Color.BLACK)
         }
-
-        val curBmp = if (currentId >= 0) assets.getPlate(currentId) else null
-        val nxtBmp = if (nextId >= 0 && nextId != currentId) assets.getPlate(nextId) else null
-
-        val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-        val blendRaw = if (sceneElapsed > crossfadeStart && nxtBmp != null) {
-            ((sceneElapsed - crossfadeStart) / CROSSFADE_SEC).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        // Silky quintic S-curve (zero sudden start/stop)
-        val blend = blendRaw * blendRaw * blendRaw * (10f - 15f * blendRaw + 6f * blendRaw * blendRaw)
 
         // Tactile 120 Hz Lock <-> Home & App <-> Home pure geometric depth (zero brightness dimming!)
         val lockScale = 1f + lockBlend.coerceIn(0f, 1f) * 0.055f
@@ -282,41 +387,67 @@ class CosmicLoopEngine(context: Context) {
         val interactiveScale = lockScale * appZoomScale
         val lockShiftY = -lockBlend.coerceIn(0f, 1f) * height * 0.022f
 
-        val baseAlpha255 = (alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
+        // Smooth quintic video fade curve
+        val vBlend = videoAlpha * videoAlpha * videoAlpha * (10f - 15f * videoAlpha + 6f * videoAlpha * videoAlpha)
 
-        // 1. Outgoing / Current portrait masterpiece stays FULL opacity underneath (zero brightness dip!)
-        if (curBmp != null && !curBmp.isRecycled && baseAlpha255 > 1) {
-            val curProgress = (sceneElapsed / SCENE_DURATION_SEC).coerceIn(0f, 1f)
-            drawPortraitVista(
-                canvas, curBmp, width, height,
-                progress = curProgress,
-                rotDir = currentRotDir,
-                panAngle = currentPanAngle,
-                interactiveScale = interactiveScale,
-                lockShiftY = lockShiftY,
-                alpha255 = baseAlpha255
-            )
-        }
+        // 1. Draw 8K Portrait Stills underneath whenever video isn't 100% opaque
+        if (vBlend < 0.995f) {
+            val curBmp = if (currentId >= 0) assets.getPlate(currentId) else null
+            val nxtBmp = if (nextId >= 0 && nextId != currentId) assets.getPlate(nextId) else null
 
-        // 2. Incoming portrait masterpiece glides smoothly 0% -> 100% on top at its EXACT real clock!
-        if (nxtBmp != null && !nxtBmp.isRecycled && blend > 0.002f) {
-            val nxtAlpha = (blend * alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
-            if (nxtAlpha > 1) {
-                val nxtElapsed = (sceneElapsed - crossfadeStart).coerceIn(0f, CROSSFADE_SEC)
-                val nxtProgress = (nxtElapsed / SCENE_DURATION_SEC).coerceIn(0f, 1f)
+            val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
+            val blendRaw = if (sceneElapsed > crossfadeStart && nxtBmp != null) {
+                ((sceneElapsed - crossfadeStart) / CROSSFADE_SEC).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val blend = blendRaw * blendRaw * blendRaw * (10f - 15f * blendRaw + 6f * blendRaw * blendRaw)
+            val baseAlpha255 = (alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
+
+            if (curBmp != null && !curBmp.isRecycled && baseAlpha255 > 1) {
+                val curProgress = (sceneElapsed / SCENE_DURATION_SEC).coerceIn(0f, 1f)
                 drawPortraitVista(
-                    canvas, nxtBmp, width, height,
-                    progress = nxtProgress,
-                    rotDir = nextRotDir,
-                    panAngle = nextPanAngle,
+                    canvas, curBmp, width, height,
+                    progress = curProgress,
+                    rotDir = currentRotDir,
+                    panAngle = currentPanAngle,
                     interactiveScale = interactiveScale,
                     lockShiftY = lockShiftY,
-                    alpha255 = nxtAlpha
+                    alpha255 = baseAlpha255
                 )
+            }
+
+            if (nxtBmp != null && !nxtBmp.isRecycled && blend > 0.002f) {
+                val nxtAlpha = (blend * alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
+                if (nxtAlpha > 1) {
+                    val nxtElapsed = (sceneElapsed - crossfadeStart).coerceIn(0f, CROSSFADE_SEC)
+                    val nxtProgress = (nxtElapsed / SCENE_DURATION_SEC).coerceIn(0f, 1f)
+                    drawPortraitVista(
+                        canvas, nxtBmp, width, height,
+                        progress = nxtProgress,
+                        rotDir = nextRotDir,
+                        panAngle = nextPanAngle,
+                        interactiveScale = interactiveScale,
+                        lockShiftY = lockShiftY,
+                        alpha255 = nxtAlpha
+                    )
+                }
             }
         }
 
-        // 3. Delicate 2-layer twinkling foreground starlight (moves slightly deeper on Lock/App zoom!)
+        // 2. Draw Zero-Copy Hardware 4K Space Video on top with silky quintic dissolve!
+        if (vBlend > 0.004f) {
+            val vidAlpha255 = (vBlend * alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
+            cinemaPlayer.drawFrame(
+                canvas, width, height,
+                interactiveScale = interactiveScale,
+                lockShiftY = lockShiftY,
+                smoothPage = smoothPage,
+                alpha255 = vidAlpha255
+            )
+        }
+
+        // 3. Delicate 2-layer twinkling foreground starlight (unifies stills & 4K video transitions!)
         drawSubtleStarlight(canvas, width, height, lockBlend, smoothZoom, alphaF * nightDim)
 
         // 4. Gentle charging harmonic light ring
@@ -344,7 +475,6 @@ class CosmicLoopEngine(context: Context) {
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
-        // Cover screen cleanly with margin for gentle rotation, swipe & lock/app depth
         val coverScale = maxOf(width / bw, height / bh) * 1.12f
         val zoom = (MIN_ZOOM + (MAX_ZOOM - MIN_ZOOM) * progress) * interactiveScale
         val halfW = (bw * coverScale * zoom) * 0.5f
@@ -381,7 +511,6 @@ class CosmicLoopEngine(context: Context) {
         val h = height.toFloat()
         val cx = w * 0.5f
         val cy = h * 0.5f
-        // Deeper 2nd-layer parallax for stars during Lock <-> Home & App <-> Home zoom
         val starZoom = 1f + lockBlend.coerceIn(0f, 1f) * 0.09f + smoothZoom.coerceIn(0f, 1f) * 0.11f
         val starShiftY = -lockBlend.coerceIn(0f, 1f) * h * 0.042f
 
@@ -392,7 +521,7 @@ class CosmicLoopEngine(context: Context) {
             val py = cy + (baseY - cy) * starZoom + starShiftY * starDepth[i]
             if (px < -4f || px > w + 4f || py < -4f || py > h + 4f) continue
             val tw = 0.35f + 0.65f * (0.5f + 0.5f * sin(totalTime * 1.35f + starPhase[i]))
-            val a = (tw * alphaScale * 135f).toInt().coerceIn(0, 255)
+            val a = (tw * alphaScale * 125f).toInt().coerceIn(0, 255)
             if (a <= 4) continue
             starPaint.color = (starColor[i] and 0x00FFFFFF) or (a shl 24)
             canvas.drawCircle(px, py, starSize[i], starPaint)

@@ -49,6 +49,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var sectionBiomes: View
     private lateinit var txtCosmicStatus: TextView
     private lateinit var btnRefreshNasa: Button
+    private lateinit var btnClearVault: Button
+    private lateinit var btnCosmicMixed: Button
+    private lateinit var btnCosmicCinema: Button
+    private lateinit var btnCosmicStills: Button
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -98,6 +102,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         sectionBiomes = findViewById(R.id.sectionBiomes)
         txtCosmicStatus = findViewById(R.id.txtCosmicStatus)
         btnRefreshNasa = findViewById(R.id.btnRefreshNasa)
+        btnClearVault = findViewById(R.id.btnClearVault)
+        btnCosmicMixed = findViewById(R.id.btnCosmicMixed)
+        btnCosmicCinema = findViewById(R.id.btnCosmicCinema)
+        btnCosmicStills = findViewById(R.id.btnCosmicStills)
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -134,9 +142,39 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             updateModeUi()
             syncNasaStatus(forceLive = false)
         }
+        btnCosmicMixed.setOnClickListener {
+            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.MIXED)
+            updateModeUi()
+        }
+        btnCosmicCinema.setOnClickListener {
+            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.CINEMA)
+            updateModeUi()
+        }
+        btnCosmicStills.setOnClickListener {
+            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.STILLS)
+            updateModeUi()
+        }
         btnRefreshNasa.setOnClickListener {
-            txtCosmicStatus.text = "● Refreshing Live Earth, Sun & Observatory Vault..."
+            txtCosmicStatus.text = "● Syncing 4K Cinema & 8K Observatory..."
             syncNasaStatus(forceLive = true)
+        }
+        btnClearVault.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Clear Cosmic Vault?")
+                .setMessage("This frees all cached 4K space videos and 8K observatory stills. BeatWall will re-sync fresh media automatically on Wi-Fi.")
+                .setPositiveButton("Clear") { _, _ ->
+                    txtCosmicStatus.text = "● Clearing vault..."
+                    NasaCosmicAssetManager.getInstance(applicationContext).clearVault {
+                        CosmicVideoVaultManager.getInstance(applicationContext).clearVault {
+                            runOnUiThread {
+                                txtCosmicStatus.text = "● Vault cleared (0 MB / 10.0 GB)"
+                                Toast.makeText(this, "Cosmic vault cleared", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
         btnModeBiomes.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.BIOMES)
@@ -253,24 +291,36 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeCosmic.setTextColor(if (isCosmic) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
         btnModeBiomes.setBackgroundColor(if (isBiomes) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeBiomes.setTextColor(if (isBiomes) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+
+        val sub = AuraPreferences.load(this).cosmicSubMode
+        btnCosmicMixed.setBackgroundColor(if (sub == CosmicSubMode.MIXED) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
+        btnCosmicMixed.setTextColor(if (sub == CosmicSubMode.MIXED) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        btnCosmicCinema.setBackgroundColor(if (sub == CosmicSubMode.CINEMA) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
+        btnCosmicCinema.setTextColor(if (sub == CosmicSubMode.CINEMA) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        btnCosmicStills.setBackgroundColor(if (sub == CosmicSubMode.STILLS) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
+        btnCosmicStills.setTextColor(if (sub == CosmicSubMode.STILLS) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
     }
 
     private fun syncNasaStatus(forceLive: Boolean) {
-        val mgr = NasaCosmicAssetManager.getInstance(applicationContext)
-        val coreTotal = NasaCosmicAssetManager.CORE_COUNT
+        val stillMgr = NasaCosmicAssetManager.getInstance(applicationContext)
+        val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
         val updateLabel = {
             runOnUiThread {
-                val n = mgr.cachedCount()
-                val mb = String.format(Locale.US, "%.1f", mgr.totalCacheSizeMb())
-                txtCosmicStatus.text = if (n >= coreTotal) {
-                    "● $n 8K Plates Ready ($mb MB / 1.0 GB) • Wi-Fi Auto-Growing"
+                val vCount = vidMgr.cachedCount()
+                val sCount = stillMgr.cachedCount()
+                val totalBytes = vidMgr.totalSizeBytes() + stillMgr.totalCacheSizeBytes()
+                val sizeStr = if (totalBytes >= 1024L * 1024L * 1024L) {
+                    String.format(Locale.US, "%.2f GB", totalBytes / (1024f * 1024f * 1024f))
                 } else {
-                    "● Syncing 8K Observatory ($n/$coreTotal core • $mb MB)..."
+                    String.format(Locale.US, "%.0f MB", totalBytes / (1024f * 1024f))
                 }
+                val wifiTag = if (vidMgr.isOnUnmeteredWifi()) "Wi-Fi Ready" else "Waiting for Wi-Fi"
+                txtCosmicStatus.text = "● $vCount Videos + $sCount Stills ($sizeStr / 10.0 GB) • $wifiTag"
             }
         }
         updateLabel()
-        mgr.ensureSyncedAsync(forceLiveRefresh = forceLive, onProgress = updateLabel)
+        stillMgr.ensureSyncedAsync(forceLiveRefresh = forceLive, onProgress = updateLabel)
+        vidMgr.ensureSyncedAsync(forceNow = forceLive, onProgress = updateLabel)
     }
 
     private fun refreshUi() {

@@ -280,6 +280,27 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
 
     fun totalCacheSizeMb(): Float = totalCacheSizeBytes() / (1024f * 1024f)
 
+    @Synchronized
+    fun clearVault(onDone: (() -> Unit)? = null) {
+        netExecutor.execute {
+            try {
+                for (m in metaMap.values) {
+                    val f = plateFile(m.fileName)
+                    if (f.exists()) f.delete()
+                }
+                metaMap.clear()
+                memCache.evictAll()
+                if (indexFile.exists()) indexFile.delete()
+                cacheDir.listFiles()?.forEach { it.delete() }
+                cachedReadyIds = IntArray(0)
+                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+            } catch (_: Throwable) {
+            } finally {
+                onDone?.invoke()
+            }
+        }
+    }
+
     /** Non-blocking RAM lookup for render thread; schedules background ARGB_8888 decode if needed. */
     fun getPlate(id: Int): Bitmap? {
         memCache.get(id)?.let { if (!it.isRecycled) return it }
