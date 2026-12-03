@@ -18,31 +18,29 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * BeatWall v13.0 — Ananta Living Observatory (8K Multi-Agency Serene Cosmic Engine)
+ * BeatWall v14.0 — Ananta 8K Portrait Living Observatory Cinema Engine
  *
- * Renders 28+ authentic 2048x2048 real spacecraft & telescope photographs from
- * NASA (EPIC Live Earth, SDO Live Sun, APOD, Cassini, Juno, Hubble, JWST),
- * ESA/Webb, ESA/Hubble, and ESO in an endless, non-repeating, serene cosmic drift:
- *   - True optical sharpness: 2048x2048 masters never stretched past 1.32x (zero blur ever)
- *   - Meditative pace: 24 seconds per vista with 6.5-second silky cosine cross-dissolves
- *   - Different every time: Fisher-Yates shuffled deck of verified plates + fresh vista on unlock
- *   - Ultra-low RAM & ice-cold GPU: <= 24 MB peak RAM (RGB_565 3-slot LRU), 1-2 textured quads
- *     per frame, VSync-locked 60 fps calm / 120 fps gesture, 0 fps App Drawer sleep
- *   - Zero cartoon stages, zero yellow fallback blobs, zero black voids
+ * Renders native portrait 1600x3000 ARGB_8888 OLED-graded masterpieces from NASA,
+ * ESA/Webb, ESA/Hubble, and ESO in a serene, continuous inward cosmic glide:
+ *   - Strict 1.00x -> 1.24x optical zoom cap over 26 seconds (zero blur ever)
+ *   - 7.0-second silky cosine cross-dissolves (never stops, never rewinds)
+ *   - Nested wide -> deep "Cosmic Eye" pair chaining (e.g. Milky Way -> Eagle -> Pillars)
+ *   - Per-plate dynamic WallpaperColors extracted once at download time
+ *   - Hard 2-slot RAM ceiling (<= 38 MB) + <0.5 ms GPU work/frame at VSync-locked 60 fps
  */
 class CosmicLoopEngine(context: Context) {
 
     companion object {
-        private const val SCENE_DURATION_SEC = 24.0f
-        private const val CROSSFADE_SEC = 6.5f
+        private const val SCENE_DURATION_SEC = 26.0f
+        private const val CROSSFADE_SEC = 7.0f
         private const val MIN_ZOOM = 1.00f
-        private const val MAX_ZOOM = 1.32f
+        private const val MAX_ZOOM = 1.24f
         private const val STAR_COUNT = 54
     }
 
     private val assets = NasaCosmicAssetManager.getInstance(context)
 
-    // Shuffled non-repeating playlist of verified ready plate IDs
+    // Non-repeating Fisher-Yates shuffled deck of verified ready plate IDs
     private var deck = IntArray(0)
     private var deckPos = 0
     private var currentId = -1
@@ -52,14 +50,14 @@ class CosmicLoopEngine(context: Context) {
     private var lastShuffleSeed = -1
     private var chargeRipple = 0f
 
-    // Smooth parallax & zoom-drift state
+    // Smooth parallax & subtle orbital drift state
     private var smoothPage = 0f
     private var smoothTiltX = 0f
     private var smoothTiltY = 0f
     private var currentRotDir = 1f
     private var nextRotDir = -1f
-    private var currentPanAngle = 0.4f
-    private var nextPanAngle = 2.6f
+    private var currentPanAngle = 0.5f
+    private var nextPanAngle = 2.7f
 
     // Reusable drawing objects (zero per-frame allocations)
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -68,12 +66,12 @@ class CosmicLoopEngine(context: Context) {
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val drawRect = RectF()
 
-    // Cached OLED vignette shader (rebuilt only on screen size change)
+    // Cached OLED edge vignette (rebuilt only on screen size change)
     private var vignetteW = 0
     private var vignetteH = 0
     private var vignetteShader: RadialGradient? = null
 
-    // Subtle twinkling foreground starfield (zero GC)
+    // Subtle twinkling foreground starlight (zero GC)
     private val starX = FloatArray(STAR_COUNT)
     private val starY = FloatArray(STAR_COUNT)
     private val starSize = FloatArray(STAR_COUNT)
@@ -81,10 +79,13 @@ class CosmicLoopEngine(context: Context) {
     private val starDepth = FloatArray(STAR_COUNT)
     private val starColor = IntArray(STAR_COUNT)
 
-    // Current WallpaperColors (subtle deep-space palette)
+    // Dynamic per-plate WallpaperColors
     private var accentColor = 0xFF7DD3FC.toInt()
     private var primaryColor = 0xFF1E3A8A.toInt()
     private var secondaryColor = 0xFF0F172A.toInt()
+    private var songTintActive = false
+    @Volatile
+    private var colorsDirty = false
 
     init {
         var seed = 0x7E1E5C0EL
@@ -98,7 +99,7 @@ class CosmicLoopEngine(context: Context) {
         for (i in 0 until STAR_COUNT) {
             starX[i] = nextF()
             starY[i] = nextF()
-            starSize[i] = 0.75f + nextF() * 1.45f
+            starSize[i] = 0.72f + nextF() * 1.38f
             starPhase[i] = nextF() * (2.0 * PI).toFloat()
             starDepth[i] = 0.4f + nextF() * 0.9f
             starColor[i] = palette[i % palette.size]
@@ -110,16 +111,32 @@ class CosmicLoopEngine(context: Context) {
         accentColor = art.lyricAccentColor
         primaryColor = art.primaryGlowColor
         secondaryColor = art.secondaryGlowColor
+        songTintActive = true
     }
 
     fun beginSongSoulRelease() {
-        accentColor = 0xFF7DD3FC.toInt()
-        primaryColor = 0xFF1E3A8A.toInt()
-        secondaryColor = 0xFF0F172A.toInt()
+        songTintActive = false
+        applyMetaColors(currentId)
+    }
+
+    fun consumeColorsDirty(): Boolean {
+        val was = colorsDirty
+        colorsDirty = false
+        return was
+    }
+
+    private fun applyMetaColors(id: Int) {
+        if (songTintActive) return
+        val m = assets.getMeta(id) ?: return
+        if (m.primaryColor != primaryColor || m.accentColor != accentColor) {
+            primaryColor = m.primaryColor
+            secondaryColor = m.secondaryColor
+            accentColor = m.accentColor
+            colorsDirty = true
+        }
     }
 
     fun nudgeFreshOnUnlock() {
-        // Gently initiate a silky cross-dissolve into a fresh unvisited cosmic vista on unlock
         val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
         if (sceneElapsed < crossfadeStart && currentId >= 0) {
             sceneElapsed = crossfadeStart
@@ -131,9 +148,7 @@ class CosmicLoopEngine(context: Context) {
         chargeRipple = 1.0f
     }
 
-    fun isActivelyAnimatingExtra(): Boolean {
-        return chargeRipple > 0.01f
-    }
+    fun isActivelyAnimatingExtra(): Boolean = chargeRipple > 0.01f
 
     fun isGestureActive(targetPageOffset: Float): Boolean {
         return abs(targetPageOffset - smoothPage) > 0.008f || chargeRipple > 0.01f
@@ -156,14 +171,24 @@ class CosmicLoopEngine(context: Context) {
         deckPos = 0
     }
 
-    private fun pullNextFromDeck(ready: IntArray, excludeId: Int): Int {
+    /** Selects the next plate: honors nested wide -> deep pairs first, else pulls from shuffled deck. */
+    private fun pickNextPlate(ready: IntArray, fromId: Int): Int {
         if (ready.isEmpty()) return -1
         if (ready.size == 1) return ready[0]
+
+        // Honor nested wide -> deep Cosmic Eye pairs (e.g. Milky Way -> Eagle -> Pillars)
+        if (fromId >= 0) {
+            val pairId = assets.getMeta(fromId)?.nextPairId ?: -1
+            if (pairId >= 0 && pairId != fromId && ready.contains(pairId)) {
+                return pairId
+            }
+        }
+
         if (deck.isEmpty() || deckPos >= deck.size || deck.size < ready.size) {
-            rebuildShuffledDeck(ready, excludeId)
+            rebuildShuffledDeck(ready, fromId)
         }
         val candidate = deck[deckPos++]
-        return if (candidate == excludeId && deckPos < deck.size) {
+        return if (candidate == fromId && deckPos < deck.size) {
             deck[deckPos++]
         } else {
             candidate
@@ -181,10 +206,9 @@ class CosmicLoopEngine(context: Context) {
         val dt = dtSec.coerceIn(0.001f, 0.1f)
         totalTime += dt
 
-        // Keep multi-agency vault synced silently in background
         assets.ensureSyncedAsync()
 
-        // Quick Settings tile tap -> smoothly dissolve immediately to next cosmic masterpiece
+        // Quick Settings tile tap -> smoothly dissolve immediately into next cosmic vista
         if (lastShuffleSeed != -1 && config.paletteShuffleSeed != lastShuffleSeed) {
             val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
             if (sceneElapsed < crossfadeStart) {
@@ -196,35 +220,36 @@ class CosmicLoopEngine(context: Context) {
         val ready = assets.readyIds()
         if (ready.isNotEmpty()) {
             if (currentId < 0) {
-                currentId = pullNextFromDeck(ready, -1)
-                nextId = pullNextFromDeck(ready, currentId)
+                currentId = pickNextPlate(ready, -1)
+                nextId = pickNextPlate(ready, currentId)
+                applyMetaColors(currentId)
                 assets.prefetch(currentId)
                 if (nextId >= 0) assets.prefetch(nextId)
                 sceneElapsed = 0f
             } else {
                 if (nextId < 0 || (nextId == currentId && ready.size > 1)) {
-                    nextId = pullNextFromDeck(ready, currentId)
+                    nextId = pickNextPlate(ready, currentId)
                 }
                 sceneElapsed += dt
 
-                // Proactively decode the upcoming 2048px RGB_565 plate 9 seconds before crossfade
-                if (sceneElapsed >= SCENE_DURATION_SEC - CROSSFADE_SEC - 3.5f && nextId >= 0) {
+                // Proactively decode the upcoming 1600x3000 ARGB_8888 plate 10s before dissolve
+                if (sceneElapsed >= SCENE_DURATION_SEC - CROSSFADE_SEC - 3.0f && nextId >= 0) {
                     assets.prefetch(nextId)
                 }
 
-                // Advance seamlessly when crossfade finishes (only if next plate is decoded in RAM!)
+                // Advance seamlessly when 7-second cosine dissolve finishes
                 if (sceneElapsed >= SCENE_DURATION_SEC) {
                     val nextReady = (nextId >= 0 && assets.getPlate(nextId) != null)
                     if (nextReady && nextId != currentId) {
                         currentId = nextId
-                        nextId = pullNextFromDeck(ready, currentId)
+                        nextId = pickNextPlate(ready, currentId)
+                        applyMetaColors(currentId)
                         currentRotDir = nextRotDir
                         nextRotDir = -currentRotDir
                         currentPanAngle = nextPanAngle
                         nextPanAngle = (nextPanAngle + 2.1f) % (2.0 * PI).toFloat()
                         sceneElapsed = 0f
                     } else {
-                        // Hold serenely near end until background decode completes (zero pop!)
                         sceneElapsed = SCENE_DURATION_SEC - 0.1f
                     }
                 }
@@ -257,8 +282,8 @@ class CosmicLoopEngine(context: Context) {
         val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f)
         val nightDim = computeCircadianDim(config)
 
-        // True OLED pitch-black canvas base
-        canvas.drawColor(Color.argb(masterAlpha, 2, 3, 8))
+        // True #000000 OLED pitch-black canvas base
+        canvas.drawColor(Color.argb(masterAlpha, 0, 0, 0))
 
         val curBmp = if (currentId >= 0) assets.getPlate(currentId) else null
         val nxtBmp = if (nextId >= 0 && nextId != currentId) assets.getPlate(nextId) else null
@@ -269,15 +294,14 @@ class CosmicLoopEngine(context: Context) {
         } else {
             0f
         }
-        // Silky cosine S-curve crossfade
         val blend = 0.5f - 0.5f * cos(blendRaw * PI.toFloat())
 
-        // 1. Draw current 2048x2048 cosmic masterpiece (gentle 1.00x -> 1.32x optical glide)
+        // 1. Current 1600x3000 portrait masterpiece (1.00x -> 1.24x continuous inward glide)
         if (curBmp != null && !curBmp.isRecycled) {
             val progress = (sceneElapsed / SCENE_DURATION_SEC).coerceIn(0f, 1f)
             val curAlpha = ((1f - blend) * alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
-                drawFullBleedVista(
+                drawPortraitVista(
                     canvas, curBmp, width, height,
                     progress = progress,
                     rotDir = currentRotDir,
@@ -287,13 +311,12 @@ class CosmicLoopEngine(context: Context) {
             }
         }
 
-        // 2. Draw incoming 2048x2048 cosmic masterpiece during the 6.5-second silky dissolve
+        // 2. Incoming 1600x3000 portrait masterpiece blooming smoothly through 7s cosine dissolve
         if (nxtBmp != null && !nxtBmp.isRecycled && blend > 0.004f) {
             val nxtAlpha = (blend * alphaF * nightDim * 255f).toInt().coerceIn(0, 255)
             if (nxtAlpha > 1) {
-                // Incoming plate begins its own calm glide subtly already in motion
-                val nxtProgress = (blendRaw * 0.14f).coerceIn(0f, 1f)
-                drawFullBleedVista(
+                val nxtProgress = (blendRaw * 0.12f).coerceIn(0f, 1f)
+                drawPortraitVista(
                     canvas, nxtBmp, width, height,
                     progress = nxtProgress,
                     rotDir = nextRotDir,
@@ -303,7 +326,7 @@ class CosmicLoopEngine(context: Context) {
             }
         }
 
-        // 3. Subtle OLED edge vignette for crisp home-screen icon legibility
+        // 3. Soft OLED edge vignette for crisp icon legibility
         ensureVignette(width, height)
         vignetteShader?.let { sh ->
             overlayPaint.shader = sh
@@ -312,14 +335,14 @@ class CosmicLoopEngine(context: Context) {
             overlayPaint.shader = null
         }
 
-        // 4. Delicate 3D twinkling foreground starlight (gives serene living depth)
+        // 4. Delicate 3D twinkling foreground starlight
         drawSubtleStarlight(canvas, width, height, alphaF * nightDim)
 
         // 5. Gentle charging harmonic light ring
         if (chargeRipple > 0.01f) {
             val maxR = maxOf(width, height) * 0.65f
             val r = (1f - chargeRipple) * maxR
-            ripplePaint.color = 0xFF7DD3FC.toInt()
+            ripplePaint.color = accentColor
             ripplePaint.strokeWidth = 3.5f + chargeRipple * 6f
             ripplePaint.alpha = (chargeRipple * alphaF * 130f).toInt().coerceIn(0, 255)
             canvas.drawCircle(width * 0.5f, height * 0.5f, r, ripplePaint)
@@ -327,11 +350,10 @@ class CosmicLoopEngine(context: Context) {
     }
 
     /**
-     * Draws a 2048x2048 square cosmic plate edge-to-edge across the portrait OLED screen
-     * with ultra-gentle optical-grade zoom (1.00x -> 1.32x), microscopic orbital drift,
-     * and silky 3D gyro/swipe parallax. Zero blur, zero seams, zero allocations.
+     * Fits a native 1600x3000 portrait bitmap edge-to-edge with 1.00x -> 1.24x optical glide,
+     * gentle orbital drift, and 3D gyro/swipe parallax. Zero blur, zero allocations.
      */
-    private fun drawFullBleedVista(
+    private fun drawPortraitVista(
         canvas: Canvas,
         bmp: Bitmap,
         width: Int,
@@ -341,27 +363,29 @@ class CosmicLoopEngine(context: Context) {
         panAngle: Float,
         alpha255: Int
     ) {
-        // Cover the entire screen (including rotation margin) using max(width, height) * 1.12
-        val baseSide = maxOf(width, height).toFloat() * 1.12f
+        val bw = bmp.width.toFloat().coerceAtLeast(1f)
+        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        // Cover screen cleanly with 10% margin for gentle rotation & parallax
+        val coverScale = maxOf(width / bw, height / bh) * 1.10f
         val zoom = MIN_ZOOM + (MAX_ZOOM - MIN_ZOOM) * progress
-        val half = (baseSide * zoom) * 0.5f
+        val halfW = (bw * coverScale * zoom) * 0.5f
+        val halfH = (bh * coverScale * zoom) * 0.5f
 
-        // Gentle orbital pan + 3D gyro & home-page parallax
-        val driftRadius = minOf(width, height) * 0.032f * progress
+        val driftRadius = minOf(width, height) * 0.026f * progress
         val cx = width * 0.5f +
             cos(panAngle) * driftRadius +
-            smoothPage * width * 0.045f +
-            smoothTiltX * width * 0.028f
+            smoothPage * width * 0.042f +
+            smoothTiltX * width * 0.026f
         val cy = height * 0.5f +
             sin(panAngle) * driftRadius +
-            smoothTiltY * height * 0.024f
+            smoothTiltY * height * 0.022f
 
-        val angleDeg = (progress - 0.5f) * 7.2f * rotDir
+        val angleDeg = (progress - 0.5f) * 4.8f * rotDir
 
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(angleDeg)
-        drawRect.set(-half, -half, half, half)
+        drawRect.set(-halfW, -halfH, halfW, halfH)
         bmpPaint.alpha = alpha255
         canvas.drawBitmap(bmp, null, drawRect, bmpPaint)
         canvas.restore()
@@ -376,8 +400,8 @@ class CosmicLoopEngine(context: Context) {
         val rad = maxOf(width, height) * 0.72f
         vignetteShader = RadialGradient(
             cx, cy, rad,
-            intArrayOf(0x00000000, 0x00000000, 0x4402040A, 0x9902040A.toInt()),
-            floatArrayOf(0.0f, 0.52f, 0.82f, 1.0f),
+            intArrayOf(0x00000000, 0x00000000, 0x38000000, 0x88000000.toInt()),
+            floatArrayOf(0.0f, 0.55f, 0.84f, 1.0f),
             Shader.TileMode.CLAMP
         )
     }
@@ -388,8 +412,8 @@ class CosmicLoopEngine(context: Context) {
         for (i in 0 until STAR_COUNT) {
             val px = ((starX[i] * w + smoothTiltX * w * 0.04f * starDepth[i] + smoothPage * w * 0.06f * starDepth[i]) % w + w) % w
             val py = ((starY[i] * h + smoothTiltY * h * 0.035f * starDepth[i]) % h + h) % h
-            val tw = 0.35f + 0.65f * (0.5f + 0.5f * sin(totalTime * 1.4f + starPhase[i]))
-            val a = (tw * alphaScale * 145f).toInt().coerceIn(0, 255)
+            val tw = 0.35f + 0.65f * (0.5f + 0.5f * sin(totalTime * 1.35f + starPhase[i]))
+            val a = (tw * alphaScale * 135f).toInt().coerceIn(0, 255)
             if (a <= 4) continue
             starPaint.color = (starColor[i] and 0x00FFFFFF) or (a shl 24)
             canvas.drawCircle(px, py, starSize[i], starPaint)

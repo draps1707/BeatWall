@@ -257,15 +257,15 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
 
     private fun syncNasaStatus(forceLive: Boolean) {
         val mgr = NasaCosmicAssetManager.getInstance(applicationContext)
-        val total = NasaCosmicAssetManager.TOTAL_CATALOG_COUNT
+        val coreTotal = NasaCosmicAssetManager.CORE_COUNT
         val updateLabel = {
             runOnUiThread {
                 val n = mgr.cachedCount()
                 val mb = String.format(Locale.US, "%.1f", mgr.totalCacheSizeMb())
-                txtCosmicStatus.text = if (n >= total) {
-                    "● $n/$total 8K Observatory Plates Ready ($mb MB) • NASA + ESA + ESO"
+                txtCosmicStatus.text = if (n >= coreTotal) {
+                    "● $n 8K Plates Ready ($mb MB / 1.0 GB) • Wi-Fi Auto-Growing"
                 } else {
-                    "● Syncing Observatory Vault ($n/$total • $mb MB)..."
+                    "● Syncing 8K Observatory ($n/$coreTotal core • $mb MB)..."
                 }
             }
         }

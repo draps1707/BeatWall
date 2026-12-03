@@ -1011,6 +1011,10 @@ class BeatWallService : WallpaperService() {
                         auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
                     } else if (auraConfig.mode == WallpaperMode.COSMIC) {
                         cosmicEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                        if (cosmicEngine.consumeColorsDirty()) {
+                            mainHandler.removeCallbacks(deferredColorsRunnable)
+                            mainHandler.postDelayed(deferredColorsRunnable, 1200L)
+                        }
                     }
                 }
 

@@ -312,7 +312,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Ananta — Living Observatory"
+                        android:text="Ananta — 8K Living Observatory"
                         android:textColor="#F8FAFC"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -322,7 +322,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="28+ ultra-HD 2048px masterpieces from NASA (Live EPIC Earth, Live SDO Sun, APOD, Cassini, Juno), ESA/Webb, ESA/Hubble, and ESO. Slow, VSync-locked serene cosmic drift—different every unlock, capped at 24 MB RAM."
+                        android:text="Portrait 1600×3000 OLED-graded masters from NASA (Live Earth, 3-band Live Sun, APOD, Cassini, Juno, M87), ESA/Webb, ESA/Hubble, and ESO—with nested wide→deep pairs and daily Wi-Fi growth up to 1 GB (capped at 2 plates in RAM)."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
 

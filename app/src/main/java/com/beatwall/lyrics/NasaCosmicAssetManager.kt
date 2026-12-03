@@ -5,9 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.LruCache
 import org.json.JSONArray
@@ -23,23 +27,18 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * BeatWall v13.0 — Ananta Living Observatory (Multi-Agency 8K Space Vault)
+ * BeatWall v14.0 — Ananta 8K Living Observatory Vault
  *
- * Curates, brightness-verifies, and locally caches 28 ultra-high-resolution (2048x2048)
- * real telescope & spacecraft masterpieces from open public-domain / CC-BY 4.0 agencies:
- *   - NASA DSCOVR EPIC (Live Full-Disc Sunlit Earth — refreshed daily)
- *   - NASA SDO (Live Solar Dynamics Observatory 171A Golden & 304A Crimson Sun — refreshed daily)
- *   - NASA APOD (Daily Astronomy Picture of the Day HD — refreshed daily)
- *   - ESA/Webb (4K-10K JWST Ring Nebula, Pillars of Creation, Tarantula, Southern Ring, Deep Field)
- *   - ESO (7K-11K Milky Way Core & Paranal Night Sky Panoramas)
- *   - ESA/Hubble & NASA Image Library (~large.jpg 2048px+ Cassini Saturn, Juno Jupiter,
- *     Carina Cosmic Cliffs, Whirlpool M51, Sombrero M104, Orion, Helix, Horsehead, Crab,
- *     Stephan's Quintet, Cartwheel Galaxy, Andromeda M31, Lagoon, Eagle, Veil, Butterfly)
- *
- * Strict low-RAM & cool-thermal design:
- *   - Decodes as RGB_565 (8 MB per 2048x2048 plate — half the RAM & half the GPU bandwidth)
- *   - Strict 3-slot LruCache in RAM (<= 24 MB peak memory regardless of vault size)
- *   - Brightness/contrast validator rejects any dark/empty/broken downloads automatically
+ * Portrait-matched 1600x3000 ARGB_8888 multi-agency space vault:
+ *   - 36 hand-picked Day-1 icons across NASA (Live EPIC Earth, Live SDO Sun 171A/304A/131A,
+ *     APOD, Cassini, Juno, M87 Black Hole, Black Marble, Moon, Hubble, JWST),
+ *     ESA/Webb (4K-10K), ESA/Hubble, and ESO (7K-11K Milky Way)
+ *   - Nested wide -> deep pairs (ESO Milky Way -> Eagle Nebula -> JWST Pillars of Creation;
+ *     Carina Wide -> JWST Cosmic Cliffs)
+ *   - Automatic daily Wi-Fi-only harvest (+6 fresh high-res plates/day) up to 1.0 GB hard cap
+ *     with FIFO pruning of oldest non-live harvested plates
+ *   - One-time OLED True-Black contrast polish + strict quality gatekeeper + per-plate palette
+ *   - Hard RAM cap: strictly 2 decoded plates in LruCache(2) (~38 MB ceiling regardless of vault size)
  */
 class NasaCosmicAssetManager private constructor(private val appContext: Context) {
 
@@ -57,52 +56,110 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         val label: String,
         val kind: SourceKind,
         val primaryUrlOrQuery: String,
-        val fallbackQuery: String? = null
+        val fallbackQuery: String? = null,
+        val nextPairId: Int = -1
+    )
+
+    data class PlateMeta(
+        val id: Int,
+        val fileName: String,
+        val primaryColor: Int,
+        val secondaryColor: Int,
+        val accentColor: Int,
+        val addedMs: Long,
+        val isLive: Boolean,
+        val isHarvested: Boolean,
+        val nextPairId: Int = -1
     )
 
     companion object {
-        private const val PLATE_SIZE = 2048
+        const val PLATE_W = 1600
+        const val PLATE_H = 3000
+        const val MAX_VAULT_BYTES = 1024L * 1024L * 1024L // 1.0 GB hard cap
+        private const val PRUNE_TARGET_BYTES = 960L * 1024L * 1024L
         private const val LIVE_REFRESH_MS = 18L * 60L * 60L * 1000L
-        private const val PREFS_NAME = "beatwall_observatory_v13"
+        private const val HARVEST_INTERVAL_MS = 20L * 60L * 60L * 1000L
+        private const val DAILY_HARVEST_BATCH = 6
+        private const val HARVEST_ID_BASE = 1000
+
+        private const val PREFS_NAME = "beatwall_observatory_v14"
         private const val KEY_LAST_LIVE_SYNC = "last_live_sync_ms"
+        private const val KEY_LAST_HARVEST = "last_harvest_ms"
+        private const val KEY_HARVEST_CURSOR = "harvest_cursor"
+        private const val KEY_NEXT_HARVEST_ID = "next_harvest_id"
 
-        val CATALOG: List<CatalogEntry> = listOf(
-            // Live daily spacecraft feeds
-            CatalogEntry(0, "obs_00_epic_earth.webp", "Live Earth (NASA EPIC)", SourceKind.NASA_EPIC_LIVE, "https://epic.gsfc.nasa.gov/api/natural"),
-            CatalogEntry(1, "obs_01_sdo_sun_gold.webp", "Live Sun 171A (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0171.jpg"),
-            CatalogEntry(2, "obs_02_sdo_sun_crimson.webp", "Live Sun 304A (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0304.jpg"),
-            CatalogEntry(3, "obs_03_apod_today.webp", "Astronomy Picture of the Day", SourceKind.NASA_APOD_LIVE, "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY"),
+        // 36 Curated Core Icons (with nested wide -> deep pairs!)
+        val CORE_CATALOG: List<CatalogEntry> = listOf(
+            // Live daily spacecraft feeds (0..4)
+            CatalogEntry(0, "core_00_epic_earth.webp", "Live Earth (NASA EPIC)", SourceKind.NASA_EPIC_LIVE, "https://epic.gsfc.nasa.gov/api/natural"),
+            CatalogEntry(1, "core_01_sdo_171.webp", "Live Sun 171A Gold (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0171.jpg"),
+            CatalogEntry(2, "core_02_sdo_304.webp", "Live Sun 304A Crimson (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0304.jpg"),
+            CatalogEntry(3, "core_03_sdo_131.webp", "Live Sun 131A Sapphire (NASA SDO)", SourceKind.NASA_SDO_LIVE, "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_2048_0131.jpg"),
+            CatalogEntry(4, "core_04_apod_today.webp", "Astronomy Picture of the Day", SourceKind.NASA_APOD_LIVE, "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY"),
 
-            // Verified direct 4K-11K ESA/Webb, ESA/Hubble & ESO CC-BY 4.0 CDN masters
-            CatalogEntry(4, "obs_04_webb_pillars.webp", "Pillars of Creation (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2216a.jpg", "Pillars of Creation Webb"),
-            CatalogEntry(5, "obs_05_webb_ring.webp", "Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2320a.jpg", "Ring Nebula Webb"),
-            CatalogEntry(6, "obs_06_webb_tarantula.webp", "Tarantula Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2212a.jpg", "Tarantula Nebula Webb"),
-            CatalogEntry(7, "obs_07_webb_southern_ring.webp", "Southern Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2207b.jpg", "Southern Ring Nebula Webb"),
-            CatalogEntry(8, "obs_08_webb_udf.webp", "Webb Ultra Deep Field (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/udf-a.jpg", "Webb First Deep Field SMACS 0723"),
-            CatalogEntry(9, "obs_09_eso_milkyway.webp", "Milky Way Core (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/milkyway.jpg", "Milky Way galactic center"),
-            CatalogEntry(10, "obs_10_eso_paranal.webp", "Cascading Milky Way (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/potw1224a.jpg", "Milky Way stars night sky"),
-            CatalogEntry(11, "obs_11_hubble_starfactory.webp", "Star-Forming Factory (ESA/Hubble)", SourceKind.DIRECT_CDN, "https://cdn.esahubble.org/archives/images/large/potw2419a.jpg", "star forming nebula Hubble"),
+            // Nested Deep-Dive Trio 1: ESO Milky Way Core (5) -> Eagle Nebula (6) -> JWST Pillars of Creation (7)
+            CatalogEntry(5, "core_05_eso_milkyway.webp", "Milky Way Core (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/milkyway.jpg", "Milky Way galactic center", nextPairId = 6),
+            CatalogEntry(6, "core_06_eagle_wide.webp", "Eagle Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Eagle Nebula M16 Hubble mosaic", "Eagle Nebula Hubble", nextPairId = 7),
+            CatalogEntry(7, "core_07_webb_pillars.webp", "Pillars of Creation (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2216a.jpg", "Pillars of Creation Webb"),
 
-            // Curated NASA Image Library (~large.jpg 2048px+ public-domain masters)
-            CatalogEntry(12, "obs_12_carina.webp", "Carina Cosmic Cliffs (JWST)", SourceKind.NASA_LIBRARY, "Carina Nebula Webb Cosmic Cliffs", "Carina Nebula Hubble"),
-            CatalogEntry(13, "obs_13_whirlpool.webp", "Whirlpool Galaxy M51 (Hubble)", SourceKind.NASA_LIBRARY, "Whirlpool Galaxy M51 Hubble"),
-            CatalogEntry(14, "obs_14_sombrero.webp", "Sombrero Galaxy M104 (Hubble)", SourceKind.NASA_LIBRARY, "Sombrero Galaxy M104 Hubble"),
-            CatalogEntry(15, "obs_15_saturn_full.webp", "Saturn Portrait (Cassini)", SourceKind.NASA_LIBRARY, "Saturn backlit Cassini eclipse", "Saturn planet Cassini"),
-            CatalogEntry(16, "obs_16_jupiter_juno.webp", "Jupiter Clouds (Juno)", SourceKind.NASA_LIBRARY, "Jupiter Juno Perijove clouds"),
-            CatalogEntry(17, "obs_17_orion.webp", "Orion Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Orion Nebula Hubble mosaic"),
-            CatalogEntry(18, "obs_18_helix.webp", "Helix Nebula (Eye of God)", SourceKind.NASA_LIBRARY, "Helix Nebula Hubble Spitzer"),
-            CatalogEntry(19, "obs_19_horsehead.webp", "Horsehead Nebula (JWST/Hubble)", SourceKind.NASA_LIBRARY, "Horsehead Nebula infrared Hubble"),
-            CatalogEntry(20, "obs_20_crab.webp", "Crab Nebula (Hubble/Webb)", SourceKind.NASA_LIBRARY, "Crab Nebula Hubble mosaic"),
-            CatalogEntry(21, "obs_21_stephan.webp", "Stephan's Quintet (JWST)", SourceKind.NASA_LIBRARY, "Stephan Quintet Webb galaxies"),
-            CatalogEntry(22, "obs_22_cartwheel.webp", "Cartwheel Galaxy (JWST)", SourceKind.NASA_LIBRARY, "Cartwheel Galaxy Webb"),
-            CatalogEntry(23, "obs_23_andromeda.webp", "Andromeda Galaxy M31 (Hubble)", SourceKind.NASA_LIBRARY, "Andromeda Galaxy Hubble sharp"),
-            CatalogEntry(24, "obs_24_lagoon.webp", "Lagoon Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Lagoon Nebula Hubble anniversary"),
-            CatalogEntry(25, "obs_25_veil.webp", "Veil Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Veil Nebula supernova remnant Hubble"),
-            CatalogEntry(26, "obs_26_butterfly.webp", "Butterfly Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Butterfly Nebula NGC 6302 Hubble"),
-            CatalogEntry(27, "obs_27_deepfield.webp", "Hubble Ultra Deep Field", SourceKind.NASA_LIBRARY, "Hubble Ultra Deep Field galaxies")
+            // Nested Deep-Dive Pair 2: Carina Nebula Wide (8) -> JWST Carina Cosmic Cliffs (9)
+            CatalogEntry(8, "core_08_carina_wide.webp", "Carina Nebula Wide (Hubble)", SourceKind.NASA_LIBRARY, "Carina Nebula panorama Hubble", "Carina Nebula Hubble", nextPairId = 9),
+            CatalogEntry(9, "core_09_carina_cliffs.webp", "Carina Cosmic Cliffs (JWST)", SourceKind.NASA_LIBRARY, "Carina Nebula Webb Cosmic Cliffs", "NGC 3324 Webb"),
+
+            // Direct 4K-10K ESA/Webb, ESA/Hubble & ESO Masters (10..15)
+            CatalogEntry(10, "core_10_webb_ring.webp", "Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2320a.jpg", "Ring Nebula Webb"),
+            CatalogEntry(11, "core_11_webb_tarantula.webp", "Tarantula Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2212a.jpg", "Tarantula Nebula Webb"),
+            CatalogEntry(12, "core_12_webb_southern_ring.webp", "Southern Ring Nebula (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/weic2207b.jpg", "Southern Ring Nebula Webb"),
+            CatalogEntry(13, "core_13_webb_udf.webp", "Webb Ultra Deep Field (ESA/Webb)", SourceKind.DIRECT_CDN, "https://cdn.esawebb.org/archives/images/large/udf-a.jpg", "Webb First Deep Field SMACS 0723"),
+            CatalogEntry(14, "core_14_eso_paranal.webp", "Cascading Milky Way (ESO)", SourceKind.DIRECT_CDN, "https://cdn.eso.org/images/large/potw1224a.jpg", "Milky Way stars night sky"),
+            CatalogEntry(15, "core_15_hubble_factory.webp", "Star-Forming Factory (ESA/Hubble)", SourceKind.DIRECT_CDN, "https://cdn.esahubble.org/archives/images/large/potw2419a.jpg", "star forming nebula Hubble"),
+
+            // Iconic Planetary, Black Hole, Lunar, Night Earth & Deep-Space Masters (16..35)
+            CatalogEntry(16, "core_16_whirlpool.webp", "Whirlpool Galaxy M51 (Hubble)", SourceKind.NASA_LIBRARY, "Whirlpool Galaxy M51 Hubble"),
+            CatalogEntry(17, "core_17_sombrero.webp", "Sombrero Galaxy M104 (Hubble)", SourceKind.NASA_LIBRARY, "Sombrero Galaxy M104 Hubble"),
+            CatalogEntry(18, "core_18_saturn_full.webp", "Saturn Eclipse Portrait (Cassini)", SourceKind.NASA_LIBRARY, "Saturn backlit Cassini eclipse", "Saturn planet Cassini"),
+            CatalogEntry(19, "core_19_jupiter_juno.webp", "Jupiter Swirling Clouds (Juno)", SourceKind.NASA_LIBRARY, "Jupiter Juno Perijove clouds"),
+            CatalogEntry(20, "core_20_blackhole_m87.webp", "M87 Supermassive Black Hole", SourceKind.NASA_LIBRARY, "M87 black hole Event Horizon Telescope", "black hole accretion disk"),
+            CatalogEntry(21, "core_21_black_marble.webp", "Earth at Night (Black Marble)", SourceKind.NASA_LIBRARY, "Earth at night Black Marble city lights India", "Earth at night Black Marble"),
+            CatalogEntry(22, "core_22_moon_lro.webp", "Lunar Highlands (NASA LRO)", SourceKind.NASA_LIBRARY, "full Moon Lunar Reconnaissance Orbiter", "Apollo Moon craters"),
+            CatalogEntry(23, "core_23_orion.webp", "Orion Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Orion Nebula Hubble mosaic"),
+            CatalogEntry(24, "core_24_helix.webp", "Helix Nebula (Eye of God)", SourceKind.NASA_LIBRARY, "Helix Nebula Hubble Spitzer"),
+            CatalogEntry(25, "core_25_horsehead.webp", "Horsehead Nebula (JWST/Hubble)", SourceKind.NASA_LIBRARY, "Horsehead Nebula infrared Hubble"),
+            CatalogEntry(26, "core_26_crab.webp", "Crab Nebula (Hubble/Webb)", SourceKind.NASA_LIBRARY, "Crab Nebula Hubble mosaic"),
+            CatalogEntry(27, "core_27_stephan.webp", "Stephan's Quintet (JWST)", SourceKind.NASA_LIBRARY, "Stephan Quintet Webb galaxies"),
+            CatalogEntry(28, "core_28_cartwheel.webp", "Cartwheel Galaxy (JWST)", SourceKind.NASA_LIBRARY, "Cartwheel Galaxy Webb"),
+            CatalogEntry(29, "core_29_andromeda.webp", "Andromeda Galaxy M31 (Hubble)", SourceKind.NASA_LIBRARY, "Andromeda Galaxy Hubble sharp"),
+            CatalogEntry(30, "core_30_lagoon.webp", "Lagoon Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Lagoon Nebula Hubble anniversary"),
+            CatalogEntry(31, "core_31_veil.webp", "Veil Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Veil Nebula supernova remnant Hubble"),
+            CatalogEntry(32, "core_32_butterfly.webp", "Butterfly Nebula (Hubble)", SourceKind.NASA_LIBRARY, "Butterfly Nebula NGC 6302 Hubble"),
+            CatalogEntry(33, "core_33_rosette.webp", "Rosette Nebula (Chandra/Hubble)", SourceKind.NASA_LIBRARY, "Rosette Nebula stars gas"),
+            CatalogEntry(34, "core_34_antennae.webp", "Antennae Galaxies (Hubble)", SourceKind.NASA_LIBRARY, "Antennae Galaxies Hubble colliding"),
+            CatalogEntry(35, "core_35_hudf.webp", "Hubble Ultra Deep Field", SourceKind.NASA_LIBRARY, "Hubble Ultra Deep Field galaxies")
         )
 
-        val TOTAL_CATALOG_COUNT: Int get() = CATALOG.size
+        // Diverse deep-space harvest queries rotated daily on Wi-Fi up to 1 GB
+        private val HARVEST_QUERIES = arrayOf(
+            "James Webb Space Telescope nebula",
+            "James Webb Space Telescope galaxy",
+            "Hubble spiral galaxy",
+            "Hubble planetary nebula",
+            "Hubble globular cluster stars",
+            "Chandra supernova remnant",
+            "Cassini Saturn rings moons",
+            "Juno Jupiter storm clouds",
+            "Spitzer infrared nebula",
+            "Hubble interacting galaxies",
+            "Webb star forming region",
+            "Hubble galaxy cluster lensing",
+            "Milky Way night sky nebula",
+            "Hubble dwarf galaxy stars",
+            "Webb deep field galaxies",
+            "NASA Mars canyon orbital",
+            "NASA Earth aurora from ISS",
+            "Hubble supernova light echo"
+        )
+
+        val CORE_COUNT: Int get() = CORE_CATALOG.size
 
         @Volatile
         private var instance: NasaCosmicAssetManager? = null
@@ -114,10 +171,12 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         }
     }
 
-    private val cacheDir = File(appContext.filesDir, "observatory_v13").apply { mkdirs() }
+    private val cacheDir = File(appContext.filesDir, "observatory_v14").apply { mkdirs() }
+    private val indexFile = File(cacheDir, "vault_index.json")
 
-    // Strict 3-slot RGB_565 RAM LRU cache (3 x 8 MB = 24 MB absolute max RAM!)
-    private val memCache = object : LruCache<Int, Bitmap>(3) {}
+    // Strict 2-slot ARGB_8888 RAM LRU cache (<= 38 MB peak RAM regardless of 1 GB disk vault!)
+    private val memCache = object : LruCache<Int, Bitmap>(2) {}
+    private val metaMap = ConcurrentHashMap<Int, PlateMeta>()
     private val diskLoading = ConcurrentHashMap.newKeySet<Int>()
     private val diskExecutor = Executors.newSingleThreadExecutor()
     private val netExecutor = Executors.newSingleThreadExecutor()
@@ -130,19 +189,72 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
     private var cachedReadyIds: IntArray = IntArray(0)
 
     init {
+        loadIndexFromDisk()
         refreshReadyIndex()
     }
 
-    private fun plateFile(id: Int): File = File(cacheDir, CATALOG[id].fileName)
+    private fun plateFile(fileName: String): File = File(cacheDir, fileName)
+
+    private fun loadIndexFromDisk() {
+        try {
+            if (!indexFile.exists()) return
+            val arr = JSONArray(indexFile.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val id = o.getInt("id")
+                val fn = o.getString("file")
+                val f = plateFile(fn)
+                if (!f.exists() || f.length() <= 16_384L) continue
+                metaMap[id] = PlateMeta(
+                    id = id,
+                    fileName = fn,
+                    primaryColor = o.optInt("p", 0xFF1E3A8A.toInt()),
+                    secondaryColor = o.optInt("s", 0xFF0F172A.toInt()),
+                    accentColor = o.optInt("a", 0xFF7DD3FC.toInt()),
+                    addedMs = o.optLong("t", 0L),
+                    isLive = o.optBoolean("live", false),
+                    isHarvested = o.optBoolean("harv", id >= HARVEST_ID_BASE),
+                    nextPairId = o.optInt("pair", -1)
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @Synchronized
+    private fun persistIndexToDisk() {
+        try {
+            val arr = JSONArray()
+            for (m in metaMap.values) {
+                arr.put(JSONObject().apply {
+                    put("id", m.id)
+                    put("file", m.fileName)
+                    put("p", m.primaryColor)
+                    put("s", m.secondaryColor)
+                    put("a", m.accentColor)
+                    put("t", m.addedMs)
+                    put("live", m.isLive)
+                    put("harv", m.isHarvested)
+                    put("pair", m.nextPairId)
+                })
+            }
+            val tmp = File(cacheDir, "vault_index.json.tmp")
+            tmp.writeText(arr.toString())
+            if (indexFile.exists()) indexFile.delete()
+            tmp.renameTo(indexFile)
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun refreshReadyIndex() {
-        val list = ArrayList<Int>(CATALOG.size)
-        for (entry in CATALOG) {
-            val f = plateFile(entry.id)
+        val list = ArrayList<Int>(metaMap.size)
+        for ((id, meta) in metaMap) {
+            val f = plateFile(meta.fileName)
             if (f.exists() && f.length() > 16_384L) {
-                list.add(entry.id)
+                list.add(id)
             }
         }
+        list.sort()
         cachedReadyIds = list.toIntArray()
     }
 
@@ -150,38 +262,41 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
 
     fun cachedCount(): Int = cachedReadyIds.size
 
-    fun totalCacheSizeMb(): Float {
+    fun getMeta(id: Int): PlateMeta? = metaMap[id]
+
+    fun totalCacheSizeBytes(): Long {
         var bytes = 0L
-        for (entry in CATALOG) {
-            val f = plateFile(entry.id)
+        for (meta in metaMap.values) {
+            val f = plateFile(meta.fileName)
             if (f.exists()) bytes += f.length()
         }
-        return bytes / (1024f * 1024f)
+        return bytes
     }
 
-    /** Non-blocking RAM lookup for render thread; schedules background RGB_565 disk decode if needed. */
+    fun totalCacheSizeMb(): Float = totalCacheSizeBytes() / (1024f * 1024f)
+
+    /** Non-blocking RAM lookup for render thread; schedules background ARGB_8888 decode if needed. */
     fun getPlate(id: Int): Bitmap? {
-        if (id !in CATALOG.indices) return null
         memCache.get(id)?.let { if (!it.isRecycled) return it }
         loadFromDiskAsync(id)
         return null
     }
 
-    /** Proactively decodes the upcoming plate on the background disk thread well before crossfade. */
+    /** Proactively decodes the upcoming portrait plate well before the 7-second cross-dissolve. */
     fun prefetch(id: Int) {
-        if (id !in CATALOG.indices) return
         if (memCache.get(id) != null) return
         loadFromDiskAsync(id)
     }
 
     private fun loadFromDiskAsync(id: Int) {
-        val f = plateFile(id)
+        val meta = metaMap[id] ?: return
+        val f = plateFile(meta.fileName)
         if (!f.exists() || f.length() <= 16_384L) return
         if (!diskLoading.add(id)) return
         diskExecutor.execute {
             try {
                 val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
                 val bmp = BitmapFactory.decodeFile(f.absolutePath, opts)
                 if (bmp != null) {
@@ -194,18 +309,33 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         }
     }
 
+    private fun isOnUnmeteredWifi(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     /**
-     * Progressively syncs the 28-plate multi-agency 2048px observatory vault in the background.
-     * Live feeds (EPIC Earth, SDO Sun, APOD) refresh automatically every 18h.
+     * Syncs the 36 core multi-agency plates, refreshes live feeds every 18h, and
+     * runs the daily Wi-Fi-only harvest (+6 fresh plates/day up to 1.0 GB hard cap).
      */
     fun ensureSyncedAsync(forceLiveRefresh: Boolean = false, onProgress: (() -> Unit)? = null) {
         val now = System.currentTimeMillis()
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastLive = prefs.getLong(KEY_LAST_LIVE_SYNC, 0L)
+        val lastHarvest = prefs.getLong(KEY_LAST_HARVEST, 0L)
         val liveStale = forceLiveRefresh || (now - lastLive >= LIVE_REFRESH_MS)
-        val missingAny = cachedCount() < CATALOG.size
+        val missingCore = CORE_CATALOG.any { !metaMap.containsKey(it.id) || !plateFile(it.fileName).exists() }
+        val harvestDue = (forceLiveRefresh || (now - lastHarvest >= HARVEST_INTERVAL_MS)) &&
+            (forceLiveRefresh || isOnUnmeteredWifi())
 
-        if (!missingAny && !liveStale) {
+        if (!missingCore && !liveStale && !harvestDue) {
             onProgress?.invoke()
             return
         }
@@ -216,46 +346,97 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         netExecutor.execute {
             try {
                 var liveUpdated = false
-                for (entry in CATALOG) {
-                    val f = plateFile(entry.id)
+                // Phase 1: Core 36 curated multi-agency icons + Live feeds
+                for (entry in CORE_CATALOG) {
+                    val f = plateFile(entry.fileName)
                     val isLive = entry.kind == SourceKind.NASA_EPIC_LIVE ||
                         entry.kind == SourceKind.NASA_SDO_LIVE ||
                         entry.kind == SourceKind.NASA_APOD_LIVE
-                    val needsFetch = !f.exists() || f.length() <= 16_384L || (isLive && liveStale)
+                    val needsFetch = !f.exists() || f.length() <= 16_384L || !metaMap.containsKey(entry.id) || (isLive && liveStale)
                     if (!needsFetch) continue
 
                     val ok = when (entry.kind) {
-                        SourceKind.NASA_EPIC_LIVE -> fetchEpicEarth(entry.id)
-                        SourceKind.NASA_SDO_LIVE -> fetchDirectUrl(entry.id, entry.primaryUrlOrQuery)
-                        SourceKind.NASA_APOD_LIVE -> fetchApodToday(entry.id)
+                        SourceKind.NASA_EPIC_LIVE -> fetchEpicEarth(entry)
+                        SourceKind.NASA_SDO_LIVE -> fetchDirectUrl(entry.id, entry.fileName, entry.primaryUrlOrQuery, isLive = true, isHarvested = false, nextPairId = entry.nextPairId)
+                        SourceKind.NASA_APOD_LIVE -> fetchApodToday(entry)
                         SourceKind.DIRECT_CDN -> {
-                            fetchDirectUrl(entry.id, entry.primaryUrlOrQuery) ||
-                                (entry.fallbackQuery != null && fetchNasaLibrary(entry.id, entry.fallbackQuery))
+                            fetchDirectUrl(entry.id, entry.fileName, entry.primaryUrlOrQuery, isLive = false, isHarvested = false, nextPairId = entry.nextPairId) ||
+                                (entry.fallbackQuery != null && fetchNasaLibrary(entry.id, entry.fileName, entry.fallbackQuery, page = 1, isHarvested = false, nextPairId = entry.nextPairId))
                         }
                         SourceKind.NASA_LIBRARY -> {
-                            fetchNasaLibrary(entry.id, entry.primaryUrlOrQuery) ||
-                                (entry.fallbackQuery != null && fetchNasaLibrary(entry.id, entry.fallbackQuery))
+                            fetchNasaLibrary(entry.id, entry.fileName, entry.primaryUrlOrQuery, page = 1, isHarvested = false, nextPairId = entry.nextPairId) ||
+                                (entry.fallbackQuery != null && fetchNasaLibrary(entry.id, entry.fileName, entry.fallbackQuery, page = 1, isHarvested = false, nextPairId = entry.nextPairId))
                         }
                     }
                     if (ok) {
                         if (isLive) liveUpdated = true
                         refreshReadyIndex()
+                        persistIndexToDisk()
                         onProgress?.invoke()
                     }
                 }
                 if (liveUpdated) {
                     prefs.edit().putLong(KEY_LAST_LIVE_SYNC, System.currentTimeMillis()).apply()
                 }
+
+                // Phase 2: Daily Wi-Fi-only self-growing harvest (+6 fresh masterpieces up to 1.0 GB)
+                if (harvestDue) {
+                    var cursor = prefs.getInt(KEY_HARVEST_CURSOR, 0)
+                    var nextId = prefs.getInt(KEY_NEXT_HARVEST_ID, HARVEST_ID_BASE)
+                    var added = 0
+                    var attempts = 0
+                    while (added < DAILY_HARVEST_BATCH && attempts < DAILY_HARVEST_BATCH * 2) {
+                        val qIdx = cursor % HARVEST_QUERIES.size
+                        val page = 1 + (cursor / HARVEST_QUERIES.size)
+                        val query = HARVEST_QUERIES[qIdx]
+                        val fileName = "harv_${nextId}.webp"
+                        if (fetchNasaLibrary(nextId, fileName, query, page = page, isHarvested = true, nextPairId = -1, itemOffset = attempts % 6)) {
+                            nextId++
+                            added++
+                            enforceStorageCap()
+                            refreshReadyIndex()
+                            persistIndexToDisk()
+                            onProgress?.invoke()
+                        }
+                        cursor++
+                        attempts++
+                    }
+                    prefs.edit()
+                        .putInt(KEY_HARVEST_CURSOR, cursor)
+                        .putInt(KEY_NEXT_HARVEST_ID, nextId)
+                        .putLong(KEY_LAST_HARVEST, System.currentTimeMillis())
+                        .apply()
+                }
             } catch (_: Throwable) {
             } finally {
+                enforceStorageCap()
                 refreshReadyIndex()
+                persistIndexToDisk()
                 syncRunning.set(false)
                 onProgress?.invoke()
             }
         }
     }
 
-    private fun fetchEpicEarth(id: Int): Boolean {
+    /** FIFO pruning of oldest non-live harvested plates whenever vault exceeds 1.0 GB. */
+    private fun enforceStorageCap() {
+        if (totalCacheSizeBytes() <= MAX_VAULT_BYTES) return
+        val candidates = metaMap.values
+            .filter { it.isHarvested && !it.isLive }
+            .sortedBy { it.addedMs }
+        var total = totalCacheSizeBytes()
+        for (m in candidates) {
+            if (total <= PRUNE_TARGET_BYTES) break
+            val f = plateFile(m.fileName)
+            val sz = if (f.exists()) f.length() else 0L
+            if (f.exists()) f.delete()
+            metaMap.remove(m.id)
+            memCache.remove(m.id)
+            total -= sz
+        }
+    }
+
+    private fun fetchEpicEarth(entry: CatalogEntry): Boolean {
         val metaJson = httpGetString("https://epic.gsfc.nasa.gov/api/natural") ?: return false
         val arr = JSONArray(metaJson)
         if (arr.length() == 0) return false
@@ -268,10 +449,11 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         val dd = dateStr.substring(8, 10)
         val pngUrl = "https://epic.gsfc.nasa.gov/archive/natural/$yyyy/$mm/$dd/png/$imgName.png"
         val jpgUrl = "https://epic.gsfc.nasa.gov/archive/natural/$yyyy/$mm/$dd/jpg/$imgName.jpg"
-        return fetchDirectUrl(id, pngUrl) || fetchDirectUrl(id, jpgUrl)
+        return fetchDirectUrl(entry.id, entry.fileName, pngUrl, isLive = true, isHarvested = false, nextPairId = entry.nextPairId) ||
+            fetchDirectUrl(entry.id, entry.fileName, jpgUrl, isLive = true, isHarvested = false, nextPairId = entry.nextPairId)
     }
 
-    private fun fetchApodToday(id: Int): Boolean {
+    private fun fetchApodToday(entry: CatalogEntry): Boolean {
         val body = httpGetString("https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY") ?: return false
         val obj = JSONObject(body)
         if (obj.optString("media_type") != "image") return false
@@ -279,15 +461,26 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         val std = obj.optString("url", "")
         val url = if (hd.startsWith("https://")) hd else std
         if (!url.startsWith("http")) return false
-        return fetchDirectUrl(id, url.replace("http://", "https://"))
+        return fetchDirectUrl(entry.id, entry.fileName, url.replace("http://", "https://"), isLive = true, isHarvested = false, nextPairId = entry.nextPairId)
     }
 
-    private fun fetchNasaLibrary(id: Int, query: String): Boolean {
+    private fun fetchNasaLibrary(
+        id: Int,
+        fileName: String,
+        query: String,
+        page: Int,
+        isHarvested: Boolean,
+        nextPairId: Int,
+        itemOffset: Int = 0
+    ): Boolean {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val searchUrl = "https://images-api.nasa.gov/search?q=$encoded&media_type=image&page_size=6"
+        val searchUrl = "https://images-api.nasa.gov/search?q=$encoded&media_type=image&page=$page&page_size=8"
         val body = httpGetString(searchUrl) ?: return false
         val items = JSONObject(body).optJSONObject("collection")?.optJSONArray("items") ?: return false
-        for (i in 0 until items.length()) {
+        val count = items.length()
+        if (count == 0) return false
+        for (step in 0 until count) {
+            val i = (step + itemOffset) % count
             val item = items.optJSONObject(i) ?: continue
             var bestUrl: String? = null
             val manifestUrl = item.optString("href", "")
@@ -306,7 +499,6 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                             low.contains("~medium") -> mediumUrl = u
                         }
                     }
-                    // Always prefer ~large.jpg (2048px+) for 8K crispness!
                     bestUrl = largeUrl ?: mediumUrl
                 }
             }
@@ -318,32 +510,45 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
             }
             if (bestUrl != null && bestUrl.startsWith("http")) {
                 val safeUrl = bestUrl.replace("http://", "https://").replace(" ", "%20")
-                if (fetchDirectUrl(id, safeUrl)) return true
+                if (fetchDirectUrl(id, fileName, safeUrl, isLive = false, isHarvested = isHarvested, nextPairId = nextPairId)) {
+                    return true
+                }
             }
         }
         return false
     }
 
-    private fun fetchDirectUrl(id: Int, urlStr: String): Boolean {
-        val raw = downloadBitmap(urlStr, PLATE_SIZE) ?: return false
+    private fun fetchDirectUrl(
+        id: Int,
+        fileName: String,
+        urlStr: String,
+        isLive: Boolean,
+        isHarvested: Boolean,
+        nextPairId: Int
+    ): Boolean {
+        val raw = downloadBitmap(urlStr) ?: return false
         return try {
-            if (!hasRichContent(raw)) {
+            if (!passesQualityGate(raw)) {
                 false
             } else {
-                saveUltraHdPlate(id, raw)
+                savePortraitOledPlate(id, fileName, raw, isLive, isHarvested, nextPairId)
             }
         } finally {
             raw.recycle()
         }
     }
 
-    /** Rejects blank black night tiles, empty white error pages, or low-contrast broken images. */
-    private fun hasRichContent(bmp: Bitmap): Boolean {
+    /**
+     * Strict Zero-Garbage Quality Gatekeeper:
+     * Rejects low-res images, dead-black frames, and bright white science charts/diagrams.
+     */
+    private fun passesQualityGate(bmp: Bitmap): Boolean {
         val w = bmp.width
         val h = bmp.height
-        if (w < 480 || h < 480) return false
+        if (w < 960 || h < 960) return false
         var nonDark = 0
-        var nonWhite = 0
+        var nearWhite = 0
+        var lumSum = 0L
         var samples = 0
         for (gy in 1..11) {
             val py = (h * gy) / 12
@@ -352,32 +557,83 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                 val c = bmp.getPixel(px, py)
                 val lum = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
                 if (lum > 14) nonDark++
-                if (lum < 245) nonWhite++
+                if (lum > 235) nearWhite++
+                lumSum += lum
                 samples++
             }
         }
         val litRatio = nonDark.toFloat() / samples
-        val darkRatio = nonWhite.toFloat() / samples
-        return litRatio >= 0.08f && darkRatio >= 0.12f
+        val whiteRatio = nearWhite.toFloat() / samples
+        val avgLum = lumSum.toFloat() / samples
+        return litRatio >= 0.08f && whiteRatio <= 0.28f && avgLum <= 175f
     }
 
-    private fun saveUltraHdPlate(id: Int, raw: Bitmap): Boolean {
+    /**
+     * One-time Portrait 1600x3000 ARGB_8888 baking + OLED True-Black contrast polish +
+     * per-plate WallpaperColors extraction. Runs once at download (0 ongoing GPU cost).
+     */
+    private fun savePortraitOledPlate(
+        id: Int,
+        fileName: String,
+        raw: Bitmap,
+        isLive: Boolean,
+        isHarvested: Boolean,
+        nextPairId: Int
+    ): Boolean {
         return try {
-            val out = Bitmap.createBitmap(PLATE_SIZE, PLATE_SIZE, Bitmap.Config.RGB_565)
+            val out = Bitmap.createBitmap(PLATE_W, PLATE_H, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawColor(Color.BLACK)
 
-            // Center-crop to crisp 2048x2048 full-bleed square (zero artificial circular border)
-            val srcMin = minOf(raw.width, raw.height)
-            val left = (raw.width - srcMin) / 2
-            val top = (raw.height - srcMin) / 2
-            val srcRect = Rect(left, top, left + srcMin, top + srcMin)
-            val dstRect = RectF(0f, 0f, PLATE_SIZE.toFloat(), PLATE_SIZE.toFloat())
-            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(raw, srcRect, dstRect, p)
+            // Smart framing:
+            // - For full-disc round targets (Live Earth 0, Live Sun 1..3), fit width with OLED pitch-black space above/below
+            // - For nebulae, galaxies, deep fields & panoramas, center-crop cleanly to fill 1600x3000 portrait edge-to-edge!
+            val isRoundDisc = (id in 0..3)
+            val dstRect: RectF
+            val srcRect: Rect
+            if (isRoundDisc) {
+                srcRect = Rect(0, 0, raw.width, raw.height)
+                val fitSide = PLATE_W.toFloat() * 0.96f
+                val left = (PLATE_W - fitSide) * 0.5f
+                val top = (PLATE_H - fitSide) * 0.46f
+                dstRect = RectF(left, top, left + fitSide, top + fitSide)
+            } else {
+                val targetAspect = PLATE_W.toFloat() / PLATE_H.toFloat()
+                val srcAspect = raw.width.toFloat() / raw.height.toFloat()
+                srcRect = if (srcAspect > targetAspect) {
+                    // Wide source: crop centered portrait slice (keep generous height for sharp detail)
+                    val cropW = (raw.height * targetAspect).toInt().coerceIn(1, raw.width)
+                    val left = (raw.width - cropW) / 2
+                    Rect(left, 0, left + cropW, raw.height)
+                } else {
+                    val cropH = (raw.width / targetAspect).toInt().coerceIn(1, raw.height)
+                    val top = (raw.height - cropH) / 2
+                    Rect(0, top, raw.width, top + cropH)
+                }
+                dstRect = RectF(0f, 0f, PLATE_W.toFloat(), PLATE_H.toFloat())
+            }
 
-            val target = plateFile(id)
-            val tmp = File(cacheDir, "${CATALOG[id].fileName}.tmp")
+            // One-time OLED True-Black contrast polish (pulls dusty grey space floor to #000000)
+            val contrast = 1.12f
+            val blackTrim = -14f
+            val cm = ColorMatrix(
+                floatArrayOf(
+                    contrast, 0f, 0f, 0f, blackTrim,
+                    0f, contrast, 0f, 0f, blackTrim,
+                    0f, 0f, contrast, 0f, blackTrim,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(cm)
+            }
+            canvas.drawBitmap(raw, srcRect, dstRect, paint)
+
+            // Extract per-plate WallpaperColors (primary, secondary, luminous accent)
+            val colors = extractCosmicPalette(out)
+
+            val target = plateFile(fileName)
+            val tmp = File(cacheDir, "$fileName.tmp")
             FileOutputStream(tmp).use { fos ->
                 val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     Bitmap.CompressFormat.WEBP_LOSSY
@@ -390,8 +646,20 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
             if (target.exists()) target.delete()
             tmp.renameTo(target)
 
-            // Do not keep all 28 in RAM; put into strict 3-slot LruCache only if small
-            if (memCache.size() < 2) {
+            metaMap[id] = PlateMeta(
+                id = id,
+                fileName = fileName,
+                primaryColor = colors[0],
+                secondaryColor = colors[1],
+                accentColor = colors[2],
+                addedMs = System.currentTimeMillis(),
+                isLive = isLive,
+                isHarvested = isHarvested,
+                nextPairId = nextPairId
+            )
+
+            // Keep RAM strictly within LruCache(2)
+            if (memCache.size() < 1) {
                 memCache.put(id, out)
             } else {
                 out.recycle()
@@ -402,6 +670,39 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         }
     }
 
+    private fun extractCosmicPalette(bmp: Bitmap): IntArray {
+        var rSum = 0L; var gSum = 0L; var bSum = 0L; var count = 0L
+        var bestAccent = 0xFF7DD3FC.toInt()
+        var bestScore = -1f
+        val hsv = FloatArray(3)
+        for (gy in 1..11) {
+            val py = (bmp.height * gy) / 12
+            for (gx in 1..7) {
+                val px = (bmp.width * gx) / 8
+                val c = bmp.getPixel(px, py)
+                val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+                if (r + g + b > 45) {
+                    rSum += r; gSum += g; bSum += b; count++
+                    Color.RGBToHSV(r, g, b, hsv)
+                    val score = hsv[1] * hsv[2] * (if (hsv[2] in 0.35f..0.95f) 1.4f else 0.7f)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestAccent = Color.HSVToColor(floatArrayOf(hsv[0], hsv[1].coerceAtLeast(0.45f), hsv[2].coerceIn(0.68f, 0.96f)))
+                    }
+                }
+            }
+        }
+        val primary = if (count > 0) {
+            Color.rgb((rSum / count).toInt().coerceIn(20, 220), (gSum / count).toInt().coerceIn(20, 220), (bSum / count).toInt().coerceIn(30, 235))
+        } else 0xFF1E3A8A.toInt()
+        val secondary = Color.rgb(
+            (Color.red(primary) * 0.45f).toInt(),
+            (Color.green(primary) * 0.45f).toInt(),
+            (Color.blue(primary) * 0.55f).toInt().coerceAtLeast(18)
+        )
+        return intArrayOf(primary, secondary, bestAccent)
+    }
+
     private fun httpGetString(urlStr: String): String? {
         var conn: HttpURLConnection? = null
         return try {
@@ -410,7 +711,7 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
                 connectTimeout = 12_000
                 readTimeout = 14_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BeatWall/13.0 (Android Live Wallpaper)")
+                setRequestProperty("User-Agent", "BeatWall/14.0 (Android Live Wallpaper)")
             }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -422,32 +723,33 @@ class NasaCosmicAssetManager private constructor(private val appContext: Context
         }
     }
 
-    private fun downloadBitmap(urlStr: String, targetSize: Int): Bitmap? {
+    private fun downloadBitmap(urlStr: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 14_000
-                readTimeout = 25_000
+                readTimeout = 28_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BeatWall/13.0 (Android Live Wallpaper)")
+                setRequestProperty("User-Agent", "BeatWall/14.0 (Android Live Wallpaper)")
             }
             if (conn.responseCode !in 200..299) return null
             val bytes = conn.inputStream.use { it.readBytes() }
-            if (bytes.size < 16_384) return null
+            if (bytes.size < 20_480) return null
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth < 480 || bounds.outHeight < 480) return null
+            if (bounds.outWidth < 960 || bounds.outHeight < 960) return null
 
+            // Preserve high resolution (~3000px) so portrait crop is razor-sharp!
             var sample = 1
-            val minSide = minOf(bounds.outWidth, bounds.outHeight)
-            while (minSide / (sample * 2) >= targetSize) {
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / (sample * 2) >= 3200) {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         } catch (_: Throwable) {
