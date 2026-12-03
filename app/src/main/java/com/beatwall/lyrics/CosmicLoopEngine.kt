@@ -52,9 +52,9 @@ class CosmicLoopEngine(context: Context) {
     private var lastShuffleSeed = -1
     private var chargeRipple = 0f
 
-    // Non-repeating Fisher-Yates shuffled deck of verified 4K space videos
-    private var videoDeck = IntArray(0)
-    private var videoDeckPos = 0
+    // Non-repeating unplayed video queue (appends new downloads without re-shuffling watched clips!)
+    private val videoQueue = ArrayDeque<Int>()
+    private val knownVideoIds = HashSet<Int>()
     private var showingVideo = false
     private var videoAlpha = 0f
     private var videoPlayElapsed = 0f
@@ -107,7 +107,7 @@ class CosmicLoopEngine(context: Context) {
             starColor[i] = palette[i % palette.size]
         }
         assets.ensureSyncedAsync()
-        videoVault.ensureSyncedAsync()
+        videoVault.ensureStarterIfEmptyAsync()
     }
 
     fun setVideoActive(active: Boolean) {
@@ -147,7 +147,9 @@ class CosmicLoopEngine(context: Context) {
 
     fun nudgeFreshOnUnlock() {
         if (showingVideo) {
-            videoFadingOut = true
+            if (videoVault.readyIds().size >= 5) {
+                videoFadingOut = true
+            }
         } else {
             val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
             if (sceneElapsed < crossfadeStart && currentId >= 0) {
@@ -155,12 +157,10 @@ class CosmicLoopEngine(context: Context) {
             }
         }
         assets.ensureSyncedAsync()
-        videoVault.ensureSyncedAsync()
     }
 
     fun triggerChargingRipple() {
         chargeRipple = 1.0f
-        videoVault.ensureSyncedAsync()
     }
 
     fun isActivelyAnimatingExtra(): Boolean = chargeRipple > 0.01f
@@ -211,27 +211,44 @@ class CosmicLoopEngine(context: Context) {
     private fun pickNextVideo(ready: IntArray, avoidId: Int): Int {
         if (ready.isEmpty()) return -1
         if (ready.size == 1) return ready[0]
-        if (videoDeck.isEmpty() || videoDeckPos >= videoDeck.size || videoDeck.size < ready.size) {
+
+        val readySet = ready.toHashSet()
+        videoQueue.removeAll { it !in readySet }
+        knownVideoIds.retainAll(readySet)
+
+        // Append newly downloaded IDs to unplayed queue (NEVER re-shuffle watched clips!)
+        val newlyAdded = ready.filter { it !in knownVideoIds }
+        if (newlyAdded.isNotEmpty()) {
+            val shuffledNew = newlyAdded.toMutableList()
+            for (i in shuffledNew.size - 1 downTo 1) {
+                val j = Random.nextInt(i + 1)
+                val tmp = shuffledNew[i]; shuffledNew[i] = shuffledNew[j]; shuffledNew[j] = tmp
+            }
+            for (id in shuffledNew) {
+                knownVideoIds.add(id)
+                videoQueue.addLast(id)
+            }
+        }
+
+        // Only start a new cycle after EVERY clip in the vault has played!
+        if (videoQueue.isEmpty()) {
             val copy = ready.copyOf()
             for (i in copy.size - 1 downTo 1) {
                 val j = Random.nextInt(i + 1)
-                val tmp = copy[i]
-                copy[i] = copy[j]
-                copy[j] = tmp
+                val tmp = copy[i]; copy[i] = copy[j]; copy[j] = tmp
             }
             if (copy.size > 1 && copy[0] == avoidId) {
-                val tmp = copy[0]
-                copy[0] = copy[copy.size - 1]
-                copy[copy.size - 1] = tmp
+                val tmp = copy[0]; copy[0] = copy[copy.size - 1]; copy[copy.size - 1] = tmp
             }
-            videoDeck = copy
-            videoDeckPos = 0
+            for (id in copy) videoQueue.addLast(id)
         }
-        val candidate = videoDeck[videoDeckPos++]
-        return if (candidate == avoidId && videoDeckPos < videoDeck.size) {
-            videoDeck[videoDeckPos++]
+
+        val first = videoQueue.removeFirst()
+        return if (first == avoidId && videoQueue.isNotEmpty()) {
+            videoQueue.addLast(first)
+            videoQueue.removeFirst()
         } else {
-            candidate
+            first
         }
     }
 
@@ -390,8 +407,9 @@ class CosmicLoopEngine(context: Context) {
         // Smooth quintic video fade curve
         val vBlend = videoAlpha * videoAlpha * videoAlpha * (10f - 15f * videoAlpha + 6f * videoAlpha * videoAlpha)
 
-        // 1. Draw 8K Portrait Stills underneath whenever video isn't 100% opaque
-        if (vBlend < 0.995f) {
+        // 1. Draw 8K Portrait Stills ONLY in Stills/Mixed mode (never peek Moon/stills in 4K Cinema only!)
+        val hideStillsForPureCinema = (config.cosmicSubMode == CosmicSubMode.CINEMA && videoVault.readyIds().isNotEmpty())
+        if (!hideStillsForPureCinema && vBlend < 0.995f) {
             val curBmp = if (currentId >= 0) assets.getPlate(currentId) else null
             val nxtBmp = if (nextId >= 0 && nextId != currentId) assets.getPlate(nextId) else null
 

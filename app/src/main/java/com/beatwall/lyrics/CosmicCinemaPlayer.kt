@@ -84,8 +84,13 @@ class CosmicCinemaPlayer {
         prepared = false
 
         try {
-            val w = meta.width.coerceIn(640, 3840)
-            val h = meta.height.coerceIn(480, 3840)
+            // Cap long edge at 2560px (QHD+ native OLED sharpness, 55% less GPU memory bandwidth & heat!)
+            val rawW = meta.width.coerceAtLeast(640)
+            val rawH = meta.height.coerceAtLeast(480)
+            val maxEdge = maxOf(rawW, rawH)
+            val scaleDown = if (maxEdge > 2560) 2560f / maxEdge.toFloat() else 1f
+            val w = ((rawW * scaleDown).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(640)
+            val h = ((rawH * scaleDown).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(480)
             val reader = ImageReader.newInstance(
                 w, h,
                 PixelFormat.RGBA_8888,

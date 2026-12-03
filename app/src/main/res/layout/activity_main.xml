@@ -322,7 +322,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="Real 4K space cinema (rotated 90° portrait at 0.85× dream pace) and 8K OLED-graded telescope stills from NASA, ESA/Webb, ESA/Hubble, and ESO—auto-growing strictly on Wi-Fi up to 10 GB with zero mobile-data use."
+                        android:text="Real 4K space cinema (rotated 90° portrait at 0.85× dream pace) and 8K OLED-graded telescope stills from NASA, ESA/Webb, ESA/Hubble, and ESO—auto-refreshing overnight on charging + Wi-Fi up to 15 GB with zero daytime downloads."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
 
@@ -383,7 +383,7 @@
                             android:layout_width="0dp"
                             android:layout_height="40dp"
                             android:layout_weight="1"
-                            android:text="Sync Now (Wi-Fi)"
+                            android:text="Fill Today's Vault (Wi-Fi)"
                             android:textSize="12sp" />
 
                         <Button
@@ -395,6 +395,51 @@
                             android:text="Clear Vault"
                             android:textSize="12sp" />
                     </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Collapsible Today's Cosmic Vault Morning Lineup -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardCosmicVaultList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                app:cardBackgroundColor="#11131C"
+                app:cardCornerRadius="20dp"
+                app:strokeColor="#1E293B"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:id="@+id/txtVaultHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Today's Cosmic Vault ▾"
+                        android:textColor="#F8FAFC"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtVaultSubheader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Tap any film to ★ Keep Forever or ✕ Banish"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:id="@+id/vaultListContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

@@ -15,22 +15,23 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * BeatWall v15.0 — 10 GB Wi-Fi-Only Rolling 4K Space Video Vault
+ * BeatWall v15.1 — 15 GB Overnight Wi-Fi-Only 4K Space Cinema Vault
  *
- * Fetches, codec-validates (MediaMetadataRetriever), and stores public-domain / CC-BY 4.0
- * 4K & Full-HD space videos from ESO, ESA/Webb, and NASA Image & Video Library:
- *   - Strictly Wi-Fi-only (NET_CAPABILITY_NOT_METERED + TRANSPORT_WIFI): 0 bytes on 4G/5G!
- *     Aborts mid-download every 64 KB if Wi-Fi disconnects and cleans up partial files.
- *   - 1.2 GB per-clip cap via HTTP HEAD (keeps jaw-dropping 4K masters, rejects 20 GB raw studio files)
- *   - 10.0 GB rolling vault cap with FIFO eviction of oldest watched clips + seen-ID history
- *   - Overnight Wi-Fi + Charging Fast-Fill (16 clips/session) vs. daytime Wi-Fi (8 clips/session)
- *     with 3-4s thermal cooldowns between clips
+ * - 15.0 GB storage limit with NO 1.2 GB cap (4.0 GB single-file .mp4 sanity cap to skip 20 GB raw studio .mov)
+ * - Strictly Wi-Fi-only (NET_CAPABILITY_NOT_METERED + TRANSPORT_WIFI): 0 bytes ever on 4G/5G!
+ * - Zero daytime auto-downloads once vault has clips (overnight JobScheduler while charging + Wi-Fi,
+ *   plus manual one-tap "Fill Today's Vault (Wi-Fi)" & "Stop Sync" in MainActivity)
+ * - Safe Nightly Swap-Purge: purges yesterday's UNPINNED videos ONLY after >= 3 fresh clips succeed
+ * - Strict text/logo/news title filter (no ESOcast episodes, interviews, or briefings)
+ * - Pin (★ Keep Forever) & Banish (✕ Delete & Never Download Again) per-clip management
  */
 class CosmicVideoVaultManager private constructor(private val appContext: Context) {
 
@@ -44,57 +45,67 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
     data class VideoMeta(
         val id: Int,
         val key: String,
+        val title: String,
         val fileName: String,
         val width: Int,
         val height: Int,
         val durationMs: Long,
         val sizeBytes: Long,
         val addedMs: Long,
-        val allowRotate90: Boolean
+        val allowRotate90: Boolean,
+        val pinned: Boolean = false
     )
 
     companion object {
-        const val MAX_VAULT_BYTES = 10L * 1024L * 1024L * 1024L // 10.0 GB hard cap
-        private const val PRUNE_TARGET_BYTES = 9600L * 1024L * 1024L
-        private const val MAX_CLIP_BYTES = 1200L * 1024L * 1024L // 1.2 GB per clip on Wi-Fi
-        private const val MIN_CLIP_BYTES = 512L * 1024L          // >= 512 KB
-        private const val SYNC_THROTTLE_MS = 25L * 60L * 1000L
-        private const val DAILY_INTERVAL_MS = 14L * 60L * 60L * 1000L
+        const val MAX_VAULT_BYTES = 15L * 1024L * 1024L * 1024L // 15.0 GB cap
+        private const val PRUNE_TARGET_BYTES = 14_400L * 1024L * 1024L
+        private const val MAX_CLIP_BYTES = 4096L * 1024L * 1024L // 4.0 GB .mp4 sanity ceiling (no 1.2 GB cap!)
+        private const val MIN_CLIP_BYTES = 512L * 1024L
         private const val PREFS_NAME = "beatwall_cinema_v15"
-        private const val KEY_LAST_SYNC = "last_video_sync_ms"
+        private const val KEY_LAST_SYNC_MS = "last_video_sync_ms"
+        private const val KEY_LAST_SYNC_COUNT = "last_video_sync_count"
         private const val KEY_CURSOR = "video_harvest_cursor"
         private const val KEY_NEXT_ID = "video_next_id"
 
-        // Verified direct CC-BY 4.0 4K / HD space videos from ESA/Webb & ESO
+        // Verified pure, text-free, logo-free CC-BY 4.0 4K/HD space cinema seeds (eso2111a removed!)
         private val DIRECT_SEEDS = listOf(
-            DirectSeed("webb_weic2211c", "Zoom into Cartwheel Galaxy (4K)", "https://cdn.esawebb.org/archives/videos/ultra_hd_h265/weic2211c.mp4", true),
-            DirectSeed("webb_weic2617a", "IRS 3 Field Webb (4K)", "https://cdn.esawebb.org/archives/videos/ultra_hd_h265/weic2617a.mp4", true),
-            DirectSeed("eso_2510b", "Sculptor Galaxy 1000-Colour Zoom (4K)", "https://cdn.eso.org/videos/ultra_hd_h265/eso2510b.mp4", true),
-            DirectSeed("eso_2105b", "Zoom into M87 Black Hole", "https://cdn.eso.org/videos/hd_1080p25_screen/eso2105b.mp4", true),
-            DirectSeed("eso_2609a", "ESO Deep Space 4K", "https://cdn.eso.org/videos/ultra_hd_h265/eso2609a.mp4", true),
-            DirectSeed("eso_2111a", "Moon-Forming Exoplanet Disk", "https://cdn.eso.org/videos/hd_1080p25_screen/eso2111a.mp4", true)
+            DirectSeed("webb_weic2211c", "Zoom into Cartwheel Galaxy (ESA/Webb)", "https://cdn.esawebb.org/archives/videos/ultra_hd_h265/weic2211c.mp4", true),
+            DirectSeed("webb_weic2617a", "IRS 3 Deep Field (ESA/Webb)", "https://cdn.esawebb.org/archives/videos/ultra_hd_h265/weic2617a.mp4", true),
+            DirectSeed("eso_2510b", "Sculptor Galaxy 1000-Colour Zoom (ESO)", "https://cdn.eso.org/videos/ultra_hd_h265/eso2510b.mp4", true),
+            DirectSeed("eso_2105b", "Zoom into M87 Black Hole (ESO)", "https://cdn.eso.org/videos/hd_1080p25_screen/eso2105b.mp4", true),
+            DirectSeed("eso_2609a", "ESO Deep Cosmos 4K (ESO)", "https://cdn.eso.org/videos/ultra_hd_h265/eso2609a.mp4", true)
         )
 
-        // Rich NASA Image & Video Library queries for endless 4K/HD space cinema
+        // Curated pure-visual NASA space cinema queries
         private val NASA_VIDEO_QUERIES = arrayOf(
-            "ISS 4K Earth from space aurora",
-            "Solar Dynamics Observatory 4K sun flares",
-            "James Webb Space Telescope flythrough nebula",
-            "Hubble telescope galaxy zoom visualization",
-            "Black hole accretion disk visualization",
-            "Milky Way galaxy center flythrough",
-            "Cassini Saturn rings flyby animation",
+            "ISS 4K Earth from space time lapse",
+            "Aurora borealis 4K ISS time lapse",
+            "Solar Dynamics Observatory 4K sun corona",
+            "James Webb Space Telescope visualization flythrough",
+            "Hubble galaxy zoom visualization",
+            "Black hole accretion disk simulation",
+            "Milky Way galactic center visualization",
+            "Cassini Saturn rings flyby visualization",
             "Juno Jupiter perijove flyby",
-            "Lunar Reconnaissance Orbiter 4K Moon tour",
-            "Carina Nebula 3D visualization Webb",
+            "Lunar Reconnaissance Orbiter Moon 4K tour",
+            "Carina Nebula 3D flythrough Webb",
             "Pillars of Creation 3D visualization",
-            "Earth aurora borealis time lapse ISS",
             "Orion Nebula 3D flythrough Hubble",
-            "Supernova remnant visualization Chandra",
-            "Deep field galaxies 3D flight Hubble",
-            "Earth night lights from ISS 4K",
-            "Mars orbital flyover canyon",
-            "Solar corona coronal mass ejection SDO"
+            "Supernova remnant 3D visualization",
+            "Hubble Ultra Deep Field 3D flight",
+            "Earth at night city lights ISS 4K",
+            "Mars orbital flyover canyon visualization",
+            "Solar flare coronal mass ejection SDO 4K"
+        )
+
+        // Strict filter rejecting narrated news, interviews, briefings, and subtitle-heavy episodes
+        private val REJECT_WORDS = arrayOf(
+            "episode", "esocast", "interview", "briefing", "press ", "conference",
+            "podcast", "news", "lecture", "panel", "q&a", "talk", "explainer",
+            "narrated", "subtitle", "caption", "report", "documentary", "webinar",
+            "launch coverage", "meet the", "behind the", "nasa+", "live stream",
+            "highlights", "weekly", "profile", "speech", "remarks", "hearing",
+            "astronauts answer", "media", "teleconference", "panelist"
         )
 
         @Volatile
@@ -110,30 +121,51 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
     private val vaultDir = File(appContext.filesDir, "cosmic_cinema_v15").apply { mkdirs() }
     private val indexFile = File(vaultDir, "video_vault_index.json")
     private val seenFile = File(vaultDir, "seen_video_keys.json")
+    private val bannedFile = File(vaultDir, "banned_video_keys.json")
 
     private val metaMap = ConcurrentHashMap<Int, VideoMeta>()
     private val seenKeys = ConcurrentHashMap.newKeySet<String>()
+    private val bannedKeys = ConcurrentHashMap.newKeySet<String>()
     private val netExecutor = Executors.newSingleThreadExecutor()
     private val syncRunning = AtomicBoolean(false)
-
-    @Volatile
-    private var lastAttemptMs = 0L
+    private val cancelRequested = AtomicBoolean(false)
 
     @Volatile
     private var cachedReadyIds: IntArray = IntArray(0)
 
+    @Volatile
+    private var currentStatusText: String = ""
+
     init {
         loadIndex()
+        // Auto-ban legacy eso2111a episode if previously downloaded in v15.0
+        val legacyEso = metaMap.values.firstOrNull { it.key == "eso_2111a" }
+        if (legacyEso != null) {
+            banishVideoImmediate(legacyEso.id)
+        }
         refreshReadyIndex()
     }
 
     fun videoFile(meta: VideoMeta): File = File(vaultDir, meta.fileName)
-
     fun readyIds(): IntArray = cachedReadyIds
-
     fun cachedCount(): Int = cachedReadyIds.size
-
     fun getMeta(id: Int): VideoMeta? = metaMap[id]
+    fun isSyncing(): Boolean = syncRunning.get()
+    fun liveStatusText(): String = currentStatusText
+
+    fun listVideosSorted(): List<VideoMeta> {
+        return metaMap.values
+            .filter { videoFile(it).exists() }
+            .sortedWith(compareByDescending<VideoMeta> { it.pinned }.thenByDescending { it.addedMs })
+    }
+
+    fun lastSyncSummary(): String {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ms = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        if (ms <= 0L) return "Not synced yet"
+        val fmt = SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault())
+        return "Last sync: ${fmt.format(Date(ms))}"
+    }
 
     fun totalSizeBytes(): Long {
         var bytes = 0L
@@ -143,8 +175,6 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
         }
         return bytes
     }
-
-    fun totalSizeGb(): Float = totalSizeBytes() / (1024f * 1024f * 1024f)
 
     fun isOnUnmeteredWifi(): Boolean {
         return try {
@@ -182,9 +212,40 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
         }
     }
 
-    /** Clears all cached 4K videos cleanly to reclaim storage on demand. */
+    fun cancelSync() {
+        cancelRequested.set(true)
+        if (syncRunning.get()) {
+            currentStatusText = "Stopping sync..."
+        }
+    }
+
+    /** Pin/unpin a favorite video so nightly purges never delete it. */
+    fun togglePin(id: Int): Boolean {
+        val m = metaMap[id] ?: return false
+        val updated = m.copy(pinned = !m.pinned)
+        metaMap[id] = updated
+        persistIndex()
+        return updated.pinned
+    }
+
+    /** Deletes a video immediately and permanently blocks its key from ever downloading again. */
+    fun banishVideo(id: Int) {
+        banishVideoImmediate(id)
+    }
+
+    private fun banishVideoImmediate(id: Int) {
+        val m = metaMap.remove(id) ?: return
+        if (m.key.isNotBlank()) bannedKeys.add(m.key)
+        val f = videoFile(m)
+        if (f.exists()) f.delete()
+        refreshReadyIndex()
+        persistIndex()
+    }
+
+    /** Clears all unpinned (or all) cached videos cleanly to reclaim storage. */
     @Synchronized
     fun clearVault(onDone: (() -> Unit)? = null) {
+        cancelRequested.set(true)
         netExecutor.execute {
             try {
                 for (m in metaMap.values) {
@@ -206,103 +267,245 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
     }
 
     /**
-     * Strictly Wi-Fi-only background sync of 4K/HD space videos:
-     *   - 0 bytes ever downloaded on mobile 4G/5G
-     *   - Initial sync: 10 starter clips (with 3s cooldown)
-     *   - Daily Wi-Fi: 8 clips/day; Overnight Wi-Fi + Charging Fast-Fill: 16 clips/session
+     * First-launch starter ONLY when vault is completely empty (fetches 4 starter clips on Wi-Fi).
+     * Never downloads during daytime once you already have videos!
      */
-    fun ensureSyncedAsync(forceNow: Boolean = false, onProgress: (() -> Unit)? = null) {
-        val now = System.currentTimeMillis()
-        if (!forceNow && lastAttemptMs > 0L && (now - lastAttemptMs < SYNC_THROTTLE_MS)) return
-        if (!isOnUnmeteredWifi()) {
-            onProgress?.invoke()
-            return
-        }
+    fun ensureStarterIfEmptyAsync(onProgress: (() -> Unit)? = null) {
+        if (cachedCount() > 0) return
+        if (!isOnUnmeteredWifi()) return
         val (charging, pct) = batteryState()
-        if (!forceNow && ((!charging && pct < 25) || isPowerSave())) return
+        if ((!charging && pct < 20) || isPowerSave()) return
+        startSyncWorker(
+            mode = "starter",
+            purgePreviousAfterSuccess = false,
+            maxClips = 4,
+            cooldownMs = 2500L,
+            onProgress = onProgress,
+            onComplete = null
+        )
+    }
 
-        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val lastSync = prefs.getLong(KEY_LAST_SYNC, 0L)
-        val needInitial = cachedCount() < 10
-        val dailyDue = (now - lastSync >= DAILY_INTERVAL_MS)
-        if (!forceNow && !needInitial && !dailyDue) {
+    /**
+     * Manual one-tap daytime safety button ("Fill Today's Vault (Wi-Fi)").
+     * Does NOT wipe existing clips—adds fresh 4K films on Wi-Fi up to 15 GB!
+     */
+    fun triggerManualDayFillAsync(onProgress: (() -> Unit)? = null) {
+        if (!isOnUnmeteredWifi()) {
+            currentStatusText = "Connect to Wi-Fi to fill vault (0 bytes on 5G)"
             onProgress?.invoke()
             return
         }
-        if (!syncRunning.compareAndSet(false, true)) return
-        lastAttemptMs = now
+        startSyncWorker(
+            mode = "manual",
+            purgePreviousAfterSuccess = false,
+            maxClips = 12,
+            cooldownMs = 2000L,
+            onProgress = onProgress,
+            onComplete = null
+        )
+    }
 
+    /**
+     * Overnight JobScheduler sync (charging + unmetered Wi-Fi):
+     *   - Downloads as many text-free 4K space videos as fit inside 15.0 GB (no 1.2 GB cap!)
+     *   - Safe Nightly Swap-Purge: purges yesterday's UNPINNED videos ONLY after >= 3 new clips succeed
+     */
+    fun runOvernightFreshSyncBlocking(onProgress: (() -> Unit)? = null) {
+        if (!isOnUnmeteredWifi()) return
+        val (charging, _) = batteryState()
+        if (!charging) return
+        executeSyncInternal(
+            mode = "overnight",
+            purgePreviousAfterSuccess = true,
+            maxClips = 80, // fills up to 15.0 GB cap cleanly
+            cooldownMs = 2000L,
+            onProgress = onProgress
+        )
+    }
+
+    private fun startSyncWorker(
+        mode: String,
+        purgePreviousAfterSuccess: Boolean,
+        maxClips: Int,
+        cooldownMs: Long,
+        onProgress: (() -> Unit)?,
+        onComplete: (() -> Unit)?
+    ) {
+        if (!syncRunning.compareAndSet(false, true)) return
+        cancelRequested.set(false)
         netExecutor.execute {
             try {
-                val batchLimit = when {
-                    charging -> 16
-                    needInitial -> 10
-                    else -> 8
-                }
-                val cooldownMs = if (charging) 4000L else 3000L
-                var nextId = prefs.getInt(KEY_NEXT_ID, 1)
-                var cursor = prefs.getInt(KEY_CURSOR, 0)
-                var downloaded = 0
+                executeSyncInternalBody(mode, purgePreviousAfterSuccess, maxClips, cooldownMs, onProgress)
+            } finally {
+                syncRunning.set(false)
+                currentStatusText = ""
+                onProgress?.invoke()
+                onComplete?.invoke()
+            }
+        }
+    }
 
-                // 1. Curated verified 4K ESA/Webb & ESO direct seeds first
-                for (seed in DIRECT_SEEDS) {
-                    if (downloaded >= batchLimit || !isOnUnmeteredWifi()) break
-                    if (seenKeys.contains(seed.key)) continue
-                    val fn = "cinema_${nextId}.mp4"
-                    val meta = downloadAndValidateVideo(nextId, seed.key, fn, seed.url, seed.allowRotate90)
-                    if (meta != null) {
-                        metaMap[nextId] = meta
-                        seenKeys.add(seed.key)
-                        nextId++
-                        downloaded++
-                        enforceRollingCap()
-                        refreshReadyIndex()
-                        persistIndex()
-                        onProgress?.invoke()
-                        try { Thread.sleep(cooldownMs) } catch (_: InterruptedException) {}
-                    } else {
-                        // Mark attempted if unreachable so we don't stall on a broken CDN
-                        seenKeys.add(seed.key)
+    private fun executeSyncInternal(
+        mode: String,
+        purgePreviousAfterSuccess: Boolean,
+        maxClips: Int,
+        cooldownMs: Long,
+        onProgress: (() -> Unit)?
+    ) {
+        if (!syncRunning.compareAndSet(false, true)) return
+        cancelRequested.set(false)
+        try {
+            executeSyncInternalBody(mode, purgePreviousAfterSuccess, maxClips, cooldownMs, onProgress)
+        } finally {
+            syncRunning.set(false)
+            currentStatusText = ""
+            onProgress?.invoke()
+        }
+    }
+
+    private fun executeSyncInternalBody(
+        mode: String,
+        purgePreviousAfterSuccess: Boolean,
+        maxClips: Int,
+        cooldownMs: Long,
+        onProgress: (() -> Unit)?
+    ) {
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        var nextId = prefs.getInt(KEY_NEXT_ID, 1)
+        var cursor = prefs.getInt(KEY_CURSOR, 0)
+        var downloaded = 0
+        var purgedOld = false
+
+        // Snapshot yesterday's UNPINNED clips for safe swap-purge
+        val previousUnpinnedIds = if (purgePreviousAfterSuccess) {
+            metaMap.values.filter { !it.pinned }.map { it.id }.toList()
+        } else {
+            emptyList()
+        }
+
+        try {
+            // 1. Curated verified 4K ESA/Webb & ESO direct seeds first
+            for (seed in DIRECT_SEEDS) {
+                if (shouldStop(downloaded, maxClips, mode)) break
+                if (bannedKeys.contains(seed.key) || seenKeys.contains(seed.key)) continue
+                currentStatusText = "Downloading ${seed.title}..."
+                onProgress?.invoke()
+                val fn = "cinema_${nextId}.mp4"
+                val meta = downloadAndValidateVideo(nextId, seed.key, seed.title, fn, seed.url, seed.allowRotate90)
+                if (meta != null) {
+                    metaMap[nextId] = meta
+                    seenKeys.add(seed.key)
+                    nextId++
+                    downloaded++
+                    if (purgePreviousAfterSuccess && !purgedOld && downloaded >= 3) {
+                        purgeIds(previousUnpinnedIds)
+                        purgedOld = true
+                    }
+                    enforceRollingCap()
+                    refreshReadyIndex()
+                    persistIndex()
+                    onProgress?.invoke()
+                    sleepInterruptible(cooldownMs)
+                } else {
+                    seenKeys.add(seed.key)
+                }
+            }
+
+            // 2. Dynamic NASA Image & Video Library 4K/HD harvester (strictly text-free!)
+            var emptyRounds = 0
+            var attempts = 0
+            val maxAttempts = maxClips * 3
+            while (!shouldStop(downloaded, maxClips, mode) && attempts < maxAttempts) {
+                if (totalSizeBytes() >= PRUNE_TARGET_BYTES && (!purgePreviousAfterSuccess || purgedOld)) {
+                    break
+                }
+                val qIdx = cursor % NASA_VIDEO_QUERIES.size
+                val page = 1 + (cursor / NASA_VIDEO_QUERIES.size)
+                val query = NASA_VIDEO_QUERIES[qIdx]
+                val fn = "cinema_${nextId}.mp4"
+                currentStatusText = "Syncing clip ${downloaded + 1} (${formatBytes(totalSizeBytes())} / 15.0 GB)..."
+                onProgress?.invoke()
+                val meta = fetchFromNasaVideoLibrary(nextId, fn, query, page, attempts % 10)
+                if (meta != null) {
+                    metaMap[nextId] = meta
+                    seenKeys.add(meta.key)
+                    nextId++
+                    downloaded++
+                    emptyRounds = 0
+                    if (purgePreviousAfterSuccess && !purgedOld && downloaded >= 3) {
+                        purgeIds(previousUnpinnedIds)
+                        purgedOld = true
+                    }
+                    enforceRollingCap()
+                    refreshReadyIndex()
+                    persistIndex()
+                    onProgress?.invoke()
+                    sleepInterruptible(cooldownMs)
+                } else {
+                    emptyRounds++
+                    // If we've cycled through all top-tier queries, reset seenKeys (keep bannedKeys!)
+                    if (emptyRounds >= NASA_VIDEO_QUERIES.size) {
+                        seenKeys.clear()
+                        cursor = 0
+                        emptyRounds = 0
                     }
                 }
+                cursor++
+                attempts++
+            }
 
-                // 2. Dynamic NASA Image & Video Library 4K/HD harvester
-                var attempts = 0
-                while (downloaded < batchLimit && attempts < batchLimit * 2 && isOnUnmeteredWifi()) {
-                    val qIdx = cursor % NASA_VIDEO_QUERIES.size
-                    val page = 1 + (cursor / NASA_VIDEO_QUERIES.size)
-                    val query = NASA_VIDEO_QUERIES[qIdx]
-                    val fn = "cinema_${nextId}.mp4"
-                    val meta = fetchFromNasaVideoLibrary(nextId, fn, query, page, attempts % 8)
-                    if (meta != null) {
-                        metaMap[nextId] = meta
-                        seenKeys.add(meta.key)
-                        nextId++
-                        downloaded++
-                        enforceRollingCap()
-                        refreshReadyIndex()
-                        persistIndex()
-                        onProgress?.invoke()
-                        try { Thread.sleep(cooldownMs) } catch (_: InterruptedException) {}
-                    }
-                    cursor++
-                    attempts++
-                }
-
+            if (downloaded > 0) {
                 prefs.edit()
                     .putInt(KEY_NEXT_ID, nextId)
                     .putInt(KEY_CURSOR, cursor)
-                    .putLong(KEY_LAST_SYNC, System.currentTimeMillis())
+                    .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+                    .putInt(KEY_LAST_SYNC_COUNT, downloaded)
                     .apply()
-            } catch (_: Throwable) {
-            } finally {
-                enforceRollingCap()
-                refreshReadyIndex()
-                persistIndex()
-                syncRunning.set(false)
-                onProgress?.invoke()
             }
+        } catch (_: Throwable) {
+        } finally {
+            enforceRollingCap()
+            refreshReadyIndex()
+            persistIndex()
         }
+    }
+
+    private fun shouldStop(downloaded: Int, maxClips: Int, mode: String): Boolean {
+        if (cancelRequested.get()) return true
+        if (downloaded >= maxClips) return true
+        if (!isOnUnmeteredWifi()) return true
+        if (mode == "overnight") {
+            val (charging, _) = batteryState()
+            if (!charging) return true
+        }
+        return false
+    }
+
+    private fun purgeIds(ids: List<Int>) {
+        for (id in ids) {
+            val m = metaMap[id] ?: continue
+            if (m.pinned) continue
+            metaMap.remove(id)
+            val f = videoFile(m)
+            if (f.exists()) f.delete()
+        }
+    }
+
+    private fun sleepInterruptible(ms: Long) {
+        var rem = ms
+        while (rem > 0 && !cancelRequested.get()) {
+            val step = minOf(rem, 250L)
+            try { Thread.sleep(step) } catch (_: InterruptedException) { break }
+            rem -= step
+        }
+    }
+
+    private fun isCleanVisualTitle(title: String, desc: String): Boolean {
+        val combined = "${title.lowercase(Locale.US)} ${desc.take(260).lowercase(Locale.US)}"
+        for (bad in REJECT_WORDS) {
+            if (combined.contains(bad)) return false
+        }
+        return true
     }
 
     private fun fetchFromNasaVideoLibrary(
@@ -313,19 +516,26 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
         itemOffset: Int
     ): VideoMeta? {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val searchUrl = "https://images-api.nasa.gov/search?q=$encoded&media_type=video&page=$page&page_size=10"
+        val searchUrl = "https://images-api.nasa.gov/search?q=$encoded&media_type=video&page=$page&page_size=12"
         val body = httpGetString(searchUrl) ?: return null
         val items = JSONObject(body).optJSONObject("collection")?.optJSONArray("items") ?: return null
         val count = items.length()
         if (count == 0) return null
 
         for (step in 0 until count) {
-            if (!isOnUnmeteredWifi()) return null
+            if (cancelRequested.get() || !isOnUnmeteredWifi()) return null
             val i = (step + itemOffset) % count
             val item = items.optJSONObject(i) ?: continue
-            val dataArr = item.optJSONArray("data")
-            val nasaId = dataArr?.optJSONObject(0)?.optString("nasa_id", "") ?: ""
-            if (nasaId.isBlank() || seenKeys.contains("nasa_$nasaId")) continue
+            val dataObj = item.optJSONArray("data")?.optJSONObject(0) ?: continue
+            val nasaId = dataObj.optString("nasa_id", "")
+            val title = dataObj.optString("title", "NASA Deep Space").trim()
+            val desc = dataObj.optString("description", "")
+            val key = "nasa_$nasaId"
+            if (nasaId.isBlank() || bannedKeys.contains(key) || seenKeys.contains(key)) continue
+            if (!isCleanVisualTitle(title, desc)) {
+                seenKeys.add(key)
+                continue
+            }
 
             val manifestUrl = item.optString("href", "")
             if (!manifestUrl.startsWith("https://")) continue
@@ -349,9 +559,10 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                 ?.replace("http://", "https://")
                 ?.replace(" ", "%20") ?: continue
 
-            val meta = downloadAndValidateVideo(id, "nasa_$nasaId", fileName, chosen, allowRotate90 = true)
+            val cleanTitle = if (title.length > 48) title.take(45) + "..." else title
+            val meta = downloadAndValidateVideo(id, key, cleanTitle, fileName, chosen, allowRotate90 = true)
             if (meta != null) return meta
-            seenKeys.add("nasa_$nasaId")
+            seenKeys.add(key)
         }
         return null
     }
@@ -359,12 +570,12 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
     private fun downloadAndValidateVideo(
         id: Int,
         key: String,
+        title: String,
         fileName: String,
         urlStr: String,
         allowRotate90: Boolean
     ): VideoMeta? {
-        if (!isOnUnmeteredWifi()) return null
-        // 1. Check Content-Length via HEAD before downloading (respect 1.2 GB cap!)
+        if (cancelRequested.get() || !isOnUnmeteredWifi()) return null
         val contentLen = headContentLength(urlStr)
         if (contentLen > MAX_CLIP_BYTES || (contentLen in 1 until MIN_CLIP_BYTES)) return null
 
@@ -375,9 +586,9 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15_000
-                readTimeout = 30_000
+                readTimeout = 35_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BeatWall/15.0 (Android Live Wallpaper)")
+                setRequestProperty("User-Agent", "BeatWall/15.1 (Android Live Wallpaper)")
             }
             if (conn.responseCode !in 200..299) return null
             val declaredLen = conn.contentLengthLong
@@ -397,11 +608,10 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                             tmp.delete()
                             return null
                         }
-                        // Check every ~512 KB that we are still on Wi-Fi (0 bytes on 5G!)
                         checkCounter++
                         if (checkCounter >= 8) {
                             checkCounter = 0
-                            if (!isOnUnmeteredWifi()) {
+                            if (cancelRequested.get() || !isOnUnmeteredWifi()) {
                                 tmp.delete()
                                 return null
                             }
@@ -414,7 +624,7 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                 return null
             }
 
-            // 2. Mandatory MediaMetadataRetriever hardware-decodability check!
+            // Mandatory MediaMetadataRetriever codec & decodability check
             val retriever = MediaMetadataRetriever()
             val w: Int
             val h: Int
@@ -447,13 +657,15 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
             return VideoMeta(
                 id = id,
                 key = key,
+                title = title,
                 fileName = fileName,
                 width = w,
                 height = h,
                 durationMs = durMs,
                 sizeBytes = target.length(),
                 addedMs = System.currentTimeMillis(),
-                allowRotate90 = allowRotate90
+                allowRotate90 = allowRotate90,
+                pinned = false
             )
         } catch (_: Throwable) {
             if (tmp.exists()) tmp.delete()
@@ -471,7 +683,7 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                 connectTimeout = 10_000
                 readTimeout = 10_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BeatWall/15.0 (Android Live Wallpaper)")
+                setRequestProperty("User-Agent", "BeatWall/15.1 (Android Live Wallpaper)")
             }
             if (conn.responseCode in 200..299) conn.contentLengthLong else -1L
         } catch (_: Throwable) {
@@ -489,7 +701,7 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                 connectTimeout = 12_000
                 readTimeout = 15_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "BeatWall/15.0 (Android Live Wallpaper)")
+                setRequestProperty("User-Agent", "BeatWall/15.1 (Android Live Wallpaper)")
             }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -501,10 +713,10 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
         }
     }
 
-    /** Rolling 10.0 GB FIFO eviction of oldest clips once vault approaches cap. */
+    /** Rolling 15.0 GB FIFO eviction of oldest UNPINNED clips once vault exceeds cap. */
     private fun enforceRollingCap() {
         if (totalSizeBytes() <= MAX_VAULT_BYTES) return
-        val ordered = metaMap.values.sortedBy { it.addedMs }
+        val ordered = metaMap.values.filter { !it.pinned }.sortedBy { it.addedMs }
         var total = totalSizeBytes()
         for (m in ordered) {
             if (total <= PRUNE_TARGET_BYTES) break
@@ -526,6 +738,14 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
         cachedReadyIds = list.toIntArray()
     }
 
+    private fun formatBytes(bytes: Long): String {
+        return if (bytes >= 1024L * 1024L * 1024L) {
+            String.format(Locale.US, "%.2f GB", bytes / (1024f * 1024f * 1024f))
+        } else {
+            String.format(Locale.US, "%.0f MB", bytes / (1024f * 1024f))
+        }
+    }
+
     private fun loadIndex() {
         try {
             if (indexFile.exists()) {
@@ -535,13 +755,15 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                     val m = VideoMeta(
                         id = o.getInt("id"),
                         key = o.optString("key", ""),
+                        title = o.optString("title", "Deep Space Cinema"),
                         fileName = o.getString("file"),
                         width = o.optInt("w", 1920),
                         height = o.optInt("h", 1080),
                         durationMs = o.optLong("dur", 30_000L),
                         sizeBytes = o.optLong("sz", 0L),
                         addedMs = o.optLong("t", 0L),
-                        allowRotate90 = o.optBoolean("rot", true)
+                        allowRotate90 = o.optBoolean("rot", true),
+                        pinned = o.optBoolean("pin", false)
                     )
                     if (videoFile(m).exists()) {
                         metaMap[m.id] = m
@@ -550,9 +772,11 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
             }
             if (seenFile.exists()) {
                 val arr = JSONArray(seenFile.readText())
-                for (i in 0 until arr.length()) {
-                    seenKeys.add(arr.getString(i))
-                }
+                for (i in 0 until arr.length()) seenKeys.add(arr.getString(i))
+            }
+            if (bannedFile.exists()) {
+                val arr = JSONArray(bannedFile.readText())
+                for (i in 0 until arr.length()) bannedKeys.add(arr.getString(i))
             }
         } catch (_: Throwable) {
         }
@@ -566,6 +790,7 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                 arr.put(JSONObject().apply {
                     put("id", m.id)
                     put("key", m.key)
+                    put("title", m.title)
                     put("file", m.fileName)
                     put("w", m.width)
                     put("h", m.height)
@@ -573,6 +798,7 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
                     put("sz", m.sizeBytes)
                     put("t", m.addedMs)
                     put("rot", m.allowRotate90)
+                    put("pin", m.pinned)
                 })
             }
             val tmp = File(vaultDir, "video_vault_index.json.tmp")
@@ -586,6 +812,13 @@ class CosmicVideoVaultManager private constructor(private val appContext: Contex
             sTmp.writeText(sArr.toString())
             if (seenFile.exists()) seenFile.delete()
             sTmp.renameTo(seenFile)
+
+            val bArr = JSONArray()
+            for (k in bannedKeys) bArr.put(k)
+            val bTmp = File(vaultDir, "banned_video_keys.json.tmp")
+            bTmp.writeText(bArr.toString())
+            if (bannedFile.exists()) bannedFile.delete()
+            bTmp.renameTo(bannedFile)
         } catch (_: Throwable) {
         }
     }

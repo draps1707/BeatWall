@@ -67,7 +67,7 @@ class BeatWallService : WallpaperService() {
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
         private val auraEngine = LuminousAuraEngine()
-        private val cosmicEngine = CosmicLoopEngine(applicationContext)
+        private val cosmicEngine = CosmicLoopEngine(applicationContext).also { OvernightCosmicSyncJobService.schedule(applicationContext) }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f

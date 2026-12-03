@@ -17,6 +17,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,6 +54,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var btnCosmicMixed: Button
     private lateinit var btnCosmicCinema: Button
     private lateinit var btnCosmicStills: Button
+    private lateinit var txtVaultHeader: TextView
+    private lateinit var txtVaultSubheader: TextView
+    private lateinit var vaultListContainer: LinearLayout
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -106,6 +110,16 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnCosmicMixed = findViewById(R.id.btnCosmicMixed)
         btnCosmicCinema = findViewById(R.id.btnCosmicCinema)
         btnCosmicStills = findViewById(R.id.btnCosmicStills)
+        txtVaultHeader = findViewById(R.id.txtVaultHeader)
+        txtVaultSubheader = findViewById(R.id.txtVaultSubheader)
+        vaultListContainer = findViewById(R.id.vaultListContainer)
+        OvernightCosmicSyncJobService.schedule(this)
+        findViewById<View>(R.id.cardCosmicVaultList).setOnClickListener {
+            val open = vaultListContainer.visibility == View.VISIBLE
+            vaultListContainer.visibility = if (open) View.GONE else View.VISIBLE
+            txtVaultHeader.text = if (open) "Today's Cosmic Vault ▾" else "Today's Cosmic Vault ▴"
+            if (!open) populateVaultList()
+        }
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -155,8 +169,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             updateModeUi()
         }
         btnRefreshNasa.setOnClickListener {
-            txtCosmicStatus.text = "● Syncing 4K Cinema & 8K Observatory..."
-            syncNasaStatus(forceLive = true)
+            val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
+            if (vidMgr.isSyncing()) {
+                vidMgr.cancelSync()
+                btnRefreshNasa.text = "Fill Today's Vault (Wi-Fi)"
+                txtCosmicStatus.text = "● Stopping sync..."
+            } else {
+                syncNasaStatus(forceLive = true)
+            }
         }
         btnClearVault.setOnClickListener {
             AlertDialog.Builder(this)
@@ -314,13 +334,77 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
                 } else {
                     String.format(Locale.US, "%.0f MB", totalBytes / (1024f * 1024f))
                 }
-                val wifiTag = if (vidMgr.isOnUnmeteredWifi()) "Wi-Fi Ready" else "Waiting for Wi-Fi"
-                txtCosmicStatus.text = "● $vCount Videos + $sCount Stills ($sizeStr / 10.0 GB) • $wifiTag"
+                val liveMsg = vidMgr.liveStatusText()
+                val syncing = vidMgr.isSyncing()
+                btnRefreshNasa.text = if (syncing) "Stop Sync" else "Fill Today's Vault (Wi-Fi)"
+                txtCosmicStatus.text = if (syncing && liveMsg.isNotBlank()) {
+                    "● $liveMsg"
+                } else {
+                    val wifiTag = if (vidMgr.isOnUnmeteredWifi()) "Overnight Wi-Fi Ready" else "Waiting for Wi-Fi"
+                    "● $vCount Videos + $sCount Stills ($sizeStr / 15.0 GB) • $wifiTag"
+                }
+                txtVaultSubheader.text = "${vidMgr.lastSyncSummary()} • Tap any film to ★ Keep or ✕ Banish"
+                if (vaultListContainer.visibility == View.VISIBLE) {
+                    populateVaultList()
+                }
             }
         }
         updateLabel()
         stillMgr.ensureSyncedAsync(forceLiveRefresh = forceLive, onProgress = updateLabel)
-        vidMgr.ensureSyncedAsync(forceNow = forceLive, onProgress = updateLabel)
+        if (forceLive) {
+            vidMgr.triggerManualDayFillAsync(onProgress = updateLabel)
+        } else {
+            vidMgr.ensureStarterIfEmptyAsync(onProgress = updateLabel)
+        }
+    }
+
+    private fun populateVaultList() {
+        val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
+        val items = vidMgr.listVideosSorted()
+        vaultListContainer.removeAllViews()
+        if (items.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "No 4K space films downloaded yet. Tap 'Fill Today's Vault (Wi-Fi)' above or plug in overnight on Wi-Fi."
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 12f
+                setPadding(0, 6, 0, 6)
+            }
+            vaultListContainer.addView(emptyTv)
+            return
+        }
+        for (m in items) {
+            val resTag = if (maxOf(m.width, m.height) >= 2160) "4K" else "HD"
+            val sec = (m.durationMs / 1000L).coerceAtLeast(1L)
+            val durStr = String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L)
+            val sizeMb = String.format(Locale.US, "%.0f MB", m.sizeBytes / (1024f * 1024f))
+            val star = if (m.pinned) "★ " else "○ "
+            val row = TextView(this).apply {
+                text = "$star${m.title}
+    $resTag • $durStr • $sizeMb"
+                setTextColor(if (m.pinned) 0xFFFDE68A.toInt() else 0xFFE2E8F0.toInt())
+                textSize = 13f
+                setPadding(8, 12, 8, 12)
+                setOnClickListener {
+                    val pinLabel = if (m.pinned) "Unpin (Allow Nightly Purge)" else "★ Keep Forever (Protect from Purge)"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(m.title)
+                        .setItems(arrayOf(pinLabel, "✕ Delete & Never Download Again")) { _, which ->
+                            if (which == 0) {
+                                val nowPinned = vidMgr.togglePin(m.id)
+                                Toast.makeText(this@MainActivity, if (nowPinned) "Pinned forever ★" else "Unpinned", Toast.LENGTH_SHORT).show()
+                            } else {
+                                vidMgr.banishVideo(m.id)
+                                Toast.makeText(this@MainActivity, "Removed & blocked", Toast.LENGTH_SHORT).show()
+                            }
+                            populateVaultList()
+                            syncNasaStatus(forceLive = false)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            vaultListContainer.addView(row)
+        }
     }
 
     private fun refreshUi() {
