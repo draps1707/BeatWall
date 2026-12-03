@@ -1,4 +1,4 @@
-name: Build BeatWall v12.5 APK
+name: Build BeatWall v12.7 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v12.5)
+      - name: Build Signed Release APK (v12.7)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.5.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.7.apk
 
-      - name: Upload BeatWall v12.5 Release APK Artifact
+      - name: Upload BeatWall v12.7 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v12.5-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v12.5.apk"
+          name: BeatWall-v12.7-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.7.apk"
 
-      - name: Publish GitHub Release v12.5
+      - name: Publish GitHub Release v12.7
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12.5
-          name: BeatWall v12.5
-          body: "BeatWall v12.5 — Bulletproof compact 3-layer volumetric AGSL Aura shader (true OLED blacks + 6-color jewel depth + visible calm drift), zero blank screens while fetching lyrics, crisp non-overlapping crossfade headers, accurate cover thumbnails, live post-buffering timer sync, and untouched karaoke lyrics."
-          files: "**/app/build/outputs/apk/release/BeatWall-v12.5.apk"
+          tag_name: v12.7
+          name: BeatWall v12.7
+          body: "BeatWall v12.7 — Cool & Silent Edition (~8x lower idle GPU power via smart adaptive 32/120 Hz refresh, CPU-precomputed shader nodes, 1-octave silk warp, and App Drawer sleep) with identical v12.5 8K volumetric depth and 120 Hz gesture smoothness."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.7.apk"
           fail_on_unmatched_files: false

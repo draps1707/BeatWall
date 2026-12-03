@@ -169,7 +169,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Clean 2-Mode Switcher: Luminous Aura (Auto) vs Living Biomes -->
+        <!-- Clean 3-Mode Switcher: Luminous Aura | Cosmic Loop | Living Biomes -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -191,7 +191,22 @@
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:text="Luminous Aura"
+                    android:paddingLeft="6dp"
+                    android:paddingRight="6dp"
+                    android:text="Aura"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnModeCosmic"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:paddingLeft="6dp"
+                    android:paddingRight="6dp"
+                    android:text="Cosmic"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -202,7 +217,9 @@
                     android:layout_height="44dp"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:text="Living Biomes"
+                    android:paddingLeft="6dp"
+                    android:paddingRight="6dp"
+                    android:text="Biomes"
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -253,6 +270,58 @@
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
                         android:text="Evolves continuously across radiant liquid-glass textures and infinite color harmonies—adapting automatically to your music, unlocks, swipes, tilt, and night comfort."
+                        android:textColor="#94A3B8"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+
+        <!-- ==================== SECTION 1B: ANANTA COSMIC LOOP (100% AUTOMATED) ==================== -->
+        <LinearLayout
+            android:id="@+id/sectionCosmic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                app:cardBackgroundColor="#11131C"
+                app:cardCornerRadius="20dp"
+                app:strokeColor="#1E293B"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Infinite Logarithmic Loop"
+                        android:textColor="#A78BFA"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Ananta — Cosmic Loop"
+                        android:textColor="#F8FAFC"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="3dp"
+                        android:text="A seamless, never-ending journey through the universe within us and around us: Inner Spark → Earth → Ringed Solar Worlds → Spiral Galaxy → Cosmic Web &amp; Neurons → Quantum Atom → back into the Inner Spark. Fully automated, OLED pitch-black, and cool-running."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
                 </LinearLayout>

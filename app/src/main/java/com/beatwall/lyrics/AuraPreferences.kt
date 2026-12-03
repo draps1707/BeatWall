@@ -4,7 +4,8 @@ import android.content.Context
 
 enum class WallpaperMode(val id: Int, val title: String) {
     AURA(0, "Luminous Aura"),
-    BIOMES(1, "Living Biomes");
+    BIOMES(1, "Living Biomes"),
+    COSMIC(2, "Cosmic Loop");
 
     companion object {
         fun fromId(id: Int): WallpaperMode = values().firstOrNull { it.id == id } ?: AURA

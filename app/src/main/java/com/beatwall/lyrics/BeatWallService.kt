@@ -67,6 +67,7 @@ class BeatWallService : WallpaperService() {
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
         private val auraEngine = LuminousAuraEngine()
+        private val cosmicEngine = CosmicLoopEngine()
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f
@@ -90,14 +91,14 @@ class BeatWallService : WallpaperService() {
         private fun updateTiltSensor() {
             val sm = sensorManager ?: return
             val shouldListen = visible && powerManager.isInteractive &&
-                activeState == null && auraConfig.mode == WallpaperMode.AURA &&
+                activeState == null && (auraConfig.mode == WallpaperMode.AURA || auraConfig.mode == WallpaperMode.COSMIC) &&
                 auraConfig.tiltShimmer && !isLowBattery
             if (shouldListen && !tiltRegistered) {
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
                     ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
                 if (sensor != null) {
                     try {
-                        sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_UI)
+                        sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
                         tiltRegistered = true
                     } catch (_: Exception) {}
                 }
@@ -528,9 +529,10 @@ class BeatWallService : WallpaperService() {
             val wasCharging = prevChargingState
             prevChargingState = isCharging
             if (wasCharging == false && isCharging && visible && powerManager.isInteractive &&
-                activeState == null && auraConfig.mode == WallpaperMode.AURA && auraConfig.chargingRipple
+                activeState == null && auraConfig.chargingRipple
             ) {
-                auraEngine.triggerChargingRipple()
+                if (auraConfig.mode == WallpaperMode.AURA) auraEngine.triggerChargingRipple()
+                else if (auraConfig.mode == WallpaperMode.COSMIC) cosmicEngine.triggerChargingRipple()
             }
             updateTiltSensor()
             targetEqAmp = if (activeState?.isPlaying == true && !isLowBattery) 1f else 0f
@@ -555,6 +557,9 @@ class BeatWallService : WallpaperService() {
             }
             if (auraConfig.mode == WallpaperMode.AURA) {
                 return auraEngine.currentWallpaperColors()
+            }
+            if (auraConfig.mode == WallpaperMode.COSMIC) {
+                return cosmicEngine.currentWallpaperColors()
             }
             val sky = getSkySnapshot(keyguardManager.isKeyguardLocked)
             val (_, effMin) = effectiveTimeMillisAndMinute()
@@ -619,11 +624,13 @@ class BeatWallService : WallpaperService() {
                 wallpaperZoom = 0f
                 smoothZoom = 0f
                 val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
-                // Fresh-on-Unlock subtle composition & hue evolution after >90s sleep
-                if (hiddenMs > 90_000L && activeState == null &&
-                    auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
-                ) {
-                    auraEngine.nudgeFreshOnUnlock()
+                // Fresh-on-Unlock subtle composition & hue evolution after >90s sleep (or gentle cosmic glide on unlock)
+                if (activeState == null && auraConfig.freshOnUnlock) {
+                    if (auraConfig.mode == WallpaperMode.AURA && hiddenMs > 90_000L) {
+                        auraEngine.nudgeFreshOnUnlock()
+                    } else if (auraConfig.mode == WallpaperMode.COSMIC && hiddenMs > 4_000L) {
+                        cosmicEngine.nudgeFreshOnUnlock()
+                    }
                 }
                 // Keep warm in-memory sky/weather caches on quick unlocks, app switches, shade & drawer toggles
                 if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
@@ -698,8 +705,10 @@ class BeatWallService : WallpaperService() {
                 activeState = state
                 if (state?.processedArt != null) {
                     auraEngine.seedFromMusicArt(state.processedArt)
+                    cosmicEngine.seedFromMusicArt(state.processedArt)
                 } else if (hadActive && state == null) {
                     auraEngine.beginSongSoulRelease()
+                    cosmicEngine.beginSongSoulRelease()
                 }
                 updateTiltSensor()
                 targetLyricsAlpha = if (state?.showLyrics == true && state.lyrics.isNotEmpty()) 1f else 0f
@@ -810,11 +819,11 @@ class BeatWallService : WallpaperService() {
 
         private fun needsAnimation(): Boolean {
             if (!visible || !surfaceReady || !powerManager.isInteractive) return false
-            val isAuraIdle = activeState == null && auraConfig.mode == WallpaperMode.AURA
-            if (isAuraIdle) {
-                // Ultra-light GPU shader stays butter-smooth through app/shade zoom gestures,
-                // sleeping only once fully covered (zoom >= 0.98) and settled.
-                if (wallpaperZoom >= 0.98f && smoothZoom >= 0.98f && !isCrossfading) return false
+            val isShaderIdle = activeState == null && (auraConfig.mode == WallpaperMode.AURA || auraConfig.mode == WallpaperMode.COSMIC)
+            if (isShaderIdle) {
+                // Stay butter-smooth during the App Drawer / Shade swipe gesture,
+                // then sleep cleanly at 0 fps once settled inside the drawer or shade.
+                if (wallpaperZoom >= 0.45f && smoothZoom >= 0.45f && abs(wallpaperZoom - smoothZoom) <= 0.005f && !isCrossfading) return false
             } else {
                 // Heavy vector biomes yield GPU budget once launcher zoom crosses 0.18
                 if (wallpaperZoom > 0.18f && !isCrossfading) return false
@@ -823,7 +832,8 @@ class BeatWallService : WallpaperService() {
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (abs(wallpaperZoom - smoothZoom) > 0.005f) return true
             if (isCrossfading) return true
-            if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
+            if (activeState == null && auraConfig.mode == WallpaperMode.AURA && auraEngine.isActivelyAnimatingExtra()) return true
+            if (activeState == null && auraConfig.mode == WallpaperMode.COSMIC && cosmicEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
             if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
@@ -834,7 +844,26 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun isHighRateNeeded(): Boolean {
-            return !isLowBattery
+            if (isLowBattery) return false
+            if (isCrossfading) return true
+            val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
+            if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
+            if (abs(wallpaperZoom - smoothZoom) > 0.005f) return true
+            if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
+            if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
+            if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
+            val st = activeState
+            if (st != null && st.isPlaying) return true
+            if (st == null && auraConfig.mode == WallpaperMode.AURA) {
+                // Instant 120 Hz during home-page swipes, charging ripple, or palette shuffle;
+                // cool ~32 fps during calm steady Home/Lock idle (cuts GPU heat by ~4x!).
+                return auraEngine.isGestureActive(targetPageOffset) || auraEngine.isActivelyAnimatingExtra()
+            }
+            if (st == null && auraConfig.mode == WallpaperMode.COSMIC) {
+                return cosmicEngine.isGestureActive(targetPageOffset) || cosmicEngine.isActivelyAnimatingExtra()
+            }
+            // Living Biomes calm idle also benefits from cool ~32 fps when no gesture is active
+            return false
         }
 
         private fun preferredHighFrameRate(): Float {
@@ -976,9 +1005,13 @@ class BeatWallService : WallpaperService() {
                     smoothZoom = wallpaperZoom
                 }
 
-                // Step Luminous Aura fluid shader when idle or crossfading to/from idle
-                if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null || activeState?.processedArt == null)) {
-                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                // Step Luminous Aura or Ananta Cosmic Loop when idle or crossfading to/from idle
+                if (activeState == null || prevState == null || activeState?.processedArt == null) {
+                    if (auraConfig.mode == WallpaperMode.AURA) {
+                        auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                    } else if (auraConfig.mode == WallpaperMode.COSMIC) {
+                        cosmicEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                    }
                 }
 
                 // Momentum & friction phase integrators for music physics + NotebookLM studio
@@ -1095,6 +1128,10 @@ class BeatWallService : WallpaperService() {
                     auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
                     return
                 }
+                if (auraConfig.mode == WallpaperMode.COSMIC) {
+                    cosmicEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
+                    return
+                }
                 val sky = getSkySnapshot(isLock)
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs - lastEnvCacheMs >= 15_000L || lastEnvCacheMs == 0L) {
@@ -1171,10 +1208,24 @@ class BeatWallService : WallpaperService() {
                 } else if (auraConfig.mode == WallpaperMode.AURA) {
                     // Keep the live Luminous Aura seamlessly visible while incoming cover art loads (zero dark-blue flash!)
                     auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
+                } else if (auraConfig.mode == WallpaperMode.COSMIC) {
+                    cosmicEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
                 }
-                accent = art?.lyricAccentColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentAccentColor() else 0xFF7DD3FC.toInt()
-                primary = art?.primaryGlowColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentPrimaryColor() else 0xFF38BDF8.toInt()
-                secondary = art?.secondaryGlowColor ?: if (auraConfig.mode == WallpaperMode.AURA) auraEngine.currentSecondaryColor() else 0xFF1E293B.toInt()
+                accent = art?.lyricAccentColor ?: when (auraConfig.mode) {
+                    WallpaperMode.AURA -> auraEngine.currentAccentColor()
+                    WallpaperMode.COSMIC -> cosmicEngine.currentAccentColor()
+                    WallpaperMode.BIOMES -> 0xFF7DD3FC.toInt()
+                }
+                primary = art?.primaryGlowColor ?: when (auraConfig.mode) {
+                    WallpaperMode.AURA -> auraEngine.currentPrimaryColor()
+                    WallpaperMode.COSMIC -> cosmicEngine.currentPrimaryColor()
+                    WallpaperMode.BIOMES -> 0xFF38BDF8.toInt()
+                }
+                secondary = art?.secondaryGlowColor ?: when (auraConfig.mode) {
+                    WallpaperMode.AURA -> auraEngine.currentSecondaryColor()
+                    WallpaperMode.COSMIC -> cosmicEngine.currentSecondaryColor()
+                    WallpaperMode.BIOMES -> 0xFF1E293B.toInt()
+                }
                 moodScale = art?.moodGlowScale ?: 1.0f
                 physicsRegime = if (isLongFormFocus) 0 else (art?.moodRegime ?: 2)
             }

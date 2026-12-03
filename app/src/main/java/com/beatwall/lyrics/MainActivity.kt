@@ -42,8 +42,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
 
     // Mode switcher & sections
     private lateinit var btnModeAura: Button
+    private lateinit var btnModeCosmic: Button
     private lateinit var btnModeBiomes: Button
     private lateinit var sectionAura: View
+    private lateinit var sectionCosmic: View
     private lateinit var sectionBiomes: View
 
     // Living Biomes & Sky controls
@@ -87,8 +89,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         txtActiveDot = findViewById(R.id.txtActiveDot)
 
         btnModeAura = findViewById(R.id.btnModeAura)
+        btnModeCosmic = findViewById(R.id.btnModeCosmic)
         btnModeBiomes = findViewById(R.id.btnModeBiomes)
         sectionAura = findViewById(R.id.sectionAura)
+        sectionCosmic = findViewById(R.id.sectionCosmic)
         sectionBiomes = findViewById(R.id.sectionBiomes)
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
@@ -116,9 +120,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             startActivity(intent)
         }
 
-        // Mode switcher: Luminous Aura (100% automated) vs Living Biomes
+        // Mode switcher: Luminous Aura | Cosmic Loop | Living Biomes
         btnModeAura.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.AURA)
+            updateModeUi()
+        }
+        btnModeCosmic.setOnClickListener {
+            AuraPreferences.setWallpaperMode(this, WallpaperMode.COSMIC)
             updateModeUi()
         }
         btnModeBiomes.setOnClickListener {
@@ -218,14 +226,21 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     }
 
     private fun updateModeUi() {
-        val isAura = AuraPreferences.load(this).mode == WallpaperMode.AURA
+        val mode = AuraPreferences.load(this).mode
+        val isAura = mode == WallpaperMode.AURA
+        val isCosmic = mode == WallpaperMode.COSMIC
+        val isBiomes = mode == WallpaperMode.BIOMES
+
         sectionAura.visibility = if (isAura) View.VISIBLE else View.GONE
-        sectionBiomes.visibility = if (isAura) View.GONE else View.VISIBLE
+        sectionCosmic.visibility = if (isCosmic) View.VISIBLE else View.GONE
+        sectionBiomes.visibility = if (isBiomes) View.VISIBLE else View.GONE
 
         btnModeAura.setBackgroundColor(if (isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeAura.setTextColor(if (isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnModeBiomes.setBackgroundColor(if (!isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
-        btnModeBiomes.setTextColor(if (!isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        btnModeCosmic.setBackgroundColor(if (isCosmic) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
+        btnModeCosmic.setTextColor(if (isCosmic) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        btnModeBiomes.setBackgroundColor(if (isBiomes) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
+        btnModeBiomes.setTextColor(if (isBiomes) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
     }
 
     private fun refreshUi() {
