@@ -379,8 +379,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             val sizeMb = String.format(Locale.US, "%.0f MB", m.sizeBytes / (1024f * 1024f))
             val star = if (m.pinned) "★ " else "○ "
             val row = TextView(this).apply {
-                text = "$star${m.title}
-    $resTag • $durStr • $sizeMb"
+                text = "$star${m.title}\n    $resTag • $durStr • $sizeMb"
                 setTextColor(if (m.pinned) 0xFFFDE68A.toInt() else 0xFFE2E8F0.toInt())
                 textSize = 13f
                 setPadding(8, 12, 8, 12)
