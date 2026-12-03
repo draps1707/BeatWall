@@ -617,6 +617,7 @@ class BeatWallService : WallpaperService() {
             this.visible = visible
             if (visible && powerManager.isInteractive) {
                 wallpaperZoom = 0f
+                smoothZoom = 0f
                 val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
                 // Fresh-on-Unlock subtle composition & hue evolution after >90s sleep
                 if (hiddenMs > 90_000L && activeState == null &&
@@ -680,7 +681,7 @@ class BeatWallService : WallpaperService() {
                         lyricsAlphaVel = 0f
                     }
                     proceduralAnimator.setTrackSeed(state?.trackKey)
-                } else if (artChanged && !isCrossfading && activeState != null) {
+                } else if (artChanged && activeState != null && (!isCrossfading || crossfadeProgress > 0.15f)) {
                     prevState = activeState
                     prevCenteredLayouts = centeredLayouts
                     prevLyricYCenters = lyricYCenters
@@ -1060,10 +1061,13 @@ class BeatWallService : WallpaperService() {
                 if (isCrossfading && crossfadeProgress < 1f) {
                     val t = crossfadeProgress
                     val eased = t * t * t * (10f - 15f * t + 6f * t * t)
-                    drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos)
-                    drawState(canvas, activeState, isLock, eased, frameTimeNanos)
+                    val switchingTracks = prevState != null && activeState != null && prevState?.trackKey != activeState?.trackKey
+                    val prevHeaderAlpha = if (switchingTracks) (1f - (t / 0.42f)).coerceIn(0f, 1f) else (1f - eased)
+                    val nextHeaderAlpha = if (switchingTracks) ((t - 0.50f) / 0.50f).coerceIn(0f, 1f) else eased
+                    drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
+                    drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
                 } else {
-                    drawState(canvas, activeState, isLock, 1f, frameTimeNanos)
+                    drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)
                 }
             } catch (_: Throwable) {
             } finally {
@@ -1079,7 +1083,8 @@ class BeatWallService : WallpaperService() {
             state: ActiveTrackState?,
             isLock: Boolean,
             alphaFactor: Float,
-            frameTimeNanos: Long
+            frameTimeNanos: Long,
+            headerAlphaFactor: Float = alphaFactor
         ) {
             if (alphaFactor <= 0.01f) return
             val masterAlpha = (alphaFactor * 255).toInt().coerceIn(0, 255)
@@ -1194,8 +1199,10 @@ class BeatWallService : WallpaperService() {
             val lb = lockBlend
             val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
             val headerFactor = if (state.isPlaying) 1f else 0.50f
-            val headerAlpha = (masterAlpha * headerFactor).toInt().coerceIn(0, 255)
-            drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
+            val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
+            if (headerAlpha > 2) {
+                drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
+            }
 
             if (state.isNotebookLm) {
                 drawNotebookTwoHostStudio(canvas, state, lb, primary, secondary, accent, masterAlpha)
@@ -1231,7 +1238,7 @@ class BeatWallService : WallpaperService() {
                     masterAlpha = lyrAlpha,
                     frameTimeNanos = frameTimeNanos
                 )
-            } else if (!state.isFetchingLyrics && (!state.showLyrics || state.lyrics.isEmpty())) {
+            } else if (!state.showLyrics || state.lyrics.isEmpty()) {
                 drawInstrumentalStudio(canvas, state, lb, timeSec, accent, primary, masterAlpha, isLongFormFocus)
             }
         }
@@ -2002,9 +2009,15 @@ class BeatWallService : WallpaperService() {
                     ribbonPaint.strokeWidth = density * 2.1f
                     ribbonPaint.alpha = (headerAlpha * 0.92f).toInt().coerceIn(0, 255)
                     canvas.drawPath(ribbonPath, ribbonPaint)
-                } else {
+                } else if (state.isArtForCurrentTrack) {
                     bmpPaint.alpha = headerAlpha
                     canvas.drawBitmap(art.coverArt, null, miniArtRect, bmpPaint)
+                } else {
+                    // Soft matching jewel placeholder while incoming song's cover art downloads (never show wrong song's photo!)
+                    orbPaint.shader = null
+                    orbPaint.color = ColorUtils.blendARGB(0xFF0A0D18.toInt(), primary, 0.36f)
+                    orbPaint.alpha = headerAlpha
+                    canvas.drawRect(miniArtRect, orbPaint)
                 }
                 canvas.restore()
 

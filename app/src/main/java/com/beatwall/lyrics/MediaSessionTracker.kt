@@ -42,7 +42,8 @@ data class ActiveTrackState(
     val lastUpdateElapsedMs: Long,
     val playbackSpeed: Float,
     val isNotebookLm: Boolean = false,
-    val isFetchingLyrics: Boolean = false
+    val isFetchingLyrics: Boolean = false,
+    val isArtForCurrentTrack: Boolean = true
 ) {
     fun currentPositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
         val raw = if (!isPlaying) {
@@ -136,13 +137,16 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         notifyListeners(updated)
     }
 
+    private val quickResyncRunnable = Runnable { resyncPositionFromController() }
     private val earlyResyncRunnable = Runnable { resyncPositionFromController() }
     private val settledResyncRunnable = Runnable { resyncPositionFromController() }
 
     private fun scheduleEarlyPositionResync() {
+        mainHandler.removeCallbacks(quickResyncRunnable)
         mainHandler.removeCallbacks(earlyResyncRunnable)
         mainHandler.removeCallbacks(settledResyncRunnable)
-        mainHandler.postDelayed(earlyResyncRunnable, 1500L)
+        mainHandler.postDelayed(quickResyncRunnable, 600L)
+        mainHandler.postDelayed(earlyResyncRunnable, 1800L)
         mainHandler.postDelayed(settledResyncRunnable, 4000L)
     }
 
@@ -275,6 +279,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
         if (chosen == null) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
+            mainHandler.removeCallbacks(quickResyncRunnable)
             mainHandler.removeCallbacks(earlyResyncRunnable)
             mainHandler.removeCallbacks(settledResyncRunnable)
             currentTrackKey = null
@@ -297,6 +302,9 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
         if (isPlaying) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
+            if (stateCode == PlaybackState.STATE_BUFFERING) {
+                scheduleEarlyPositionResync()
+            }
         } else if (stateCode == PlaybackState.STATE_PAUSED) {
             if (currentState == null) {
                 // Already in Circadian Idle; never resurrect paused track
@@ -437,7 +445,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     lastUpdateElapsedMs = updateElapsed,
                     playbackSpeed = speed,
                     isNotebookLm = isNotebook,
-                    isFetchingLyrics = !isNotebook
+                    isFetchingLyrics = !isNotebook,
+                    isArtForCurrentTrack = isNotebook
                 )
                 notifyListeners(currentState)
             }
@@ -512,7 +521,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             }
 
             artLoadedForTrackKey = trackKey
-            currentState = (currentState ?: ActiveTrackState(
+            val baseCur = currentState ?: ActiveTrackState(
                 trackKey = trackKey,
                 packageName = pkg,
                 title = clean.title,
@@ -525,7 +534,21 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 basePositionMs = basePos,
                 lastUpdateElapsedMs = updateElapsed,
                 playbackSpeed = speed
-            )).copy(processedArt = processed)
+            )
+            val livePb = activeController?.playbackState
+            val liveCode = livePb?.state
+            val syncedPlaying = if (liveCode != null) liveCode == PlaybackState.STATE_PLAYING else baseCur.isPlaying
+            val syncedPos = (livePb?.position ?: baseCur.basePositionMs).coerceAtLeast(0L)
+            val syncedElapsed = livePb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: baseCur.lastUpdateElapsedMs
+            val syncedSpeed = livePb?.playbackSpeed?.takeIf { it > 0f } ?: baseCur.playbackSpeed
+            currentState = baseCur.copy(
+                processedArt = processed,
+                isArtForCurrentTrack = true,
+                isPlaying = syncedPlaying,
+                basePositionMs = syncedPos,
+                lastUpdateElapsedMs = syncedElapsed,
+                playbackSpeed = syncedSpeed
+            )
             notifyListeners(currentState)
         }
     }

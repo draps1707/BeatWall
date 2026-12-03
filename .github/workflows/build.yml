@@ -1,4 +1,4 @@
-name: Build BeatWall v12.4 APK
+name: Build BeatWall v12.5 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v12.4)
+      - name: Build Signed Release APK (v12.5)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.4.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v12.5.apk
 
-      - name: Upload BeatWall v12.4 Release APK Artifact
+      - name: Upload BeatWall v12.5 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v12.4-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v12.4.apk"
+          name: BeatWall-v12.5-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v12.5.apk"
 
-      - name: Publish GitHub Release v12.4
+      - name: Publish GitHub Release v12.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v12.4
-          name: BeatWall v12.4
-          body: "BeatWall v12.4 — 3-Layer Volumetric 8K Luminous Aura shader (6-color jewel atmosphere + multiplicative OLED dark silhouettes + localized glowing light pockets + 3-depth parallax), zero zoom-dimming, and original karaoke lyrics untouched."
-          files: "**/app/build/outputs/apk/release/BeatWall-v12.4.apk"
+          tag_name: v12.5
+          name: BeatWall v12.5
+          body: "BeatWall v12.5 — Bulletproof compact 3-layer volumetric AGSL Aura shader (true OLED blacks + 6-color jewel depth + visible calm drift), zero blank screens while fetching lyrics, crisp non-overlapping crossfade headers, accurate cover thumbnails, live post-buffering timer sync, and untouched karaoke lyrics."
+          files: "**/app/build/outputs/apk/release/BeatWall-v12.5.apk"
           fail_on_unmatched_files: false
