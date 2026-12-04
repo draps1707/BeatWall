@@ -19,7 +19,7 @@ class BeatWallTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val cfg = AuraPreferences.load(applicationContext)
-        if (cfg.mode == WallpaperMode.AURA || cfg.mode == WallpaperMode.COSMIC) {
+        if (cfg.mode == WallpaperMode.AURA) {
             AuraPreferences.bumpShuffleSeed(applicationContext)
         } else {
             val biomes = WorldBiome.values()
@@ -38,14 +38,12 @@ class BeatWallTileService : TileService() {
         val tile = qsTile ?: return
         val cfg = AuraPreferences.load(applicationContext)
         tile.label = "BeatWall"
-        tile.subtitle = when (cfg.mode) {
-            WallpaperMode.AURA -> "Luminous Aura"
-            WallpaperMode.COSMIC -> "Cosmic Loop"
-            WallpaperMode.BIOMES -> {
-                val biomes = WorldBiome.values()
-                val saved = LocationStore.getPreviewDayOfYear(applicationContext)
-                if (saved in 1..biomes.size) biomes[saved - 1].title else "Today (Live)"
-            }
+        tile.subtitle = if (cfg.mode == WallpaperMode.AURA) {
+            "Luminous Aura"
+        } else {
+            val biomes = WorldBiome.values()
+            val saved = LocationStore.getPreviewDayOfYear(applicationContext)
+            if (saved in 1..biomes.size) biomes[saved - 1].title else "Today (Live)"
         }
         tile.state = Tile.STATE_ACTIVE
         tile.updateTile()

@@ -4,21 +4,11 @@ import android.content.Context
 
 enum class WallpaperMode(val id: Int, val title: String) {
     AURA(0, "Luminous Aura"),
-    BIOMES(1, "Living Biomes"),
-    COSMIC(2, "Cosmic Loop");
+    BIOMES(1, "Living Biomes");
 
     companion object {
+        // Any legacy COSMIC(2) preference migrates cleanly back to AURA
         fun fromId(id: Int): WallpaperMode = values().firstOrNull { it.id == id } ?: AURA
-    }
-}
-
-enum class CosmicSubMode(val id: Int, val title: String) {
-    MIXED(0, "Mixed"),
-    CINEMA(1, "4K Cinema"),
-    STILLS(2, "8K Stills");
-
-    companion object {
-        fun fromId(id: Int): CosmicSubMode = values().firstOrNull { it.id == id } ?: MIXED
     }
 }
 
@@ -66,8 +56,7 @@ data class AuraConfig(
     val freshOnUnlock: Boolean = true,
     val circadianComfort: Boolean = true,
     val tiltShimmer: Boolean = true,
-    val chargingRipple: Boolean = true,
-    val cosmicSubMode: CosmicSubMode = CosmicSubMode.MIXED
+    val chargingRipple: Boolean = true
 )
 
 object AuraPreferences {
@@ -84,7 +73,6 @@ object AuraPreferences {
     const val KEY_AURA_CIRCADIAN = "aura_circadian_comfort"
     const val KEY_AURA_TILT = "aura_tilt_shimmer"
     const val KEY_AURA_CHARGING = "aura_charging_ripple"
-    const val KEY_COSMIC_SUBMODE = "aura_cosmic_submode"
 
     fun isAuraKey(key: String?): Boolean {
         if (key == null) return true
@@ -104,8 +92,7 @@ object AuraPreferences {
             freshOnUnlock = p.getBoolean(KEY_AURA_FRESH_UNLOCK, true),
             circadianComfort = p.getBoolean(KEY_AURA_CIRCADIAN, true),
             tiltShimmer = p.getBoolean(KEY_AURA_TILT, true),
-            chargingRipple = p.getBoolean(KEY_AURA_CHARGING, true),
-            cosmicSubMode = CosmicSubMode.fromId(p.getInt(KEY_COSMIC_SUBMODE, CosmicSubMode.MIXED.id))
+            chargingRipple = p.getBoolean(KEY_AURA_CHARGING, true)
         )
     }
 
@@ -114,10 +101,7 @@ object AuraPreferences {
             .edit().putInt(KEY_WALLPAPER_MODE, mode.id).apply()
     }
 
-    fun setCosmicSubMode(context: Context, subMode: CosmicSubMode) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putInt(KEY_COSMIC_SUBMODE, subMode.id).apply()
-    }
+
 
     fun setStyle(context: Context, style: AuraStyle) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

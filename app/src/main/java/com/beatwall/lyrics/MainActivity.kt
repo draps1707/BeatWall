@@ -3,6 +3,7 @@ package com.beatwall.lyrics
 import android.Manifest
 import android.app.TimePickerDialog
 import android.app.WallpaperManager
+import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,7 +18,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +26,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -43,20 +44,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
 
     // Mode switcher & sections
     private lateinit var btnModeAura: Button
-    private lateinit var btnModeCosmic: Button
     private lateinit var btnModeBiomes: Button
     private lateinit var sectionAura: View
-    private lateinit var sectionCosmic: View
     private lateinit var sectionBiomes: View
-    private lateinit var txtCosmicStatus: TextView
-    private lateinit var btnRefreshNasa: Button
-    private lateinit var btnClearVault: Button
-    private lateinit var btnCosmicMixed: Button
-    private lateinit var btnCosmicCinema: Button
-    private lateinit var btnCosmicStills: Button
-    private lateinit var txtVaultHeader: TextView
-    private lateinit var txtVaultSubheader: TextView
-    private lateinit var vaultListContainer: LinearLayout
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -99,27 +89,12 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         txtActiveDot = findViewById(R.id.txtActiveDot)
 
         btnModeAura = findViewById(R.id.btnModeAura)
-        btnModeCosmic = findViewById(R.id.btnModeCosmic)
         btnModeBiomes = findViewById(R.id.btnModeBiomes)
         sectionAura = findViewById(R.id.sectionAura)
-        sectionCosmic = findViewById(R.id.sectionCosmic)
         sectionBiomes = findViewById(R.id.sectionBiomes)
-        txtCosmicStatus = findViewById(R.id.txtCosmicStatus)
-        btnRefreshNasa = findViewById(R.id.btnRefreshNasa)
-        btnClearVault = findViewById(R.id.btnClearVault)
-        btnCosmicMixed = findViewById(R.id.btnCosmicMixed)
-        btnCosmicCinema = findViewById(R.id.btnCosmicCinema)
-        btnCosmicStills = findViewById(R.id.btnCosmicStills)
-        txtVaultHeader = findViewById(R.id.txtVaultHeader)
-        txtVaultSubheader = findViewById(R.id.txtVaultSubheader)
-        vaultListContainer = findViewById(R.id.vaultListContainer)
-        OvernightCosmicSyncJobService.schedule(this)
-        findViewById<View>(R.id.cardCosmicVaultList).setOnClickListener {
-            val open = vaultListContainer.visibility == View.VISIBLE
-            vaultListContainer.visibility = if (open) View.GONE else View.VISIBLE
-            txtVaultHeader.text = if (open) "Today's Cosmic Vault ▾" else "Today's Cosmic Vault ▴"
-            if (!open) populateVaultList()
-        }
+
+        // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
+        cleanupLegacyCosmicData()
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -146,55 +121,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             startActivity(intent)
         }
 
-        // Mode switcher: Luminous Aura | Cosmic Loop | Living Biomes
+        // Mode switcher: Luminous Aura (100% automated) vs Living Biomes
         btnModeAura.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.AURA)
             updateModeUi()
-        }
-        btnModeCosmic.setOnClickListener {
-            AuraPreferences.setWallpaperMode(this, WallpaperMode.COSMIC)
-            updateModeUi()
-            syncNasaStatus(forceLive = false)
-        }
-        btnCosmicMixed.setOnClickListener {
-            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.MIXED)
-            updateModeUi()
-        }
-        btnCosmicCinema.setOnClickListener {
-            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.CINEMA)
-            updateModeUi()
-        }
-        btnCosmicStills.setOnClickListener {
-            AuraPreferences.setCosmicSubMode(this, CosmicSubMode.STILLS)
-            updateModeUi()
-        }
-        btnRefreshNasa.setOnClickListener {
-            val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
-            if (vidMgr.isSyncing()) {
-                vidMgr.cancelSync()
-                btnRefreshNasa.text = "Fill Today's Vault (Wi-Fi)"
-                txtCosmicStatus.text = "● Stopping sync..."
-            } else {
-                syncNasaStatus(forceLive = true)
-            }
-        }
-        btnClearVault.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Clear Cosmic Vault?")
-                .setMessage("This frees all cached 4K space videos and 8K observatory stills. BeatWall will re-sync fresh media automatically on Wi-Fi.")
-                .setPositiveButton("Clear") { _, _ ->
-                    txtCosmicStatus.text = "● Clearing vault..."
-                    NasaCosmicAssetManager.getInstance(applicationContext).clearVault {
-                        CosmicVideoVaultManager.getInstance(applicationContext).clearVault {
-                            runOnUiThread {
-                                txtCosmicStatus.text = "● Vault cleared (0 MB / 10.0 GB)"
-                                Toast.makeText(this, "Cosmic vault cleared", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
         }
         btnModeBiomes.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.BIOMES)
@@ -274,9 +204,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         updatePreviewButtons()
         refreshUi()
         refreshSkyCard()
-        if (AuraPreferences.load(this).mode == WallpaperMode.COSMIC) {
-            syncNasaStatus(forceLive = false)
-        }
     }
 
     override fun onPause() {
@@ -296,120 +223,38 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     }
 
     private fun updateModeUi() {
-        val mode = AuraPreferences.load(this).mode
-        val isAura = mode == WallpaperMode.AURA
-        val isCosmic = mode == WallpaperMode.COSMIC
-        val isBiomes = mode == WallpaperMode.BIOMES
-
+        val isAura = AuraPreferences.load(this).mode == WallpaperMode.AURA
         sectionAura.visibility = if (isAura) View.VISIBLE else View.GONE
-        sectionCosmic.visibility = if (isCosmic) View.VISIBLE else View.GONE
-        sectionBiomes.visibility = if (isBiomes) View.VISIBLE else View.GONE
+        sectionBiomes.visibility = if (isAura) View.GONE else View.VISIBLE
 
         btnModeAura.setBackgroundColor(if (isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeAura.setTextColor(if (isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnModeCosmic.setBackgroundColor(if (isCosmic) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
-        btnModeCosmic.setTextColor(if (isCosmic) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnModeBiomes.setBackgroundColor(if (isBiomes) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
-        btnModeBiomes.setTextColor(if (isBiomes) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-
-        val sub = AuraPreferences.load(this).cosmicSubMode
-        btnCosmicMixed.setBackgroundColor(if (sub == CosmicSubMode.MIXED) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
-        btnCosmicMixed.setTextColor(if (sub == CosmicSubMode.MIXED) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnCosmicCinema.setBackgroundColor(if (sub == CosmicSubMode.CINEMA) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
-        btnCosmicCinema.setTextColor(if (sub == CosmicSubMode.CINEMA) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnCosmicStills.setBackgroundColor(if (sub == CosmicSubMode.STILLS) 0xFFA78BFA.toInt() else Color.TRANSPARENT)
-        btnCosmicStills.setTextColor(if (sub == CosmicSubMode.STILLS) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        btnModeBiomes.setBackgroundColor(if (!isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
+        btnModeBiomes.setTextColor(if (!isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
     }
 
-    private fun syncNasaStatus(forceLive: Boolean) {
-        val stillMgr = NasaCosmicAssetManager.getInstance(applicationContext)
-        val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
-        val updateLabel = {
-            runOnUiThread {
-                val vCount = vidMgr.cachedCount()
-                val sCount = stillMgr.cachedCount()
-                val totalBytes = vidMgr.totalSizeBytes() + stillMgr.totalCacheSizeBytes()
-                val sizeStr = if (totalBytes >= 1024L * 1024L * 1024L) {
-                    String.format(Locale.US, "%.2f GB", totalBytes / (1024f * 1024f * 1024f))
-                } else {
-                    String.format(Locale.US, "%.0f MB", totalBytes / (1024f * 1024f))
-                }
-                val liveMsg = vidMgr.liveStatusText()
-                val syncing = vidMgr.isSyncing()
-                btnRefreshNasa.text = if (syncing) "Stop Sync" else "Fill Today's Vault (Wi-Fi)"
-                txtCosmicStatus.text = if (syncing && liveMsg.isNotBlank()) {
-                    "● $liveMsg"
-                } else {
-                    val wifiTag = if (vidMgr.isOnUnmeteredWifi()) "Overnight Wi-Fi Ready" else "Waiting for Wi-Fi"
-                    "● $vCount Videos + $sCount Stills ($sizeStr / 15.0 GB) • $wifiTag"
-                }
-                txtVaultSubheader.text = "${vidMgr.lastSyncSummary()}\n${OvernightCosmicSyncJobService.nextScheduledLabel(this)} • Tap any film"
-                if (vaultListContainer.visibility == View.VISIBLE) {
-                    populateVaultList()
+    private fun cleanupLegacyCosmicData() {
+        try {
+            val js = getSystemService(JOB_SCHEDULER_SERVICE) as? JobScheduler
+            js?.cancel(15101)
+            js?.cancel(15201)
+        } catch (_: Throwable) {
+        }
+        thread(start = true) {
+            val legacyDirs = arrayOf(
+                "cosmic_cinema_v15",
+                "observatory_v14_1",
+                "observatory_v14",
+                "observatory_v13",
+                "nasa_cosmic"
+            )
+            for (name in legacyDirs) {
+                try {
+                    val f = File(applicationContext.filesDir, name)
+                    if (f.exists()) f.deleteRecursively()
+                } catch (_: Throwable) {
                 }
             }
-        }
-        updateLabel()
-        stillMgr.ensureSyncedAsync(forceLiveRefresh = forceLive, onProgress = updateLabel)
-        if (forceLive) {
-            vidMgr.triggerManualDayFillAsync(onProgress = updateLabel)
-        } else {
-            vidMgr.ensureStarterIfEmptyAsync(onProgress = updateLabel)
-        }
-    }
-
-    private fun populateVaultList() {
-        val vidMgr = CosmicVideoVaultManager.getInstance(applicationContext)
-        val items = vidMgr.listVideosSorted()
-        vaultListContainer.removeAllViews()
-        if (items.isEmpty()) {
-            val emptyTv = TextView(this).apply {
-                text = "No 4K space films downloaded yet. Tap 'Fill Today's Vault (Wi-Fi)' above or plug in overnight on Wi-Fi."
-                setTextColor(0xFF94A3B8.toInt())
-                textSize = 12f
-                setPadding(0, 6, 0, 6)
-            }
-            vaultListContainer.addView(emptyTv)
-            return
-        }
-        for (m in items) {
-            val resTag = if (maxOf(m.width, m.height) >= 2160) "4K" else "HD"
-            val sec = (m.durationMs / 1000L).coerceAtLeast(1L)
-            val durStr = String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L)
-            val sizeMb = String.format(Locale.US, "%.0f MB", m.sizeBytes / (1024f * 1024f))
-            val star = if (m.pinned) "★ " else "○ "
-            val row = TextView(this).apply {
-                text = "$star${m.title}\n    $resTag • $durStr • $sizeMb"
-                setTextColor(if (m.pinned) 0xFFFDE68A.toInt() else 0xFFE2E8F0.toInt())
-                textSize = 13f
-                setPadding(8, 12, 8, 12)
-                setOnClickListener {
-                    val pinLabel = if (m.pinned) "Unpin (Allow Nightly Purge)" else "★ Keep Forever (Protect from Purge)"
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle(m.title)
-                        .setItems(arrayOf("▶ Play Next on Home Screen", pinLabel, "✕ Delete & Never Download Again")) { _, which ->
-                            when (which) {
-                                0 -> {
-                                    vidMgr.requestPlayNext(m.id)
-                                    Toast.makeText(this@MainActivity, "Queued next on Home Screen ▶", Toast.LENGTH_SHORT).show()
-                                }
-                                1 -> {
-                                    val nowPinned = vidMgr.togglePin(m.id)
-                                    Toast.makeText(this@MainActivity, if (nowPinned) "Pinned forever ★" else "Unpinned", Toast.LENGTH_SHORT).show()
-                                }
-                                else -> {
-                                    vidMgr.banishVideo(m.id)
-                                    Toast.makeText(this@MainActivity, "Removed & blocked", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            populateVaultList()
-                            syncNasaStatus(forceLive = false)
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                }
-            }
-            vaultListContainer.addView(row)
         }
     }
 
