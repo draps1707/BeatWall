@@ -275,6 +275,18 @@ class CosmicLoopEngine(context: Context) {
         val dt = dtSec.coerceIn(0.001f, 0.1f)
         totalTime += dt
 
+        // Honor "▶ Play Next" tapped in Today's Cosmic Vault
+        val playNextReq = videoVault.consumePlayNextId()
+        if (playNextReq >= 0) {
+            videoQueue.remove(playNextReq)
+            videoQueue.addFirst(playNextReq)
+            if (showingVideo) {
+                videoFadingOut = true
+            } else {
+                mixedStillHoldSec = 999f
+            }
+        }
+
         // Quick Settings tile tap -> skip smoothly to next vista/clip
         if (lastShuffleSeed != -1 && config.paletteShuffleSeed != lastShuffleSeed) {
             if (showingVideo) {

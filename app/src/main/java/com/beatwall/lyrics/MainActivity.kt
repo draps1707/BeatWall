@@ -343,7 +343,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
                     val wifiTag = if (vidMgr.isOnUnmeteredWifi()) "Overnight Wi-Fi Ready" else "Waiting for Wi-Fi"
                     "● $vCount Videos + $sCount Stills ($sizeStr / 15.0 GB) • $wifiTag"
                 }
-                txtVaultSubheader.text = "${vidMgr.lastSyncSummary()} • Tap any film to ★ Keep or ✕ Banish"
+                txtVaultSubheader.text = "${vidMgr.lastSyncSummary()}\n${OvernightCosmicSyncJobService.nextScheduledLabel(this)} • Tap any film"
                 if (vaultListContainer.visibility == View.VISIBLE) {
                     populateVaultList()
                 }
@@ -387,13 +387,20 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
                     val pinLabel = if (m.pinned) "Unpin (Allow Nightly Purge)" else "★ Keep Forever (Protect from Purge)"
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle(m.title)
-                        .setItems(arrayOf(pinLabel, "✕ Delete & Never Download Again")) { _, which ->
-                            if (which == 0) {
-                                val nowPinned = vidMgr.togglePin(m.id)
-                                Toast.makeText(this@MainActivity, if (nowPinned) "Pinned forever ★" else "Unpinned", Toast.LENGTH_SHORT).show()
-                            } else {
-                                vidMgr.banishVideo(m.id)
-                                Toast.makeText(this@MainActivity, "Removed & blocked", Toast.LENGTH_SHORT).show()
+                        .setItems(arrayOf("▶ Play Next on Home Screen", pinLabel, "✕ Delete & Never Download Again")) { _, which ->
+                            when (which) {
+                                0 -> {
+                                    vidMgr.requestPlayNext(m.id)
+                                    Toast.makeText(this@MainActivity, "Queued next on Home Screen ▶", Toast.LENGTH_SHORT).show()
+                                }
+                                1 -> {
+                                    val nowPinned = vidMgr.togglePin(m.id)
+                                    Toast.makeText(this@MainActivity, if (nowPinned) "Pinned forever ★" else "Unpinned", Toast.LENGTH_SHORT).show()
+                                }
+                                else -> {
+                                    vidMgr.banishVideo(m.id)
+                                    Toast.makeText(this@MainActivity, "Removed & blocked", Toast.LENGTH_SHORT).show()
+                                }
                             }
                             populateVaultList()
                             syncNasaStatus(forceLive = false)
