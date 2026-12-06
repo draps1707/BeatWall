@@ -227,10 +227,10 @@ class LuminousAuraEngine {
                 }
             }
             val w = (songSoulWeight * 0.65f).coerceIn(0f, 0.65f)
-            c0 = lerpColor(c0, soul.accent, w)
-            c1 = lerpColor(c1, soul.mid, w)
-            c2 = lerpColor(c2, soul.bright, w)
-            c3 = lerpColor(c3, soul.highlight, w)
+            c0 = lerpColor(c0, soul.c2, w)
+            c1 = lerpColor(c1, soul.c3, w)
+            c2 = lerpColor(c2, soul.c4, w)
+            c3 = lerpColor(c3, soul.c5, w)
         }
 
         curCol0 = c0
