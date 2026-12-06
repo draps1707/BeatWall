@@ -92,8 +92,8 @@ class AuraCanvasVault private constructor(private val appContext: Context) {
     }
 
     private val vaultDir = File(appContext.filesDir, "aura_vault_v18").apply { mkdirs() }
-    // Strict 2-slot RAM LRU cache (2 x 0.5 MB = 1.0 MB total RAM!)
-    private val memCache = object : LruCache<String, Bitmap>(2) {}
+    // 4-slot RAM LRU cache (4 x 0.5 MB = 2.0 MB total RAM) — prevents mid-crossfade eviction!
+    private val memCache = object : LruCache<String, Bitmap>(4) {}
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile

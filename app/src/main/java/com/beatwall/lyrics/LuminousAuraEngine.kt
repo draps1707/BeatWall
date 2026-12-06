@@ -16,33 +16,42 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * BeatWall v18.0 — Living Aura (Apple-Music-Style Dual-Layer Blurred Canvas Engine)
+ * BeatWall v18.2 — Living Aura (Zero-Clip, Zero-Jerk, Pure-Color Blurred Canvas Engine)
  *
- * Uses the exact same creamy, rich, deep-shadow optical look as BeatWall's beloved
- * Music Wallpaper — drawing two counter-drifting, softly breathing 256x512 blurred
- * color canvases fed by:
- *   1. Living Music Memory (every song you play automatically enriches Aura!)
- *   2. User Gallery Photos (optional 1-tap photo picker)
- *   3. 24 Handcrafted Painterly Moods (instant offline variety)
- *
- * Performance: ~1 MB total RAM, ~0.1 ms GPU time per frame (even cooler than AGSL shaders!),
- * zero gyroscope, zero AGSL compile fallback, 100% One UI 9 butter-smooth!
+ * Uses the exact same pure, rich, deep-shadow optical look as BeatWall's Music Wallpaper
+ * (without muddying flipped overlays), with:
+ *   1. Exact rotated bounding-box scaling — mathematically impossible to expose black corners or edges.
+ *   2. Persistent per-canvas motion phase handoff — 0.00 px jump when crossfade completes.
+ *   3. Ready-gated smooth crossfade — always begins at 0.000f once decoded and glides at smooth native fps.
+ *   4. Balanced 1:1 color-diverse rotation between Living Music Memory, User Photos, and 24 Painterly Moods.
  */
 class LuminousAuraEngine(context: Context) {
 
     companion object {
-        private const val SCENE_DURATION_SEC = 18.0f
-        private const val CROSSFADE_SEC = 5.5f
+        private const val DWELL_DURATION_SEC = 18.0f
+        private const val CROSSFADE_SEC = 3.2f
+        private const val MAX_ROT_DEG = 5.5f
     }
 
     private val vault = AuraCanvasVault.getInstance(context)
 
-    // Non-repeating shuffled queue of all available canvas keys
-    private val keyQueue = ArrayDeque<String>()
+    // Interleaved non-repeating queues so music echoes never bunch 10 warm covers in a row
+    private val personalQueue = ArrayDeque<String>() // music_* and user_*
+    private val painterlyQueue = ArrayDeque<String>() // p_*
     private val knownKeys = HashSet<String>()
+    private var preferPersonalNext = true
+
     private var currentKey: String? = null
     private var nextKey: String? = null
-    private var sceneElapsed = 0f
+
+    // Persistent motion phase offsets — transferred on handoff so ZERO pixels jump!
+    private var curPhaseOffset = 0f
+    private var nxtPhaseOffset = 2.1f
+
+    // Clean decoupled transition state machine
+    private var dwellElapsed = 0f
+    private var wantsCrossfade = false
+    private var crossfadeProgress = 0f
     private var totalTime = 0f
 
     private var smoothPageOffset = 0f
@@ -69,7 +78,7 @@ class LuminousAuraEngine(context: Context) {
         chargeRippleProgress = 0f
     }
 
-    /** Automatically saves every played song's blurred backdrop into Aura's Living Music Memory! */
+    /** Automatically saves every played song's blurred backdrop into Aura's Living Music Memory. */
     fun seedFromMusicArt(art: ProcessedArt, trackKey: String? = null) {
         primaryColor = art.primaryGlowColor
         secondaryColor = art.secondaryGlowColor
@@ -77,8 +86,8 @@ class LuminousAuraEngine(context: Context) {
         vault.saveFromMusicArt(trackKey, art)
     }
 
+    /** Smoothly glides into the newly echoed song mood or next fresh mood when music stops. */
     fun beginSongSoulRelease() {
-        // Immediately glide into the newly echoed song mood or next fresh mood when music stops!
         val all = vault.allKeys()
         if (all.isEmpty()) return
         val recentMusic = vault.lastSavedMusicKey()?.takeIf { it in all && it != currentKey }
@@ -86,24 +95,34 @@ class LuminousAuraEngine(context: Context) {
         if (chosen != null && chosen != currentKey) {
             nextKey = chosen
             vault.prefetch(chosen)
-            val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-            sceneElapsed = crossfadeStart
+            if (!wantsCrossfade) {
+                wantsCrossfade = true
+                crossfadeProgress = 0f
+            }
         }
     }
 
     fun nudgeFreshOnUnlock() {
-        val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-        if (sceneElapsed < crossfadeStart && currentKey != null) {
-            sceneElapsed = crossfadeStart
+        if (currentKey != null && !wantsCrossfade) {
+            wantsCrossfade = true
+            crossfadeProgress = 0f
+            nextKey?.let { vault.prefetch(it) }
         }
     }
 
     fun isActivelyAnimatingExtra(): Boolean {
-        return chargeRippleActive
+        return chargeRippleActive || (wantsCrossfade && crossfadeProgress > 0f)
     }
 
     fun isGestureActive(targetPageOffset: Float): Boolean {
         return abs(targetPageOffset - smoothPageOffset) > 0.006f
+    }
+
+    private fun shuffleInPlace(list: MutableList<String>) {
+        for (i in list.size - 1 downTo 1) {
+            val j = Random.nextInt(i + 1)
+            val t = list[i]; list[i] = list[j]; list[j] = t
+        }
     }
 
     private fun pickNextKey(all: List<String>, avoid: String?): String? {
@@ -111,44 +130,53 @@ class LuminousAuraEngine(context: Context) {
         if (all.size == 1) return all[0]
 
         val allSet = all.toHashSet()
-        keyQueue.removeAll { it !in allSet }
+        personalQueue.removeAll { it !in allSet }
+        painterlyQueue.removeAll { it !in allSet }
         knownKeys.retainAll(allSet)
 
-        // Append newly added music echoes / gallery photos to the unplayed queue
+        // Add newly discovered files into their respective queues
         val newlyAdded = all.filter { it !in knownKeys }
         if (newlyAdded.isNotEmpty()) {
-            val shuffled = newlyAdded.toMutableList()
-            for (i in shuffled.size - 1 downTo 1) {
-                val j = Random.nextInt(i + 1)
-                val t = shuffled[i]; shuffled[i] = shuffled[j]; shuffled[j] = t
-            }
-            for (k in shuffled) {
+            val newPersonal = newlyAdded.filter { it.startsWith("music_") || it.startsWith("user_") }.toMutableList()
+            val newPainterly = newlyAdded.filter { !it.startsWith("music_") && !it.startsWith("user_") }.toMutableList()
+            shuffleInPlace(newPersonal)
+            shuffleInPlace(newPainterly)
+            for (k in newPersonal) {
                 knownKeys.add(k)
-                // Prioritize newly played music echoes & user photos near the front!
-                if (k.startsWith("music_") || k.startsWith("user_")) {
-                    keyQueue.addFirst(k)
-                } else {
-                    keyQueue.addLast(k)
-                }
+                personalQueue.addFirst(k)
+            }
+            for (k in newPainterly) {
+                knownKeys.add(k)
+                painterlyQueue.addLast(k)
             }
         }
 
-        if (keyQueue.isEmpty()) {
-            val copy = all.toMutableList()
-            for (i in copy.size - 1 downTo 1) {
-                val j = Random.nextInt(i + 1)
-                val t = copy[i]; copy[i] = copy[j]; copy[j] = t
-            }
-            if (copy.size > 1 && copy[0] == avoid) {
-                val t = copy[0]; copy[0] = copy[copy.size - 1]; copy[copy.size - 1] = t
-            }
-            for (k in copy) keyQueue.addLast(k)
+        // Refill whichever pool is empty
+        val allPersonal = all.filter { it.startsWith("music_") || it.startsWith("user_") }
+        val allPainterly = all.filter { !it.startsWith("music_") && !it.startsWith("user_") }
+
+        if (personalQueue.isEmpty() && allPersonal.isNotEmpty()) {
+            val copy = allPersonal.toMutableList()
+            shuffleInPlace(copy)
+            for (k in copy) personalQueue.addLast(k)
+        }
+        if (painterlyQueue.isEmpty() && allPainterly.isNotEmpty()) {
+            val copy = allPainterly.toMutableList()
+            shuffleInPlace(copy)
+            for (k in copy) painterlyQueue.addLast(k)
         }
 
-        val first = keyQueue.removeFirst()
-        return if (first == avoid && keyQueue.isNotEmpty()) {
-            keyQueue.addLast(first)
-            keyQueue.removeFirst()
+        // Alternate 1:1 between personal (music/photos) and vibrant painterly moods for rich color variety!
+        val primaryQ = if (preferPersonalNext && personalQueue.isNotEmpty()) personalQueue
+        else if (painterlyQueue.isNotEmpty()) painterlyQueue
+        else personalQueue
+        preferPersonalNext = !preferPersonalNext
+
+        if (primaryQ.isEmpty()) return all.firstOrNull { it != avoid } ?: all[0]
+        val first = primaryQ.removeFirst()
+        return if (first == avoid && primaryQ.isNotEmpty()) {
+            primaryQ.addLast(first)
+            primaryQ.removeFirst()
         } else {
             first
         }
@@ -176,45 +204,65 @@ class LuminousAuraEngine(context: Context) {
             }
         }
 
-        // Quick Settings tile tap -> smoothly dissolve immediately into next mood
+        // Quick Settings tile tap -> smoothly dissolve into next mood
         if (lastShuffleSeed != config.paletteShuffleSeed) {
-            if (lastShuffleSeed != Int.MIN_VALUE) {
-                val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-                if (sceneElapsed < crossfadeStart) sceneElapsed = crossfadeStart
+            if (lastShuffleSeed != Int.MIN_VALUE && currentKey != null && !wantsCrossfade) {
+                wantsCrossfade = true
+                crossfadeProgress = 0f
             }
             lastShuffleSeed = config.paletteShuffleSeed
         }
 
         val all = vault.allKeys()
-        if (all.isNotEmpty()) {
-            if (currentKey == null) {
-                currentKey = pickNextKey(all, null)
-                nextKey = pickNextKey(all, currentKey)
-                currentKey?.let { vault.prefetch(it) }
+        if (all.isEmpty()) return
+
+        if (currentKey == null) {
+            currentKey = pickNextKey(all, null)
+            nextKey = pickNextKey(all, currentKey)
+            currentKey?.let { vault.prefetch(it) }
+            nextKey?.let { vault.prefetch(it) }
+            dwellElapsed = 0f
+            wantsCrossfade = false
+            crossfadeProgress = 0f
+            return
+        }
+
+        if (nextKey == null || (nextKey == currentKey && all.size > 1)) {
+            nextKey = pickNextKey(all, currentKey)
+        }
+
+        if (!wantsCrossfade) {
+            dwellElapsed += dt
+            // Prefetch next tiny 256x512 canvas well ahead of crossfade
+            if (dwellElapsed >= DWELL_DURATION_SEC - 3.0f) {
                 nextKey?.let { vault.prefetch(it) }
-                sceneElapsed = 0f
-            } else {
-                if (nextKey == null || (nextKey == currentKey && all.size > 1)) {
+            }
+            if (dwellElapsed >= DWELL_DURATION_SEC && nextKey != null && nextKey != currentKey) {
+                wantsCrossfade = true
+                crossfadeProgress = 0f
+                nextKey?.let { vault.prefetch(it) }
+            }
+        } else {
+            val nxt = nextKey
+            if (nxt == null || nxt == currentKey) {
+                wantsCrossfade = false
+                crossfadeProgress = 0f
+                dwellElapsed = 0f
+                return
+            }
+            // Wait until nxtBmp is decoded in RAM before advancing progress (eliminates mid-fade pop-in!)
+            val readyBmp = vault.getCanvas(nxt)
+            if (readyBmp != null && !readyBmp.isRecycled) {
+                crossfadeProgress = (crossfadeProgress + dt / CROSSFADE_SEC).coerceAtMost(1f)
+                if (crossfadeProgress >= 1f) {
+                    // Seamless 0.00-px handoff: transfer incoming canvas's exact phase offset to current!
+                    currentKey = nxt
+                    curPhaseOffset = nxtPhaseOffset
+                    nxtPhaseOffset = (curPhaseOffset + 2.1f) % 62.8318f
                     nextKey = pickNextKey(all, currentKey)
-                }
-                sceneElapsed += dt
-
-                // Prefetch next tiny 256x512 canvas well before crossfade
-                if (sceneElapsed >= SCENE_DURATION_SEC - CROSSFADE_SEC - 2.5f) {
-                    nextKey?.let { vault.prefetch(it) }
-                }
-
-                // Zero-snap continuous handoff
-                if (sceneElapsed >= SCENE_DURATION_SEC) {
-                    val nxt = nextKey
-                    if (nxt != null && nxt != currentKey && vault.getCanvas(nxt) != null) {
-                        val overshoot = (sceneElapsed - SCENE_DURATION_SEC).coerceIn(0f, 0.5f)
-                        currentKey = nxt
-                        nextKey = pickNextKey(all, currentKey)
-                        sceneElapsed = CROSSFADE_SEC + overshoot
-                    } else {
-                        sceneElapsed = SCENE_DURATION_SEC - 0.05f
-                    }
+                    dwellElapsed = 0f
+                    wantsCrossfade = false
+                    crossfadeProgress = 0f
                 }
             }
         }
@@ -239,32 +287,32 @@ class LuminousAuraEngine(context: Context) {
         }
 
         val curBmp = currentKey?.let { vault.getCanvas(it) }
-        val nxtBmp = if (nextKey != null && nextKey != currentKey) nextKey?.let { vault.getCanvas(it) } else null
-
-        val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
-        val blendRaw = if (sceneElapsed > crossfadeStart && nxtBmp != null) {
-            ((sceneElapsed - crossfadeStart) / CROSSFADE_SEC).coerceIn(0f, 1f)
+        val nxtBmp = if (wantsCrossfade && nextKey != null && nextKey != currentKey) {
+            nextKey?.let { vault.getCanvas(it) }
         } else {
-            0f
+            null
         }
-        val blend = blendRaw * blendRaw * blendRaw * (10f - 15f * blendRaw + 6f * blendRaw * blendRaw)
 
-        // Subtle 120 Hz Lock <-> Home scale breath (zero zoom-dimming!)
-        val lockScale = 1f + lockBlend.coerceIn(0f, 1f) * 0.05f
-        val lockShiftY = -lockBlend.coerceIn(0f, 1f) * height * 0.02f
+        val tRaw = if (wantsCrossfade && nxtBmp != null) crossfadeProgress.coerceIn(0f, 1f) else 0f
+        // Quintic smootherstep for buttery zero-acceleration dissolve
+        val blend = tRaw * tRaw * tRaw * (10f - 15f * tRaw + 6f * tRaw * tRaw)
+
+        // Subtle Lock <-> Home scale breath (zero zoom-dimming)
+        val lockScale = 1f + lockBlend.coerceIn(0f, 1f) * 0.045f
+        val lockShiftY = -lockBlend.coerceIn(0f, 1f) * height * 0.015f
 
         val baseAlpha255 = (effAlpha * 255f).toInt().coerceIn(0, 255)
 
-        // 1. Outgoing / Current blurred canvas stays 100% opaque underneath (zero brightness dip!)
+        // 1. Outgoing / Current blurred canvas stays 100% opaque underneath (zero brightness dip)
         if (curBmp != null && !curBmp.isRecycled && baseAlpha255 > 1) {
-            drawLivingBlurredCanvas(canvas, curBmp, width, height, totalTime, lockScale, lockShiftY, baseAlpha255)
+            drawLivingBlurredCanvas(canvas, curBmp, width, height, totalTime + curPhaseOffset, lockScale, lockShiftY, baseAlpha255)
         }
 
-        // 2. Incoming blurred canvas glides 0% -> 100% seamlessly on top
+        // 2. Incoming blurred canvas glides 0% -> 100% seamlessly on top with its own persistent phase
         if (nxtBmp != null && !nxtBmp.isRecycled && blend > 0.002f) {
             val nxtAlpha255 = (blend * effAlpha * 255f).toInt().coerceIn(0, 255)
             if (nxtAlpha255 > 1) {
-                drawLivingBlurredCanvas(canvas, nxtBmp, width, height, totalTime + 7.5f, lockScale, lockShiftY, nxtAlpha255)
+                drawLivingBlurredCanvas(canvas, nxtBmp, width, height, totalTime + nxtPhaseOffset, lockScale, lockShiftY, nxtAlpha255)
             }
         }
 
@@ -280,9 +328,10 @@ class LuminousAuraEngine(context: Context) {
     }
 
     /**
-     * Apple-Music-style Dual-Layer Counter-Drifting Blurred Canvas:
-     * Draws the blurred artwork breathing slowly, overlaid with a softly counter-rotating
-     * mirrored harmonic layer so colors organically swirl and deepen like living paint!
+     * Pure Single-Layer Breathing Blurred Canvas with Exact Rotated Bounding-Box Coverage:
+     * Mathematically guarantees every corner of the screen stays well inside the bitmap at
+     * maximum rotation, maximum drift, and maximum home-page parallax — zero black triangles ever,
+     * and pure jewel-toned colors with zero brown muddying!
      */
     private fun drawLivingBlurredCanvas(
         canvas: Canvas,
@@ -296,17 +345,24 @@ class LuminousAuraEngine(context: Context) {
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
-        val cover = maxOf(width / bw, height / bh) * 1.34f * lockScale
 
-        val breath = 1f + 0.065f * sin(t * 0.72f)
-        val halfW = (bw * cover * breath) * 0.5f
-        val halfH = (bh * cover * breath) * 0.5f
+        // Exact minimum scale to fully cover WxH under +/-6.5 deg rotation + max drift + page swipe
+        val maxRad = 0.1134464f // 6.5 degrees in radians
+        val cosA = cos(maxRad)
+        val sinA = sin(maxRad)
+        val reqW = width * cosA + height * sinA + width * 0.18f
+        val reqH = height * cosA + width * sinA + height * 0.16f
+        val baseCover = maxOf(reqW / bw, reqH / bh) * lockScale
 
-        val cx = width * 0.5f + sin(t * 0.52f) * width * 0.085f + smoothPageOffset * width * 0.075f
-        val cy = height * 0.5f + cos(t * 0.41f) * height * 0.065f + lockShiftY
-        val rotDeg = sin(t * 0.36f) * 14.0f
+        // Breath stays >= 1.0 so scale NEVER shrinks below exact bounding coverage!
+        val breath = 1.0f + 0.055f * (0.5f + 0.5f * sin(t * 0.55f))
+        val halfW = (bw * baseCover * breath) * 0.5f
+        val halfH = (bh * baseCover * breath) * 0.5f
 
-        // Layer 1: Primary rich blurred canvas
+        val cx = width * 0.5f + sin(t * 0.38f) * width * 0.045f + smoothPageOffset * width * 0.032f
+        val cy = height * 0.5f + cos(t * 0.31f) * height * 0.035f + lockShiftY
+        val rotDeg = sin(t * 0.27f) * MAX_ROT_DEG
+
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(rotDeg)
@@ -314,22 +370,6 @@ class LuminousAuraEngine(context: Context) {
         bmpPaint.alpha = alpha255
         canvas.drawBitmap(bmp, null, drawRect, bmpPaint)
         canvas.restore()
-
-        // Layer 2: Visibly alive counter-drifting mirrored pass (organic liquid color glide!)
-        val cAlpha = (alpha255 * 0.42f).toInt().coerceIn(0, 255)
-        if (cAlpha > 2) {
-            val cx2 = width * 0.5f - cos(t * 0.46f) * width * 0.10f + smoothPageOffset * width * 0.095f
-            val cy2 = height * 0.5f - sin(t * 0.35f) * height * 0.08f + lockShiftY
-            val rot2 = -cos(t * 0.32f) * 18.0f
-            canvas.save()
-            canvas.translate(cx2, cy2)
-            canvas.scale(-1f, 1f)
-            canvas.rotate(rot2)
-            drawRect.set(-halfW * 1.06f, -halfH * 1.06f, halfW * 1.06f, halfH * 1.06f)
-            bmpPaint.alpha = cAlpha
-            canvas.drawBitmap(bmp, null, drawRect, bmpPaint)
-            canvas.restore()
-        }
     }
 
     fun currentWallpaperColors(): WallpaperColors {
