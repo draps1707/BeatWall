@@ -687,7 +687,7 @@ class BeatWallService : WallpaperService() {
                 this.visible = visible
                 if (visible && powerManager.isInteractive) {
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
-                    if (hiddenMs > 90_000L && activeState == null &&
+                    if (hiddenMs > 5_000L && activeState == null &&
                         auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
                     ) {
                         auraEngine.nudgeFreshOnUnlock()
@@ -1246,6 +1246,15 @@ class BeatWallService : WallpaperService() {
                     val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
                     val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
                     drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
+                    // Adaptive readability veil ONLY for overly bright pastel album art (dark/rich songs stay 100% untouched)
+                    val bgLum = (ColorUtils.calculateLuminance(art.primaryGlowColor) * 0.65 +
+                        ColorUtils.calculateLuminance(art.secondaryGlowColor) * 0.35).toFloat()
+                    if (bgLum > 0.30f) {
+                        val scrimA = (((bgLum - 0.30f) / 0.50f).coerceIn(0f, 1f) * 0.32f * masterAlpha).toInt().coerceIn(0, 96)
+                        if (scrimA > 2) {
+                            canvas.drawColor(Color.argb(scrimA, 6, 8, 16))
+                        }
+                    }
                 } else if (auraConfig.mode == WallpaperMode.AURA) {
                     // Keep the live Luminous Aura seamlessly visible while incoming cover art loads (zero dark-blue flash!)
                     auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)

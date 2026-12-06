@@ -31,8 +31,8 @@ import kotlin.random.Random
 class LuminousAuraEngine(context: Context) {
 
     companion object {
-        private const val SCENE_DURATION_SEC = 34.0f
-        private const val CROSSFADE_SEC = 7.0f
+        private const val SCENE_DURATION_SEC = 18.0f
+        private const val CROSSFADE_SEC = 5.5f
     }
 
     private val vault = AuraCanvasVault.getInstance(context)
@@ -78,7 +78,17 @@ class LuminousAuraEngine(context: Context) {
     }
 
     fun beginSongSoulRelease() {
-        // Smoothly stay on the newly echoed song mood or glide into the next living mood
+        // Immediately glide into the newly echoed song mood or next fresh mood when music stops!
+        val all = vault.allKeys()
+        if (all.isEmpty()) return
+        val recentMusic = vault.lastSavedMusicKey()?.takeIf { it in all && it != currentKey }
+        val chosen = recentMusic ?: pickNextKey(all, currentKey)
+        if (chosen != null && chosen != currentKey) {
+            nextKey = chosen
+            vault.prefetch(chosen)
+            val crossfadeStart = SCENE_DURATION_SEC - CROSSFADE_SEC
+            sceneElapsed = crossfadeStart
+        }
     }
 
     fun nudgeFreshOnUnlock() {
@@ -286,15 +296,15 @@ class LuminousAuraEngine(context: Context) {
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
-        val cover = maxOf(width / bw, height / bh) * 1.24f * lockScale
+        val cover = maxOf(width / bw, height / bh) * 1.34f * lockScale
 
-        val breath = 1f + 0.038f * sin(t * 0.34f)
+        val breath = 1f + 0.065f * sin(t * 0.72f)
         val halfW = (bw * cover * breath) * 0.5f
         val halfH = (bh * cover * breath) * 0.5f
 
-        val cx = width * 0.5f + sin(t * 0.21f) * width * 0.045f + smoothPageOffset * width * 0.055f
-        val cy = height * 0.5f + cos(t * 0.17f) * height * 0.035f + lockShiftY
-        val rotDeg = sin(t * 0.15f) * 7.5f
+        val cx = width * 0.5f + sin(t * 0.52f) * width * 0.085f + smoothPageOffset * width * 0.075f
+        val cy = height * 0.5f + cos(t * 0.41f) * height * 0.065f + lockShiftY
+        val rotDeg = sin(t * 0.36f) * 14.0f
 
         // Layer 1: Primary rich blurred canvas
         canvas.save()
@@ -305,17 +315,17 @@ class LuminousAuraEngine(context: Context) {
         canvas.drawBitmap(bmp, null, drawRect, bmpPaint)
         canvas.restore()
 
-        // Layer 2: Soft counter-drifting mirrored pass (creates living, organic swirling color depth!)
-        val cAlpha = (alpha255 * 0.30f).toInt().coerceIn(0, 255)
+        // Layer 2: Visibly alive counter-drifting mirrored pass (organic liquid color glide!)
+        val cAlpha = (alpha255 * 0.42f).toInt().coerceIn(0, 255)
         if (cAlpha > 2) {
-            val cx2 = width * 0.5f - cos(t * 0.19f) * width * 0.05f + smoothPageOffset * width * 0.075f
-            val cy2 = height * 0.5f - sin(t * 0.14f) * height * 0.04f + lockShiftY
-            val rot2 = -cos(t * 0.13f) * 9.0f
+            val cx2 = width * 0.5f - cos(t * 0.46f) * width * 0.10f + smoothPageOffset * width * 0.095f
+            val cy2 = height * 0.5f - sin(t * 0.35f) * height * 0.08f + lockShiftY
+            val rot2 = -cos(t * 0.32f) * 18.0f
             canvas.save()
             canvas.translate(cx2, cy2)
             canvas.scale(-1f, 1f)
             canvas.rotate(rot2)
-            drawRect.set(-halfW * 1.04f, -halfH * 1.04f, halfW * 1.04f, halfH * 1.04f)
+            drawRect.set(-halfW * 1.06f, -halfH * 1.06f, halfW * 1.06f, halfH * 1.06f)
             bmpPaint.alpha = cAlpha
             canvas.drawBitmap(bmp, null, drawRect, bmpPaint)
             canvas.restore()

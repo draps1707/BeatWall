@@ -1,4 +1,4 @@
-name: Build BeatWall v18.0 APK
+name: Build BeatWall v18.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v18.0)
+      - name: Build Signed Release APK (v18.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v18.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v18.1.apk
 
-      - name: Upload BeatWall v18.0 Release APK Artifact
+      - name: Upload BeatWall v18.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v18.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v18.0.apk"
+          name: BeatWall-v18.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v18.1.apk"
 
-      - name: Publish GitHub Release v18.0
+      - name: Publish GitHub Release v18.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v18.0
-          name: BeatWall v18.0
-          body: "BeatWall v18.0 — Living Aura Reimagined: ultra-low-power blurred color backdrops from 24 handcrafted painterly moods, Living Music Memory (up to 60 played songs), and optional gallery photos, preserving One UI 9 zero-stutter smoothness and ~1%/15-min cool battery."
-          files: "**/app/build/outputs/apk/release/BeatWall-v18.0.apk"
+          tag_name: v18.1
+          name: BeatWall v18.1
+          body: "BeatWall v18.1 — Living Aura Polish: auto-glides into newly echoed song moods when music stops, visibly alive liquid counter-drift with 18s cadence & 5s app-return refresh, bolder high-contrast painterly bank (radius 7), and adaptive bright-art lyrics contrast scrim."
+          files: "**/app/build/outputs/apk/release/BeatWall-v18.1.apk"
           fail_on_unmatched_files: false

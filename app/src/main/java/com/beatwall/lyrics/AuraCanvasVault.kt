@@ -99,12 +99,17 @@ class AuraCanvasVault private constructor(private val appContext: Context) {
     @Volatile
     private var cachedKeys: List<String> = emptyList()
 
+    @Volatile
+    private var latestMusicKey: String? = null
+
     init {
         refreshKeyList()
         ensurePainterlyBankAsync()
     }
 
     fun allKeys(): List<String> = cachedKeys
+
+    fun lastSavedMusicKey(): String? = latestMusicKey
 
     fun counts(): Triple<Int, Int, Int> {
         var painterly = 0; var music = 0; var user = 0
@@ -156,6 +161,7 @@ class AuraCanvasVault private constructor(private val appContext: Context) {
         val safeHash = abs((trackKey ?: src.hashCode().toString()).hashCode())
         val key = "music_${safeHash}.jpg"
         val target = File(vaultDir, key)
+        latestMusicKey = key
         if (target.exists() && target.length() > 1024L) return
 
         // Snapshot a tiny scaled copy safely before handing off to background thread
@@ -221,23 +227,30 @@ class AuraCanvasVault private constructor(private val appContext: Context) {
     /** Generates the 24 handcrafted painterly multi-color blurred canvases once offline (~600 KB total). */
     private fun ensurePainterlyBankAsync() {
         ioExecutor.execute {
+            // One-time v18.1 upgrade marker: regenerates ONLY painterly p_*.jpg with bolder contrast (preserves all music & user photos!)
+            val marker = File(vaultDir, ".painterly_v181")
+            val forceRebuild = !marker.exists()
             var createdAny = false
             for (spec in PAINTERLY_SPECS) {
                 val key = "${spec.id}.jpg"
                 val f = File(vaultDir, key)
-                if (f.exists() && f.length() > 1024L) continue
+                if (!forceRebuild && f.exists() && f.length() > 1024L) continue
                 try {
                     val bmp = renderPainterlySeed(spec)
                     val tmp = File(vaultDir, "$key.tmp")
                     FileOutputStream(tmp).use { fos ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)
                     }
                     bmp.recycle()
                     if (f.exists()) f.delete()
                     tmp.renameTo(f)
+                    memCache.remove(key)
                     createdAny = true
                 } catch (_: Throwable) {
                 }
+            }
+            if (forceRebuild) {
+                try { marker.writeText("v18.1") } catch (_: Throwable) {}
             }
             if (createdAny) refreshKeyList()
         }
@@ -258,36 +271,39 @@ class AuraCanvasVault private constructor(private val appContext: Context) {
         }
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        // 12 asymmetric vibrant color pools
-        for (i in 0 until 12) {
+        // 7 bold, well-separated asymmetric color islands so distinct hues stay punchy instead of muddying
+        val anchorsX = floatArrayOf(0.18f, 0.82f, 0.24f, 0.78f, 0.50f, 0.16f, 0.84f)
+        val anchorsY = floatArrayOf(0.16f, 0.24f, 0.52f, 0.58f, 0.36f, 0.84f, 0.80f)
+        for (i in 0 until 7) {
             val col = spec.colors[i % spec.colors.size]
-            val cx = (0.05f + nextF() * 0.90f) * w
-            val cy = (0.05f + nextF() * 0.90f) * h
-            val rad = (0.38f + nextF() * 0.52f) * w
+            val cx = (anchorsX[i] + (nextF() - 0.5f) * 0.22f).coerceIn(0.06f, 0.94f) * w
+            val cy = (anchorsY[i] + (nextF() - 0.5f) * 0.18f).coerceIn(0.06f, 0.94f) * h
+            val rad = (0.44f + nextF() * 0.34f) * w
             paint.shader = RadialGradient(
                 cx, cy, rad,
-                intArrayOf(col, (col and 0x00FFFFFF) or 0xAA000000.toInt(), 0x00000000),
-                floatArrayOf(0f, 0.48f, 1f),
+                intArrayOf(col, (col and 0x00FFFFFF) or 0xCC000000.toInt(), 0x00000000),
+                floatArrayOf(0f, 0.44f, 1f),
                 Shader.TileMode.CLAMP
             )
             c.drawCircle(cx, cy, rad, paint)
         }
-        // 5 deep asymmetric OLED shadow pockets for dramatic depth (like real album art!)
-        for (i in 0 until 5) {
-            val sh = spec.shadows[i % spec.shadows.size]
-            val cx = (0.10f + nextF() * 0.80f) * w
+        // 4 deep asymmetric OLED shadow pockets so colors pop with real album-art contrast
+        for (i in 0 until 4) {
+            val sh = (spec.shadows[i % spec.shadows.size] and 0x00FFFFFF) or 0xE6000000.toInt()
+            val cx = (0.12f + nextF() * 0.76f) * w
             val cy = (0.10f + nextF() * 0.80f) * h
-            val rad = (0.35f + nextF() * 0.45f) * w
+            val rad = (0.40f + nextF() * 0.36f) * w
             paint.shader = RadialGradient(
                 cx, cy, rad,
-                intArrayOf(sh, 0x00000000),
-                floatArrayOf(0f, 1f),
+                intArrayOf(sh, (sh and 0x00FFFFFF) or 0x88000000.toInt(), 0x00000000),
+                floatArrayOf(0f, 0.45f, 1f),
                 Shader.TileMode.CLAMP
             )
             c.drawCircle(cx, cy, rad, paint)
         }
 
-        fastBoxBlur(small, radius = 14, passes = 3)
+        // Preserve distinct color regions & deep shadows (radius 7, 2 passes = creamy but never flat soup)
+        fastBoxBlur(small, radius = 7, passes = 2)
         val out = Bitmap.createScaledBitmap(small, CANVAS_W, CANVAS_H, true)
         small.recycle()
         return out
