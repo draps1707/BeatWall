@@ -7,9 +7,9 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.widget.CheckBox
 import android.location.Geocoder
 import android.location.LocationManager
 import android.net.Uri
@@ -50,6 +50,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var sectionAura: View
     private lateinit var sectionBiomes: View
 
+    // Navigation & panels
+    private lateinit var txtHeaderTitle: TextView
+    private lateinit var btnToggleSettings: Button
+    private lateinit var panelMain: View
+    private lateinit var panelSettings: View
+    private var showingSettings = false
+
     // Infinite 4K Gallery controls
     private lateinit var txtGalleryStatus: TextView
     private lateinit var imgCurrentWallpaper: ImageView
@@ -59,15 +66,18 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnBanPhoto: Button
     private lateinit var btnNextPhoto: Button
     private lateinit var btnSyncGallery: Button
-    private lateinit var chkSrcBing: CheckBox
-    private lateinit var chkSrcSpotlight: CheckBox
-    private lateinit var chkSrcWallhaven: CheckBox
-    private lateinit var chkSrcNasa: CheckBox
-    private lateinit var chkSrcUnsplash: CheckBox
-    private lateinit var chkSrcPixabay: CheckBox
-    private lateinit var chkNightDark: CheckBox
-    private lateinit var txtApiKeysHeader: TextView
-    private lateinit var boxApiKeysBody: View
+    private lateinit var btnSrcBing: Button
+    private lateinit var btnSrcSpotlight: Button
+    private lateinit var btnSrcWikimedia: Button
+    private lateinit var btnSrcNasa: Button
+    private lateinit var btnSrcUnsplash: Button
+    private lateinit var btnSrcPixabay: Button
+    private lateinit var btnSrcEarthView: Button
+    private lateinit var btnSrcReddit: Button
+    private lateinit var btnSrcEsa: Button
+    private lateinit var btnSrcMuseums: Button
+    private lateinit var btnSrcSmithsonian: Button
+    private lateinit var btnNightDark: Button
     private lateinit var edtUnsplashKey: EditText
     private lateinit var edtNasaKey: EditText
     private lateinit var edtPixabayKey: EditText
@@ -122,6 +132,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         sectionAura = findViewById(R.id.sectionAura)
         sectionBiomes = findViewById(R.id.sectionBiomes)
 
+        txtHeaderTitle = findViewById(R.id.txtHeaderTitle)
+        btnToggleSettings = findViewById(R.id.btnToggleSettings)
+        panelMain = findViewById(R.id.panelMain)
+        panelSettings = findViewById(R.id.panelSettings)
+
         txtGalleryStatus = findViewById(R.id.txtGalleryStatus)
         imgCurrentWallpaper = findViewById(R.id.imgCurrentWallpaper)
         txtWallpaperSource = findViewById(R.id.txtWallpaperSource)
@@ -130,15 +145,18 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnBanPhoto = findViewById(R.id.btnBanPhoto)
         btnNextPhoto = findViewById(R.id.btnNextPhoto)
         btnSyncGallery = findViewById(R.id.btnSyncGallery)
-        chkSrcBing = findViewById(R.id.chkSrcBing)
-        chkSrcSpotlight = findViewById(R.id.chkSrcSpotlight)
-        chkSrcWallhaven = findViewById(R.id.chkSrcWallhaven)
-        chkSrcNasa = findViewById(R.id.chkSrcNasa)
-        chkSrcUnsplash = findViewById(R.id.chkSrcUnsplash)
-        chkSrcPixabay = findViewById(R.id.chkSrcPixabay)
-        chkNightDark = findViewById(R.id.chkNightDark)
-        txtApiKeysHeader = findViewById(R.id.txtApiKeysHeader)
-        boxApiKeysBody = findViewById(R.id.boxApiKeysBody)
+        btnSrcBing = findViewById(R.id.btnSrcBing)
+        btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
+        btnSrcWikimedia = findViewById(R.id.btnSrcWikimedia)
+        btnSrcNasa = findViewById(R.id.btnSrcNasa)
+        btnSrcUnsplash = findViewById(R.id.btnSrcUnsplash)
+        btnSrcPixabay = findViewById(R.id.btnSrcPixabay)
+        btnSrcEarthView = findViewById(R.id.btnSrcEarthView)
+        btnSrcReddit = findViewById(R.id.btnSrcReddit)
+        btnSrcEsa = findViewById(R.id.btnSrcEsa)
+        btnSrcMuseums = findViewById(R.id.btnSrcMuseums)
+        btnSrcSmithsonian = findViewById(R.id.btnSrcSmithsonian)
+        btnNightDark = findViewById(R.id.btnNightDark)
         edtUnsplashKey = findViewById(R.id.edtUnsplashKey)
         edtNasaKey = findViewById(R.id.edtNasaKey)
         edtPixabayKey = findViewById(R.id.edtPixabayKey)
@@ -184,37 +202,42 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             updateModeUi()
         }
 
-        // Infinite 4K Gallery controls
+        // Clean Settings toggle
+        btnToggleSettings.setOnClickListener {
+            showingSettings = !showingSettings
+            panelMain.visibility = if (showingSettings) View.GONE else View.VISIBLE
+            panelSettings.visibility = if (showingSettings) View.VISIBLE else View.GONE
+            txtHeaderTitle.text = if (showingSettings) "Settings" else "BeatWall"
+            btnToggleSettings.text = if (showingSettings) "Done" else "Settings"
+        }
+
+        // Gallery controls
         val vault = PhotoVaultManager.getInstance(applicationContext)
         val gCfg = GalleryPreferences.load(this)
-        chkSrcBing.isChecked = gCfg.srcBing
-        chkSrcSpotlight.isChecked = gCfg.srcSpotlight
-        chkSrcWallhaven.isChecked = gCfg.srcWallhaven
-        chkSrcNasa.isChecked = gCfg.srcNasa
-        chkSrcUnsplash.isChecked = gCfg.srcUnsplash
-        chkSrcPixabay.isChecked = gCfg.srcPixabay
-        chkNightDark.isChecked = gCfg.nightDarkMode
         edtUnsplashKey.setText(gCfg.unsplashKey)
         edtNasaKey.setText(gCfg.nasaKey)
         edtPixabayKey.setText(gCfg.pixabayKey)
+        refreshSourcePills()
 
-        chkSrcBing.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_BING, isChecked) }
-        chkSrcSpotlight.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_SPOTLIGHT, isChecked) }
-        chkSrcWallhaven.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_WALLHAVEN, isChecked) }
-        chkSrcNasa.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_NASA, isChecked) }
-        chkSrcUnsplash.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_UNSPLASH, isChecked) }
-        chkSrcPixabay.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_SRC_PIXABAY, isChecked) }
-        chkNightDark.setOnCheckedChangeListener { _, isChecked -> GalleryPreferences.setBool(this, GalleryPreferences.KEY_NIGHT_DARK, isChecked) }
-
-        findViewById<View>(R.id.cardApiKeys).setOnClickListener {
-            val open = boxApiKeysBody.visibility == View.VISIBLE
-            boxApiKeysBody.visibility = if (open) View.GONE else View.VISIBLE
-            txtApiKeysHeader.text = if (open) {
-                "Private API Keys (Unsplash • NASA • Pixabay) ▾"
-            } else {
-                "Private API Keys (Unsplash • NASA • Pixabay) ▴"
+        fun bindToggle(btn: Button, key: String, getCur: (GalleryConfig) -> Boolean) {
+            btn.setOnClickListener {
+                val cur = getCur(GalleryPreferences.load(this))
+                GalleryPreferences.setBool(this, key, !cur)
+                refreshSourcePills()
             }
         }
+        bindToggle(btnSrcBing, GalleryPreferences.KEY_SRC_BING) { it.srcBing }
+        bindToggle(btnSrcSpotlight, GalleryPreferences.KEY_SRC_SPOTLIGHT) { it.srcSpotlight }
+        bindToggle(btnSrcWikimedia, GalleryPreferences.KEY_SRC_WIKIMEDIA) { it.srcWikimedia }
+        bindToggle(btnSrcNasa, GalleryPreferences.KEY_SRC_NASA) { it.srcNasa }
+        bindToggle(btnSrcUnsplash, GalleryPreferences.KEY_SRC_UNSPLASH) { it.srcUnsplash }
+        bindToggle(btnSrcPixabay, GalleryPreferences.KEY_SRC_PIXABAY) { it.srcPixabay }
+        bindToggle(btnSrcEarthView, GalleryPreferences.KEY_SRC_EARTHVIEW) { it.srcEarthView }
+        bindToggle(btnSrcReddit, GalleryPreferences.KEY_SRC_REDDIT) { it.srcRedditPhoto }
+        bindToggle(btnSrcEsa, GalleryPreferences.KEY_SRC_ESA) { it.srcEsaWebb }
+        bindToggle(btnSrcMuseums, GalleryPreferences.KEY_SRC_MUSEUMS) { it.srcMuseums }
+        bindToggle(btnSrcSmithsonian, GalleryPreferences.KEY_SRC_SMITHSONIAN) { it.srcSmithsonian }
+        bindToggle(btnNightDark, GalleryPreferences.KEY_NIGHT_DARK) { it.nightDarkMode }
 
         btnSaveKeys.setOnClickListener {
             GalleryPreferences.saveKeys(
@@ -223,13 +246,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 edtNasaKey.text.toString(),
                 edtPixabayKey.text.toString()
             )
-            Toast.makeText(this, "Keys saved locally — syncing fresh 4K photos...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Keys saved — refreshing photos", Toast.LENGTH_SHORT).show()
             vault.triggerSync(force = true)
         }
 
         btnTestKeys.setOnClickListener {
             btnTestKeys.isEnabled = false
-            txtKeyTestResult.text = "Testing API keys..."
+            txtKeyTestResult.text = "Checking..."
             vault.testApiKeys(
                 edtUnsplashKey.text.toString(),
                 edtNasaKey.text.toString(),
@@ -245,7 +268,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnFavPhoto.setOnClickListener {
             val cur = vault.getCurrentMeta() ?: return@setOnClickListener
             val isFav = vault.toggleFavorite(cur.fileName)
-            Toast.makeText(this, if (isFav) "Saved to Favorites" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (isFav) "Saved to Gallery (Pictures/BeatWall)" else "Removed", Toast.LENGTH_SHORT).show()
             refreshGalleryCard()
         }
 
@@ -253,7 +276,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             val cur = vault.getCurrentMeta() ?: return@setOnClickListener
             vault.banPhoto(cur.fileName)
             AuraPreferences.bumpShuffleSeed(this)
-            Toast.makeText(this, "Photo banned & skipped", Toast.LENGTH_SHORT).show()
             refreshGalleryCard()
         }
 
@@ -373,35 +395,58 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         sectionAura.visibility = if (isAura) View.VISIBLE else View.GONE
         sectionBiomes.visibility = if (isAura) View.GONE else View.VISIBLE
 
-        btnModeAura.setBackgroundColor(if (isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
-        btnModeAura.setTextColor(if (isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
-        btnModeBiomes.setBackgroundColor(if (!isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
-        btnModeBiomes.setTextColor(if (!isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        val activeBg = ColorStateList.valueOf(0xFFF5F5F7.toInt())
+        val idleBg = ColorStateList.valueOf(Color.TRANSPARENT)
+        btnModeAura.backgroundTintList = if (isAura) activeBg else idleBg
+        btnModeAura.setTextColor(if (isAura) 0xFF000000.toInt() else 0xFF8E8E93.toInt())
+        btnModeBiomes.backgroundTintList = if (!isAura) activeBg else idleBg
+        btnModeBiomes.setTextColor(if (!isAura) 0xFF000000.toInt() else 0xFF8E8E93.toInt())
         refreshGalleryCard()
+    }
+
+    private fun stylePill(btn: Button, active: Boolean) {
+        btn.backgroundTintList = ColorStateList.valueOf(if (active) 0xFFF5F5F7.toInt() else 0xFF1C1C1E.toInt())
+        btn.setTextColor(if (active) 0xFF000000.toInt() else 0xFF8E8E93.toInt())
+    }
+
+    private fun refreshSourcePills() {
+        val c = GalleryPreferences.load(this)
+        stylePill(btnSrcBing, c.srcBing)
+        stylePill(btnSrcSpotlight, c.srcSpotlight)
+        stylePill(btnSrcWikimedia, c.srcWikimedia)
+        stylePill(btnSrcNasa, c.srcNasa)
+        stylePill(btnSrcUnsplash, c.srcUnsplash)
+        stylePill(btnSrcPixabay, c.srcPixabay)
+        stylePill(btnSrcEarthView, c.srcEarthView)
+        stylePill(btnSrcReddit, c.srcRedditPhoto)
+        stylePill(btnSrcEsa, c.srcEsaWebb)
+        stylePill(btnSrcMuseums, c.srcMuseums)
+        stylePill(btnSrcSmithsonian, c.srcSmithsonian)
+        stylePill(btnNightDark, c.nightDarkMode)
+        btnNightDark.text = if (c.nightDarkMode) "Dark photos at night · On" else "Dark photos at night · Off"
     }
 
     private fun refreshGalleryCard() {
         val vault = PhotoVaultManager.getInstance(applicationContext)
         val stats = vault.getStats()
         txtGalleryStatus.text = if (stats.isSyncing) {
-            "● ${stats.totalReady} Ready (${stats.unseenCount} Unseen) • ${stats.lastStatus}"
+            "${stats.totalReady} ready · ${stats.lastStatus}"
         } else {
-            "● ${stats.totalReady} Ready • ${stats.unseenCount} Unseen • ${stats.favCount} Favs"
+            "${stats.totalReady} ready · ${stats.unseenCount} new"
         }
         btnSyncGallery.isEnabled = !stats.isSyncing
-        btnSyncGallery.text = if (stats.isSyncing) "Syncing Fresh 4K Photos..." else "Sync Fresh 4K Photos Now (Wi-Fi & Mobile Data)"
+        btnSyncGallery.text = if (stats.isSyncing) "Syncing..." else "Refresh"
 
         val cur = vault.getCurrentMeta()
         if (cur != null) {
-            val tone = if (cur.isDark) "Dark" else "Bright"
-            txtWallpaperSource.text = "${cur.source.uppercase(Locale.US)} • $tone"
+            txtWallpaperSource.text = cur.source.uppercase(Locale.US)
             txtWallpaperTitle.text = cur.title
-            btnFavPhoto.text = if (cur.isFavorite) "♥ Saved" else "♡ Fav"
+            btnFavPhoto.text = if (cur.isFavorite) "Saved ✓" else "Save"
             val file = vault.getFileForMeta(cur)
             if (file.exists()) {
                 thread(start = true) {
                     try {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 3 }
                         val thumb = BitmapFactory.decodeFile(file.absolutePath, opts)
                         if (thumb != null) {
                             runOnUiThread { imgCurrentWallpaper.setImageBitmap(thumb) }
@@ -410,9 +455,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 }
             }
         } else {
-            txtWallpaperSource.text = "INFINITE 4K VAULT"
-            txtWallpaperTitle.text = if (stats.isSyncing) "Downloading your first crisp 4K photos..." else "Tap Sync to fetch crisp 4K photos"
-            btnFavPhoto.text = "♡ Fav"
+            txtWallpaperSource.text = "GALLERY"
+            txtWallpaperTitle.text = if (stats.isSyncing) "Fetching crisp photography..." else "Tap Refresh to load photos"
+            btnFavPhoto.text = "Save"
         }
     }
 

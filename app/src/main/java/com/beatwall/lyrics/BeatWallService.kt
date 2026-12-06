@@ -70,13 +70,20 @@ class BeatWallService : WallpaperService() {
         private val tracker = MediaSessionTracker.getInstance(applicationContext)
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
-        private val auraEngine = InfiniteGalleryEngine(applicationContext) {
-            postRender {
-                if (visible && surfaceReady && powerManager.isInteractive) {
-                    updateLoopState()
+        private val auraEngine = InfiniteGalleryEngine(
+            context = applicationContext,
+            onNeedRedraw = {
+                postRender {
+                    if (visible && surfaceReady && powerManager.isInteractive) {
+                        updateLoopState()
+                    }
                 }
+            },
+            onColorsChanged = {
+                mainHandler.removeCallbacks(deferredColorsRunnable)
+                mainHandler.postDelayed(deferredColorsRunnable, 250L)
             }
-        }
+        )
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f
@@ -300,7 +307,7 @@ class BeatWallService : WallpaperService() {
         private var isCrossfading = false
         private var crossfadeProgress = 1f
         private var crossfadeStartNanos = 0L
-        private val crossfadeDurationNanos = 850_000_000L
+        private val crossfadeDurationNanos = 1_350_000_000L
 
         private var lyricsAlpha = 0f
         private var lyricsAlphaVel = 0f
@@ -1155,7 +1162,9 @@ class BeatWallService : WallpaperService() {
                     val switchingTracks = prevState != null && activeState != null && prevState?.trackKey != activeState?.trackKey
                     val prevHeaderAlpha = if (switchingTracks) (1f - (t / 0.42f)).coerceIn(0f, 1f) else (1f - eased)
                     val nextHeaderAlpha = if (switchingTracks) ((t - 0.50f) / 0.50f).coerceIn(0f, 1f) else eased
-                    drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
+                    // Zero-dip Butter-Melt: outgoing wallpaper stays 100% solid underneath (no black blink!)
+                    // while incoming wallpaper melts cleanly 0% -> 100% on top at locked 120 Hz!
+                    drawState(canvas, prevState, isLock, 1f, frameTimeNanos, prevHeaderAlpha)
                     drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
                 } else {
                     drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)

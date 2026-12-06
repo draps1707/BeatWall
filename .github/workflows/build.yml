@@ -1,4 +1,4 @@
-name: Build BeatWall v19.0 APK
+name: Build BeatWall v19.3 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v19.0)
+      - name: Build Signed Release APK (v19.3)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v19.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v19.3.apk
 
-      - name: Upload BeatWall v19.0 Release APK Artifact
+      - name: Upload BeatWall v19.3 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v19.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v19.0.apk"
+          name: BeatWall-v19.3-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v19.3.apk"
 
-      - name: Publish GitHub Release v19.0
+      - name: Publish GitHub Release v19.3
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v19.0
-          name: BeatWall v19.0
-          body: "BeatWall v19.0 — Infinite 4K/8K Gallery: replaces Living Aura with razor-sharp 1:1 OLED photography on both Lock & Home, instant screen-off pre-swap for 150+ daily unlocks, 0-fps idle battery, 200-photo rolling vault across 6 sources (Bing UHD, Windows Spotlight, Wallhaven, Unsplash, NASA APOD, Pixabay), Night Dark-Photo picker, Favorite/Ban/Next controls, and private in-app API key tester."
-          files: "**/app/build/outputs/apk/release/BeatWall-v19.0.apk"
+          tag_name: v19.3
+          name: BeatWall v19.3
+          body: "BeatWall v19.3 — 11-Source Museum, Nature & Cosmos Edition: adds Google Earth View, Curated Photography (EarthPorn/SpacePorn/ArchitecturePorn/CityPorn), ESA Webb/Hubble, Fine Art Museums (Art Institute of Chicago & The Met), and Smithsonian Open Access with Round-Robin source rotation, 1.35s zero-dip Butter-Melt Gallery<->Music morph, adaptive launcher icon overwrite, Save to Samsung Gallery (Pictures/BeatWall), and <20% low-battery sync guard."
+          files: "**/app/build/outputs/apk/release/BeatWall-v19.3.apk"
           fail_on_unmatched_files: false

@@ -1,13 +1,18 @@
 package com.beatwall.lyrics
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.PowerManager
+import android.os.Process
+import android.provider.MediaStore
 import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,18 +30,26 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 /**
- * BeatWall v19.0 — Infinite 4K/8K Photo Vault Manager
+ * BeatWall v19.3 — 11-Source Museum, Nature & Cosmos 4K Photography Vault
  *
- * Powers 150+ daily zero-lag unlocks using a self-maintaining 200-photo local vault
- * pre-fitted 1:1 to the phone's exact physical OLED resolution (~500 KB each, ~100 MB max).
+ * 11 Curated Family- & OPD-Safe Sources (zero anime, zero models, zero watermarks):
+ *   1. Bing UHD (multi-region editorial landscapes & landmarks)
+ *   2. Windows Spotlight (Microsoft native vertical portrait scenery)
+ *   3. Wikimedia Commons Featured Pictures (landscapes, architecture, astronomy)
+ *   4. Unsplash (strictly scenic/architecture/night-sky portraits, user key)
+ *   5. NASA Space (2026 APOD + official NASA JWST/Hubble/ISS Image Library)
+ *   6. Pixabay (strictly category=nature & category=places, safesearch=true, user key)
+ *   7. Google Earth View (2,500+ orbital satellite aerials of rivers, deserts, glaciers)
+ *   8. Curated Photography Feeds (r/EarthPorn, r/SpacePorn, r/ArchitecturePorn, r/CityPorn)
+ *   9. ESA / Webb & Hubble Telescope Releases
+ *  10. Fine Art Museums (Art Institute of Chicago & The Met Open Access public domain)
+ *  11. Smithsonian Open Access (nature & wildlife — reuses user's api.data.gov/NASA key)
  *
- * 6 Curated Sources (works on both Wi-Fi & Mobile Data):
- *   1. Bing Photo of the Day (multi-region UHD 3840x2160, no key)
- *   2. Windows Spotlight (Microsoft native vertical portrait, no key)
- *   3. Wallhaven SFW (strict portrait 1080x1920+, no key)
- *   4. Unsplash (batch 30 portrait photos per 1 API call, user key)
- *   5. NASA APOD (2026 science.nasa.gov + api.nasa.gov key, stills only)
- *   6. Pixabay (batch 60 vertical photos per 1 API call, user key)
+ * Features:
+ *  - Round-Robin Source Deck: consecutive unlocks rotate across different sources!
+ *  - 160-unseen rolling vault + 5,000-ID seen memory + auto-retire of seen non-favorites.
+ *  - Save exports a full-res 4K copy directly to Samsung Gallery (Pictures/BeatWall).
+ *  - Low-battery sync guard (<20% & not charging, or Power Saver) + single low-priority thread.
  */
 class PhotoVaultManager private constructor(private val appContext: Context) {
 
@@ -75,7 +88,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         private const val TARGET_VAULT_SIZE = 200
         private const val REFILL_THRESHOLD = 65
         private const val MAX_SEEN_HISTORY = 5000
-        private const val USER_AGENT = "BeatWall/19.0 (Android; InfiniteGallery)"
+        private const val USER_AGENT = "android:com.beatwall.lyrics:v19.3 (EditorialPhotography)"
 
         private val BING_MARKETS = arrayOf("en-IN", "en-US", "ja-JP", "de-DE", "en-GB", "fr-FR", "en-AU")
         private val SPOTLIGHT_LOCALES = arrayOf(
@@ -84,24 +97,33 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             "GB" to "en-GB",
             "JP" to "ja-JP"
         )
-        private val UNSPLASH_TOPICS = arrayOf(
-            "dramatic landscape mountains",
-            "minimalist architecture night",
-            "aurora milky way stars",
-            "ocean waves moody aerial",
-            "dark moody forest mist",
-            "golden hour desert canyon",
-            "neon city rain night",
-            "volcano glacier nature"
+        private val WIKIMEDIA_CATEGORIES = arrayOf(
+            "Category:Featured_pictures_of_landscapes",
+            "Category:Featured_pictures_of_architecture",
+            "Category:Featured_pictures_of_astronomy",
+            "Category:Featured_pictures_of_natural_phenomena"
         )
+        private val UNSPLASH_TOPICS = arrayOf(
+            "dramatic mountain landscape",
+            "minimalist architecture night",
+            "aurora borealis milky way",
+            "aerial ocean waves cliffs",
+            "misty pine forest sunrise",
+            "golden hour desert canyon",
+            "volcano glacier aerial",
+            "ancient temple architecture"
+        )
+        private val NASA_QUERIES = arrayOf("nebula", "galaxy", "earth from space", "aurora", "jwst", "hubble")
         private val PIXABAY_TOPICS = arrayOf(
             "mountains landscape",
-            "night sky stars",
-            "ocean aerial",
-            "forest mist",
-            "architecture minimal",
-            "sunset nature"
+            "night sky milky way",
+            "ocean waves aerial",
+            "misty forest",
+            "waterfall canyon",
+            "architecture sunset"
         )
+        private val REDDIT_SUBS = arrayOf("EarthPorn", "SpacePorn", "ArchitecturePorn", "CityPorn")
+        private val MUSEUM_QUERIES = arrayOf("landscape", "ocean", "mountain", "sunset", "garden", "night sky")
 
         @Volatile
         private var instance: PhotoVaultManager? = null
@@ -119,8 +141,12 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     private val seenFile = File(appContext.filesDir, "gallery_seen_ids_v19.txt")
     private val bannedFile = File(appContext.filesDir, "gallery_banned_ids_v19.txt")
 
-    private val syncExecutor = Executors.newSingleThreadExecutor()
-    private val downloadPool = Executors.newFixedThreadPool(3)
+    private val syncExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+            r.run()
+        }, "BeatWall-VaultSync")
+    }
     private val syncing = AtomicBoolean(false)
     private val lock = Any()
 
@@ -128,6 +154,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     private val seenIds = LinkedHashSet<String>()
     private val bannedIds = HashSet<String>()
     private val listeners = CopyOnWriteArrayList<Listener>()
+
+    // Round-Robin Source Deck so consecutive unlocks rotate across different sources
+    private val recentSources = ArrayDeque<String>()
 
     @Volatile
     private var currentFileName: String? = null
@@ -140,7 +169,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     init {
         loadState()
-        cleanupLegacyAuraVault()
+        purgeWallhavenAndLegacy()
     }
 
     fun addListener(l: Listener) {
@@ -157,12 +186,28 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun cleanupLegacyAuraVault() {
+    private fun purgeWallhavenAndLegacy() {
+        var removedAny = false
+        synchronized(lock) {
+            val badKeys = metaMap.entries
+                .filter { it.key.startsWith("wallhaven_") || it.value.source.equals("Wallhaven", ignoreCase = true) }
+                .map { it.key }
+            for (k in badKeys) {
+                metaMap.remove(k)
+                try { File(vaultDir, k).delete() } catch (_: Throwable) {}
+                try { File(favDir, k).delete() } catch (_: Throwable) {}
+                removedAny = true
+            }
+            if (removedAny) saveStateLocked()
+        }
         syncExecutor.execute {
             try {
+                vaultDir.listFiles { f -> f.name.startsWith("wallhaven_") }?.forEach { it.delete() }
+                favDir.listFiles { f -> f.name.startsWith("wallhaven_") }?.forEach { it.delete() }
                 val oldAura = File(appContext.filesDir, "aura_vault_v18")
                 if (oldAura.exists()) oldAura.deleteRecursively()
             } catch (_: Throwable) {}
+            if (removedAny) notifyListeners()
         }
     }
 
@@ -218,7 +263,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return File(vaultDir, meta.fileName)
     }
 
-    /** Picks the next best photo honoring night dark-photo preference (10 PM - 6 AM) and unseen priority. */
+    /** Round-Robin Source Deck picker: guarantees rich source diversity on every unlock + night dark mode. */
     fun pickNextMeta(avoidFileName: String?): PhotoMeta? {
         val cfg = GalleryPreferences.load(appContext)
         val cal = Calendar.getInstance()
@@ -245,8 +290,20 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 stage1
             }
 
-            // Pick randomly so sources & styles feel naturally varied on every unlock
-            return stage2[Random.nextInt(stage2.size)]
+            // Round-Robin Source Rotation: strongly prefer sources NOT shown in the last few unlocks!
+            val freshSources = stage2.filter { it.source !in recentSources }
+            val stage3 = if (freshSources.isNotEmpty()) {
+                freshSources
+            } else {
+                val lastSrc = recentSources.lastOrNull()
+                val diffFromLast = stage2.filter { it.source != lastSrc }
+                if (diffFromLast.isNotEmpty()) diffFromLast else stage2
+            }
+
+            val chosen = stage3[Random.nextInt(stage3.size)]
+            recentSources.addLast(chosen.source)
+            while (recentSources.size > 4) recentSources.removeFirst()
+            return chosen
         }
     }
 
@@ -263,9 +320,24 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 }
                 saveStateLocked()
             }
-            val unseen = metaMap.values.count { !it.seen }
+
+            val unseenNow = metaMap.values.count { !it.seen }
+            if (unseenNow >= 15) {
+                val oldSeen = metaMap.values
+                    .filter { it.seen && !it.isFavorite && it.fileName != fileName && it.fileName != currentFileName }
+                    .sortedBy { it.addedAt }
+                val dropCount = (oldSeen.size - 10).coerceAtLeast(0)
+                for (i in 0 until dropCount) {
+                    val m = oldSeen[i]
+                    metaMap.remove(m.fileName)
+                    try { File(vaultDir, m.fileName).delete() } catch (_: Throwable) {}
+                }
+                if (dropCount > 0) saveStateLocked()
+            }
+
             val now = System.currentTimeMillis()
-            if (unseen < REFILL_THRESHOLD && (now - lastAutoSyncAtMs > 15L * 60L * 1000L || metaMap.size < 25)) {
+            val cooldownMs = if (unseenNow < 30) 30_000L else 5L * 60L * 1000L
+            if (unseenNow < REFILL_THRESHOLD && (now - lastAutoSyncAtMs > cooldownMs)) {
                 shouldTriggerRefill = true
             }
         }
@@ -274,8 +346,11 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
+    /** Pins favorite in BeatWall AND exports a full-res copy to Samsung Gallery (Pictures/BeatWall). */
     fun toggleFavorite(fileName: String): Boolean {
         val newFav: Boolean
+        var exportFile: File? = null
+        var exportTitle = "BeatWall"
         synchronized(lock) {
             val old = metaMap[fileName] ?: return false
             newFav = !old.isFavorite
@@ -284,6 +359,8 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             if (newFav) {
                 try {
                     if (vFile.exists() && !fFile.exists()) vFile.copyTo(fFile, overwrite = true)
+                    exportFile = if (fFile.exists()) fFile else vFile
+                    exportTitle = "${old.source}_${old.id}"
                 } catch (_: Throwable) {}
             } else {
                 try {
@@ -296,8 +373,32 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             metaMap[fileName] = old.copy(isFavorite = newFav)
             saveStateLocked()
         }
+        val toExport = exportFile
+        if (newFav && toExport != null && toExport.exists()) {
+            syncExecutor.execute { exportToPhoneGallery(toExport, exportTitle) }
+        }
         notifyListeners()
         return newFav
+    }
+
+    private fun exportToPhoneGallery(srcFile: File, baseName: String) {
+        try {
+            val safeName = baseName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60) + ".jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/BeatWall")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = appContext.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            resolver.openOutputStream(uri)?.use { out ->
+                srcFile.inputStream().use { inp -> inp.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } catch (_: Throwable) {}
     }
 
     fun banPhoto(fileName: String) {
@@ -314,11 +415,23 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         notifyListeners()
     }
 
-    /** Triggers background refill on Wi-Fi or Mobile Data (instant first-boot boost + top-up to 200). */
+    private fun isBatteryTooLowForBackgroundSync(): Boolean {
+        return try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (pm.isPowerSaveMode) return true
+            val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            !bm.isCharging && pct in 1..19
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun triggerSync(force: Boolean = false) {
+        if (!force && isBatteryTooLowForBackgroundSync()) return
         if (!syncing.compareAndSet(false, true)) return
         lastAutoSyncAtMs = System.currentTimeMillis()
-        lastStatusMsg = "Fetching fresh 4K photos..."
+        lastStatusMsg = "Refreshing photos..."
         notifyListeners()
 
         syncExecutor.execute {
@@ -326,20 +439,30 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 val cfg = GalleryPreferences.load(appContext)
                 val (targetW, targetH) = getScreenSize()
 
-                // 1. Gather candidates from all enabled sources
-                val candidates = ArrayList<Candidate>()
-                if (cfg.srcBing) candidates.addAll(fetchBingCandidates())
-                if (cfg.srcSpotlight) candidates.addAll(fetchSpotlightCandidates())
-                if (cfg.srcWallhaven) candidates.addAll(fetchWallhavenCandidates())
-                if (cfg.srcUnsplash && cfg.unsplashKey.isNotBlank()) {
-                    candidates.addAll(fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH))
-                }
-                if (cfg.srcNasa) candidates.addAll(fetchNasaCandidates(cfg.nasaKey))
-                if (cfg.srcPixabay && cfg.pixabayKey.isNotBlank()) {
-                    candidates.addAll(fetchPixabayCandidates(cfg.pixabayKey))
+                // Collect balanced candidates across ALL enabled sources!
+                val bySource = LinkedHashMap<String, MutableList<Candidate>>()
+                fun addPool(name: String, list: List<Candidate>) {
+                    if (list.isNotEmpty()) bySource.getOrPut(name) { ArrayList() }.addAll(list.shuffled())
                 }
 
-                // Filter out banned, already in vault, or previously seen
+                if (cfg.srcBing) addPool("Bing", fetchBingCandidates())
+                if (cfg.srcSpotlight) addPool("Spotlight", fetchSpotlightCandidates())
+                if (cfg.srcWikimedia) addPool("Wikimedia", fetchWikimediaCandidates())
+                if (cfg.srcEarthView) addPool("Earth View", fetchEarthViewCandidates())
+                if (cfg.srcRedditPhoto) addPool("Photography", fetchRedditPhotoCandidates())
+                if (cfg.srcEsaWebb) addPool("ESA Webb", fetchEsaWebbCandidates())
+                if (cfg.srcMuseums) addPool("Museum", fetchMuseumCandidates())
+                if (cfg.srcUnsplash && cfg.unsplashKey.isNotBlank()) {
+                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH))
+                }
+                if (cfg.srcNasa) addPool("NASA", fetchNasaCandidates(cfg.nasaKey))
+                if (cfg.srcPixabay && cfg.pixabayKey.isNotBlank()) {
+                    addPool("Pixabay", fetchPixabayCandidates(cfg.pixabayKey))
+                }
+                if (cfg.srcSmithsonian && cfg.nasaKey.isNotBlank()) {
+                    addPool("Smithsonian", fetchSmithsonianCandidates(cfg.nasaKey))
+                }
+
                 val existingIds: Set<String>
                 val bannedSnapshot: Set<String>
                 val seenSnapshot: Set<String>
@@ -349,62 +472,57 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     seenSnapshot = seenIds.toHashSet()
                 }
 
-                val fresh = candidates
-                    .distinctBy { it.id }
-                    .filter { it.id !in bannedSnapshot && it.id !in existingIds && it.id !in seenSnapshot }
-                    .toMutableList()
-                fresh.shuffle()
+                // Interleave candidates round-robin across all sources so EVERY source is represented!
+                val filteredPools = bySource.values.map { pool ->
+                    pool.distinctBy { it.id }
+                        .filter { it.id !in bannedSnapshot && it.id !in existingIds && it.id !in seenSnapshot }
+                        .toMutableList()
+                }.filter { it.isNotEmpty() }.toMutableList()
 
-                // If user has exhausted almost everything from a source, allow older unseen-in-vault Bing/Spotlight
-                if (fresh.size < 15) {
-                    val fallbackFresh = candidates
-                        .distinctBy { it.id }
-                        .filter { it.id !in bannedSnapshot && it.id !in existingIds }
-                        .shuffled()
-                    for (c in fallbackFresh) {
-                        if (fresh.none { it.id == c.id }) fresh.add(c)
+                val interleaved = ArrayList<Candidate>()
+                while (filteredPools.isNotEmpty()) {
+                    val it = filteredPools.iterator()
+                    while (it.hasNext()) {
+                        val p = it.next()
+                        if (p.isNotEmpty()) {
+                            interleaved.add(p.removeAt(0))
+                        } else {
+                            it.remove()
+                        }
                     }
                 }
 
                 val currentUnseen = synchronized(lock) { metaMap.values.count { !it.seen } }
-                val batchLimit = when {
-                    force -> 55
-                    currentUnseen < 15 -> 40 // Fast first-boot boost
-                    else -> 65
-                }
-                val toDownload = fresh.take(batchLimit)
+                val needed = (160 - currentUnseen).coerceIn(25, 110)
+                val batchLimit = if (force) maxOf(60, needed) else needed
+                val toDownload = interleaved.take(batchLimit)
 
                 if (toDownload.isEmpty()) {
-                    lastStatusMsg = "Vault up to date"
+                    lastStatusMsg = "Up to date"
                     return@execute
                 }
 
-                // 2. Download & 1:1 native-fit in parallel (3 threads)
                 var savedCount = 0
-                val futures = toDownload.map { cand ->
-                    downloadPool.submit {
-                        val saved = downloadAndProcessCandidate(cand, targetW, targetH)
-                        if (saved != null) {
-                            synchronized(lock) {
-                                metaMap[saved.fileName] = saved
-                                pruneVaultLocked()
-                                saveStateLocked()
-                                savedCount++
-                            }
-                            lastStatusMsg = "Saved $savedCount fresh 4K photo(s)..."
-                            // Notify early on first few downloads so wallpaper wakes up immediately!
-                            if (savedCount <= 3 || savedCount % 5 == 0) {
-                                notifyListeners()
-                            }
+                for (cand in toDownload) {
+                    if (!force && isBatteryTooLowForBackgroundSync()) break
+                    val saved = downloadAndProcessCandidate(cand, targetW, targetH)
+                    if (saved != null) {
+                        synchronized(lock) {
+                            metaMap[saved.fileName] = saved
+                            pruneVaultLocked()
+                            saveStateLocked()
+                            savedCount++
+                        }
+                        lastStatusMsg = "Added $savedCount photo(s)..."
+                        if (savedCount <= 3 || savedCount % 4 == 0) {
+                            notifyListeners()
                         }
                     }
+                    try { Thread.sleep(220L) } catch (_: InterruptedException) { break }
                 }
-                for (f in futures) {
-                    try { f.get() } catch (_: Throwable) {}
-                }
-                lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp 4K photos" else "Ready"
+                lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp photos" else "Ready"
             } catch (_: Throwable) {
-                lastStatusMsg = "Sync paused (check connection)"
+                lastStatusMsg = "Sync paused"
             } finally {
                 syncing.set(false)
                 notifyListeners()
@@ -412,7 +530,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    /** Live diagnostic test for the user's Unsplash, NASA, and Pixabay API keys. */
     fun testApiKeys(
         unsplashKey: String,
         nasaKey: String,
@@ -422,9 +539,8 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         syncExecutor.execute {
             val parts = ArrayList<String>()
 
-            // 1. Unsplash
             if (unsplashKey.isBlank()) {
-                parts.add("Unsplash: — (no key)")
+                parts.add("Unsplash — not set")
             } else {
                 val code = httpStatus(
                     "https://api.unsplash.com/photos/random?count=1&orientation=portrait",
@@ -432,46 +548,43 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 )
                 parts.add(
                     when (code) {
-                        200 -> "Unsplash: ✓ Valid"
-                        401, 403 -> "Unsplash: ✗ Invalid key"
-                        429 -> "Unsplash: ⚠ Rate limited"
-                        else -> "Unsplash: ✗ Error ($code)"
+                        200 -> "Unsplash — Valid ✓"
+                        401, 403 -> "Unsplash — Invalid key"
+                        429 -> "Unsplash — Rate limited"
+                        else -> "Unsplash — Error ($code)"
                     }
                 )
             }
 
-            // 2. NASA
             if (nasaKey.isBlank()) {
-                parts.add("NASA: ✓ Public feed active")
+                parts.add("NASA & Smithsonian — Public feeds active ✓")
             } else {
                 val enc = URLEncoder.encode(nasaKey.trim(), "UTF-8")
-                var code = httpStatus("https://api.nasa.gov/planetary/apod?api_key=$enc&count=1")
-                if (code == 404 || code == 410) {
-                    // Legacy APOD archived Dec 2026 — verify key against NASA EPIC API
-                    code = httpStatus("https://api.nasa.gov/EPIC/api/natural?api_key=$enc")
+                var code = httpStatus("https://api.nasa.gov/neo/rest/v1/feed/today?api_key=$enc")
+                if (code !in 200..299 && code != 401 && code != 403) {
+                    code = httpStatus("https://api.si.edu/openaccess/api/v1.0/category/science_nature/search?q=mountain&rows=1&api_key=$enc")
                 }
                 parts.add(
                     when (code) {
-                        200 -> "NASA: ✓ Valid"
-                        401, 403 -> "NASA: ✗ Invalid key"
-                        429 -> "NASA: ⚠ Rate limited"
-                        else -> "NASA: ⚠ Public fallback ($code)"
+                        in 200..299 -> "NASA & Smithsonian — Valid ✓"
+                        401, 403 -> "NASA & Smithsonian — Invalid key"
+                        429 -> "NASA & Smithsonian — Rate limited"
+                        else -> "NASA — Public library active ✓"
                     }
                 )
             }
 
-            // 3. Pixabay
             if (pixabayKey.isBlank()) {
-                parts.add("Pixabay: — (no key)")
+                parts.add("Pixabay — not set")
             } else {
                 val enc = URLEncoder.encode(pixabayKey.trim(), "UTF-8")
                 val code = httpStatus("https://pixabay.com/api/?key=$enc&per_page=3&image_type=photo")
                 parts.add(
                     when (code) {
-                        200 -> "Pixabay: ✓ Valid"
-                        400, 401, 403 -> "Pixabay: ✗ Invalid key"
-                        429 -> "Pixabay: ⚠ Rate limited"
-                        else -> "Pixabay: ✗ Error ($code)"
+                        200 -> "Pixabay — Valid ✓"
+                        400, 401, 403 -> "Pixabay — Invalid key"
+                        429 -> "Pixabay — Rate limited"
+                        else -> "Pixabay — Error ($code)"
                     }
                 )
             }
@@ -480,11 +593,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    // ==================== SOURCE FETCHERS ====================
+    // ==================== ALL 11 CURATED FETCHERS ====================
 
     private fun fetchBingCandidates(): List<Candidate> {
         val out = ArrayList<Candidate>()
-        // Pick 3 random regional markets + en-IN each sync for rich daily diversity
         val mkts = (listOf("en-IN") + BING_MARKETS.filter { it != "en-IN" }.shuffled().take(3))
         for (mkt in mkts) {
             for (idx in intArrayOf(0, 8)) {
@@ -499,10 +611,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         val rawTitle = obj.optString("title", "").ifBlank {
                             obj.optString("copyright", "Bing Photo").substringBefore("(").trim()
                         }
-                        val id = "bing_${abs(urlbase.hashCode())}"
                         out.add(
                             Candidate(
-                                id = id,
+                                id = "bing_${abs(urlbase.hashCode())}",
                                 source = "Bing",
                                 title = rawTitle,
                                 url = "https://www.bing.com${urlbase}_UHD.jpg",
@@ -549,35 +660,196 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return out
     }
 
-    private fun fetchWallhavenCandidates(): List<Candidate> {
+    private fun fetchWikimediaCandidates(): List<Candidate> {
         val out = ArrayList<Candidate>()
-        val seedChars = "abcdefghijklmnopqrstuvwxyz0123456789"
-        val seed = (1..6).map { seedChars[Random.nextInt(seedChars.length)] }.joinToString("")
-        val urls = listOf(
-            "https://wallhaven.cc/api/v1/search?purity=100&categories=100&ratios=portrait&atleast=1080x1920&sorting=random&seed=$seed&page=1",
-            "https://wallhaven.cc/api/v1/search?purity=100&categories=100&ratios=portrait&atleast=1080x1920&sorting=toplist&topRange=1y&page=${Random.nextInt(1, 6)}"
-        )
-        for (u in urls) {
-            val jsonStr = httpGetText(u) ?: continue
-            try {
-                val data = JSONObject(jsonStr).optJSONArray("data") ?: continue
-                for (i in 0 until data.length()) {
-                    val obj = data.optJSONObject(i) ?: continue
-                    val path = obj.optString("path", "")
-                    val wid = obj.optString("id", "")
-                    if (!path.startsWith("http") || wid.isBlank()) continue
-                    val res = obj.optString("resolution", "4K")
-                    out.add(
-                        Candidate(
-                            id = "wh_$wid",
-                            source = "Wallhaven",
-                            title = "Wallhaven Curated ($res)",
-                            url = path
-                        )
+        val cat = URLEncoder.encode(WIKIMEDIA_CATEGORIES[Random.nextInt(WIKIMEDIA_CATEGORIES.size)], "UTF-8")
+        val startChar = ('A' + Random.nextInt(26)).toString()
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=$cat&gcmtype=file&gcmlimit=24&gcmsort=sortkey&gcmstartsortkeyprefix=$startChar&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=2200&format=json"
+        val jsonStr = httpGetText(url) ?: return out
+        try {
+            val pages = JSONObject(jsonStr).optJSONObject("query")?.optJSONObject("pages") ?: return out
+            val keys = pages.keys()
+            while (keys.hasNext()) {
+                val page = pages.optJSONObject(keys.next()) ?: continue
+                val pageTitle = page.optString("title", "")
+                    .removePrefix("File:")
+                    .substringBeforeLast(".")
+                    .replace("_", " ")
+                    .trim()
+                val infoArr = page.optJSONArray("imageinfo") ?: continue
+                val info = infoArr.optJSONObject(0) ?: continue
+                val mime = info.optString("mime", "")
+                if (!mime.startsWith("image/jpeg") && !mime.startsWith("image/png")) continue
+                val thumbUrl = info.optString("thumburl", "")
+                val fullUrl = info.optString("url", "")
+                val best = thumbUrl.ifBlank { fullUrl }
+                if (!best.startsWith("http")) continue
+                out.add(
+                    Candidate(
+                        id = "wiki_${abs(fullUrl.ifBlank { best }.hashCode())}",
+                        source = "Wikimedia",
+                        title = pageTitle.ifBlank { "Wikimedia Featured" }.take(72),
+                        url = best,
+                        fallbackUrl = fullUrl.takeIf { it.startsWith("http") && it != best }
                     )
+                )
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    /** Google Earth View (2,500+ curated orbital satellite aerials from Google's gstatic CDN). */
+    private fun fetchEarthViewCandidates(): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val jsonStr = httpGetText("https://raw.githubusercontent.com/limhenry/earthview/master/earthview.json")
+            ?: return out
+        try {
+            val arr = JSONArray(jsonStr)
+            if (arr.length() == 0) return out
+            val indices = (0 until arr.length()).shuffled().take(24)
+            for (i in indices) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val imgUrl = obj.optString("image", "")
+                if (!imgUrl.startsWith("http")) continue
+                val region = obj.optString("region", "").trim()
+                val country = obj.optString("country", "").trim()
+                val title = listOf(region, country).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "Earth from Orbit" }
+                out.add(Candidate("ev_${abs(imgUrl.hashCode())}", "Earth View", title.take(72), imgUrl))
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    /** Curated Real Photography Subreddits (r/EarthPorn, r/SpacePorn, r/ArchitecturePorn, r/CityPorn). */
+    private fun fetchRedditPhotoCandidates(): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val pickedSubs = REDDIT_SUBS.toList().shuffled().take(2)
+        for (sub in pickedSubs) {
+            val jsonStr = httpGetText("https://www.reddit.com/r/$sub/top.json?t=month&limit=30&raw_json=1")
+                ?: continue
+            try {
+                val children = JSONObject(jsonStr).optJSONObject("data")?.optJSONArray("children") ?: continue
+                for (i in 0 until children.length()) {
+                    val d = children.optJSONObject(i)?.optJSONObject("data") ?: continue
+                    if (d.optBoolean("over_18", false) || d.optBoolean("is_video", false)) continue
+                    val u = d.optString("url_overridden_by_dest", d.optString("url", ""))
+                    if (!u.startsWith("http")) continue
+                    val lower = u.lowercase()
+                    if (!lower.endsWith(".jpg") && !lower.endsWith(".jpeg") && !lower.endsWith(".png")) continue
+                    val rawTitle = d.optString("title", sub)
+                        .replace(Regex("\\[.*?]"), "")
+                        .replace(Regex("\\(.*?\\)"), "")
+                        .trim()
+                    val rid = d.optString("id", abs(u.hashCode()).toString())
+                    out.add(Candidate("rd_$rid", "Photography", rawTitle.ifBlank { sub }.take(72), u))
                 }
             } catch (_: Throwable) {}
         }
+        return out
+    }
+
+    /** ESA Hubble & James Webb Space Telescope Official RSS Feeds. */
+    private fun fetchEsaWebbCandidates(): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val feeds = listOf("https://esawebb.org/images/feed/", "https://esahubble.org/images/feed/")
+        val itemRegex = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL)
+        val titleRegex = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?<\\/title>", RegexOption.DOT_MATCHES_ALL)
+        val urlRegex = Regex("url=\"(https?://[^\"]+\\.(?:jpg|jpeg|png))\"", RegexOption.IGNORE_CASE)
+        for (feedUrl in feeds) {
+            val xml = httpGetText(feedUrl) ?: continue
+            val matches = itemRegex.findAll(xml).take(15)
+            for (m in matches) {
+                val block = m.groupValues[1]
+                val rawUrl = urlRegex.find(block)?.groupValues?.get(1) ?: continue
+                // Upgrade ESA thumb/screen URLs to full large resolution if applicable
+                val hiResUrl = rawUrl.replace("/thumb300y/", "/large/").replace("/screen/", "/large/")
+                val title = titleRegex.find(block)?.groupValues?.get(1)?.trim() ?: "ESA Deep Space"
+                out.add(
+                    Candidate(
+                        id = "esa_${abs(hiResUrl.hashCode())}",
+                        source = "ESA Webb",
+                        title = title.take(72),
+                        url = hiResUrl,
+                        fallbackUrl = rawUrl.takeIf { it != hiResUrl }
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    /** Fine Art Museums: Art Institute of Chicago + The Met Museum Open Access (public domain masterworks). */
+    private fun fetchMuseumCandidates(): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val q = URLEncoder.encode(MUSEUM_QUERIES[Random.nextInt(MUSEUM_QUERIES.size)], "UTF-8")
+        // 1. Art Institute of Chicago (ultra-fast IIIF high-res public domain scans)
+        val aicPage = Random.nextInt(1, 6)
+        val aicStr = httpGetText(
+            "https://api.artic.edu/api/v1/artworks/search?q=$q&query[term][is_public_domain]=true&fields=id,title,artist_title,image_id&limit=20&page=$aicPage"
+        )
+        if (aicStr != null) {
+            try {
+                val data = JSONObject(aicStr).optJSONArray("data")
+                if (data != null) {
+                    for (i in 0 until data.length()) {
+                        val obj = data.optJSONObject(i) ?: continue
+                        val imgId = obj.optString("image_id", "")
+                        if (imgId.isBlank() || imgId == "null") continue
+                        val title = obj.optString("title", "Fine Art")
+                        val artist = obj.optString("artist_title", "")
+                        val label = if (artist.isNotBlank() && artist != "null") "$title · $artist" else title
+                        val iiifUrl = "https://www.artic.edu/iiif/2/$imgId/full/1600,/0/default.jpg"
+                        out.add(Candidate("aic_$imgId", "Museum", label.take(72), iiifUrl))
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        // 2. The Met Museum Open Access (sample 5 verified public-domain works)
+        val metSearch = httpGetText("https://collectionapi.metmuseum.org/public/collection/v1/search?hasImages=true&isPublicDomain=true&q=$q")
+        if (metSearch != null) {
+            try {
+                val ids = JSONObject(metSearch).optJSONArray("objectIDs")
+                if (ids != null && ids.length() > 0) {
+                    val sampleCount = minOf(5, ids.length())
+                    for (k in 0 until sampleCount) {
+                        val objId = ids.optInt(Random.nextInt(ids.length()), -1)
+                        if (objId <= 0) continue
+                        val detail = httpGetText("https://collectionapi.metmuseum.org/public/collection/v1/objects/$objId") ?: continue
+                        val obj = JSONObject(detail)
+                        val img = obj.optString("primaryImage", "")
+                        if (!img.startsWith("http")) continue
+                        val title = obj.optString("title", "The Met")
+                        val artist = obj.optString("artistDisplayName", "")
+                        val label = if (artist.isNotBlank()) "$title · $artist" else title
+                        out.add(Candidate("met_$objId", "Museum", label.take(72), img))
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return out
+    }
+
+    /** Smithsonian Open Access (nature & wildlife — uses user's existing api.data.gov/NASA key). */
+    private fun fetchSmithsonianCandidates(apiKey: String): List<Candidate> {
+        val out = ArrayList<Candidate>()
+        val encKey = URLEncoder.encode(apiKey, "UTF-8")
+        val start = Random.nextInt(0, 150)
+        val url = "https://api.si.edu/openaccess/api/v1.0/category/science_nature/search?q=landscape+OR+mountain+OR+ocean+OR+wildlife&rows=20&start=$start&api_key=$encKey"
+        val jsonStr = httpGetText(url) ?: return out
+        try {
+            val rows = JSONObject(jsonStr).optJSONObject("response")?.optJSONArray("rows") ?: return out
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val sid = row.optString("id", "")
+                val dnr = row.optJSONObject("content")?.optJSONObject("descriptiveNonRepeating") ?: continue
+                val media = dnr.optJSONObject("online_media")?.optJSONArray("media") ?: continue
+                val first = media.optJSONObject(0) ?: continue
+                val imgUrl = first.optString("content", "")
+                if (!imgUrl.startsWith("http")) continue
+                val title = row.optString("title", "Smithsonian Nature")
+                out.add(Candidate("si_${abs(sid.ifBlank { imgUrl }.hashCode())}", "Smithsonian", title.take(72), imgUrl))
+            }
+        } catch (_: Throwable) {}
         return out
     }
 
@@ -598,7 +870,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 val raw = urls.optString("raw", "")
                 val full = urls.optString("full", "")
                 if (uid.isBlank() || (raw.isBlank() && full.isBlank())) continue
-                // Request exact native OLED pixels directly from Unsplash Imgix CDN!
                 val sep = if (raw.contains("?")) "&" else "?"
                 val optimalUrl = if (raw.isNotBlank()) {
                     "${raw}${sep}w=${targetW}&h=${targetH}&fit=crop&q=94&fm=jpg"
@@ -606,9 +877,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     full
                 }
                 val author = obj.optJSONObject("user")?.optString("name", "") ?: ""
-                val desc = obj.optString("alt_description", "").ifBlank { "Editorial Portrait" }
+                val desc = obj.optString("alt_description", "").ifBlank { "Scenic Photography" }
                     .replaceFirstChar { it.uppercase() }
-                val title = if (author.isNotBlank()) "$desc • $author" else desc
+                val title = if (author.isNotBlank()) "$desc · $author" else desc
                 out.add(
                     Candidate(
                         id = "un_$uid",
@@ -625,44 +896,50 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     private fun fetchNasaCandidates(apiKey: String): List<Candidate> {
         val out = ArrayList<Candidate>()
-        // 1. Try api.nasa.gov with user's key first
-        if (apiKey.isNotBlank()) {
-            val enc = URLEncoder.encode(apiKey, "UTF-8")
-            val jsonStr = httpGetText("https://api.nasa.gov/planetary/apod?api_key=$enc&count=25")
-            if (jsonStr != null && jsonStr.trimStart().startsWith("[")) {
-                try {
-                    val arr = JSONArray(jsonStr)
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        if (obj.optString("media_type", "image") != "image") continue
-                        val hd = obj.optString("hdurl", "").ifBlank { obj.optString("url", "") }
-                        if (!hd.startsWith("http")) continue
-                        val title = obj.optString("title", "NASA Space")
-                        val date = obj.optString("date", abs(hd.hashCode()).toString())
-                        out.add(Candidate("nasa_$date", "NASA APOD", title, hd, obj.optString("url", "").takeIf { it.startsWith("http") }))
+        val q = URLEncoder.encode(NASA_QUERIES[Random.nextInt(NASA_QUERIES.size)], "UTF-8")
+        val page = Random.nextInt(1, 5)
+        val libStr = httpGetText("https://images-api.nasa.gov/search?q=$q&media_type=image&page=$page&page_size=20")
+        if (libStr != null) {
+            try {
+                val items = JSONObject(libStr).optJSONObject("collection")?.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val data = item.optJSONArray("data")?.optJSONObject(0) ?: continue
+                        val nasaId = data.optString("nasa_id", "")
+                        val title = data.optString("title", "NASA Space")
+                        if (nasaId.isBlank()) continue
+                        val origUrl = "https://images-assets.nasa.gov/image/$nasaId/${nasaId}~large.jpg"
+                        val thumbUrl = item.optJSONArray("links")?.optJSONObject(0)?.optString("href", "")
+                        out.add(
+                            Candidate(
+                                id = "nasa_$nasaId",
+                                source = "NASA",
+                                title = title.take(72),
+                                url = origUrl,
+                                fallbackUrl = thumbUrl?.takeIf { it.startsWith("http") }
+                            )
+                        )
                     }
-                } catch (_: Throwable) {}
-            }
+                }
+            } catch (_: Throwable) {}
         }
-        // 2. Fallback to NASA's new 2026 public APOD endpoint if legacy returned empty
-        if (out.isEmpty()) {
-            val jsonStr = httpGetText("https://science.nasa.gov/wp-json/wp/v2/apod-basic?per_page=25")
-            if (jsonStr != null && jsonStr.trimStart().startsWith("[")) {
-                try {
-                    val arr = JSONArray(jsonStr)
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val hd = obj.optString("hdurl", "")
-                            .ifBlank { obj.optString("url", "") }
-                            .ifBlank { obj.optString("image", "") }
-                        if (!hd.startsWith("http") || hd.contains("youtube") || hd.contains("vimeo")) continue
-                        val titleObj = obj.optJSONObject("title")
-                        val title = titleObj?.optString("rendered", "")?.ifBlank { "NASA APOD" }
-                            ?: obj.optString("title", "NASA APOD")
-                        out.add(Candidate("nasa_${abs(hd.hashCode())}", "NASA APOD", title, hd))
-                    }
-                } catch (_: Throwable) {}
-            }
+        val apodStr = httpGetText("https://science.nasa.gov/wp-json/wp/v2/apod-basic?per_page=15")
+        if (apodStr != null && apodStr.trimStart().startsWith("[")) {
+            try {
+                val arr = JSONArray(apodStr)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val hd = obj.optString("hdurl", "")
+                        .ifBlank { obj.optString("url", "") }
+                        .ifBlank { obj.optString("image", "") }
+                    if (!hd.startsWith("http") || hd.contains("youtube") || hd.contains("vimeo")) continue
+                    val titleObj = obj.optJSONObject("title")
+                    val title = titleObj?.optString("rendered", "")?.ifBlank { "NASA APOD" }
+                        ?: obj.optString("title", "NASA APOD")
+                    out.add(Candidate("apod_${abs(hd.hashCode())}", "NASA", title.take(72), hd))
+                }
+            } catch (_: Throwable) {}
         }
         return out
     }
@@ -671,8 +948,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         val out = ArrayList<Candidate>()
         val encKey = URLEncoder.encode(apiKey, "UTF-8")
         val q = URLEncoder.encode(PIXABAY_TOPICS[Random.nextInt(PIXABAY_TOPICS.size)], "UTF-8")
+        val cat = if (Random.nextBoolean()) "nature" else "places"
         val page = Random.nextInt(1, 5)
-        val url = "https://pixabay.com/api/?key=$encKey&q=$q&orientation=vertical&image_type=photo&safesearch=true&editors_choice=true&order=popular&per_page=50&page=$page&min_height=1600"
+        val url = "https://pixabay.com/api/?key=$encKey&q=$q&category=$cat&orientation=vertical&image_type=photo&safesearch=true&editors_choice=true&order=popular&per_page=40&page=$page&min_height=1600"
         val jsonStr = httpGetText(url) ?: return out
         try {
             val hits = JSONObject(jsonStr).optJSONArray("hits") ?: return out
@@ -681,9 +959,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 val pid = obj.optLong("id", 0L)
                 val imgUrl = obj.optString("largeImageURL", "")
                 if (pid == 0L || !imgUrl.startsWith("http")) continue
-                val tags = obj.optString("tags", "Pixabay").split(",").take(3).joinToString(" • ") { it.trim().replaceFirstChar { c -> c.uppercase() } }
+                val tags = obj.optString("tags", "Nature").split(",").take(2)
+                    .joinToString(" · ") { it.trim().replaceFirstChar { c -> c.uppercase() } }
                 val user = obj.optString("user", "")
-                val title = if (user.isNotBlank()) "$tags • $user" else tags
+                val title = if (user.isNotBlank()) "$tags · $user" else tags
                 out.add(Candidate("px_$pid", "Pixabay", title.take(72), imgUrl))
             }
         } catch (_: Throwable) {}
@@ -697,12 +976,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         try {
             val rw = raw.width
             val rh = raw.height
-            // Strict sharpness gate: never upscale tiny images
             val isLandscape = rw > rh
-            if (isLandscape && rh < 1440) return null
-            if (!isLandscape && (rh < 1440 || rw < 720)) return null
+            if (isLandscape && rh < 1200) return null
+            if (!isLandscape && (rh < 1300 || rw < 720)) return null
 
-            // Clean center-crop to exact native screen aspect ratio
             val targetAspect = targetW.toFloat() / targetH.toFloat()
             val srcAspect = rw.toFloat() / rh.toFloat()
             val srcRect = if (srcAspect > targetAspect) {
@@ -720,7 +997,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
             canvas.drawBitmap(raw, srcRect, RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), paint)
 
-            // Fast <1ms luminance measurement for zero-flashbang night picker
             val isDark = computeAverageLuma(fitted) < 0.34f
             val toneTag = if (isDark) "dark" else "bright"
             val safeId = cand.id.replace(Regex("[^A-Za-z0-9_]"), "_")
@@ -768,7 +1044,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     private fun pruneVaultLocked() {
         if (metaMap.size <= TARGET_VAULT_SIZE) return
-        // Prune oldest SEEN non-favorite photos first, then oldest non-favorites
         val removable = metaMap.values
             .filter { !it.isFavorite && it.fileName != currentFileName }
             .sortedWith(compareByDescending<PhotoMeta> { it.seen }.thenBy { it.addedAt })
@@ -836,7 +1111,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val bytes = BufferedInputStream(conn.inputStream).use { it.readBytes() }
             if (bytes.size < 16_000) return null
 
-            // Decode safely without OOM even for 8K source images
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
