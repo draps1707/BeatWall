@@ -3,7 +3,7 @@ package com.beatwall.lyrics
 import android.content.Context
 
 enum class WallpaperMode(val id: Int, val title: String) {
-    AURA(0, "Luminous Aura"),
+    AURA(0, "4K Gallery"),
     BIOMES(1, "Living Biomes");
 
     companion object {

@@ -1,4 +1,4 @@
-name: Build BeatWall v18.2 APK
+name: Build BeatWall v19.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v18.2)
+      - name: Build Signed Release APK (v19.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v18.2.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v19.0.apk
 
-      - name: Upload BeatWall v18.2 Release APK Artifact
+      - name: Upload BeatWall v19.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v18.2-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v18.2.apk"
+          name: BeatWall-v19.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v19.0.apk"
 
-      - name: Publish GitHub Release v18.2
+      - name: Publish GitHub Release v19.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v18.2
-          name: BeatWall v18.2
-          body: "BeatWall v18.2 — Living Aura Zero-Clip & Silk Transitions: exact rotated bounding-box scaling (zero corner clipping), pure single-layer jewel colors (zero brown muddying), persistent phase-handoff + ready-gated native-fps crossfades (zero switch jerk), 4-slot LRU cache, and 1:1 color-diverse queue."
-          files: "**/app/build/outputs/apk/release/BeatWall-v18.2.apk"
+          tag_name: v19.0
+          name: BeatWall v19.0
+          body: "BeatWall v19.0 — Infinite 4K/8K Gallery: replaces Living Aura with razor-sharp 1:1 OLED photography on both Lock & Home, instant screen-off pre-swap for 150+ daily unlocks, 0-fps idle battery, 200-photo rolling vault across 6 sources (Bing UHD, Windows Spotlight, Wallhaven, Unsplash, NASA APOD, Pixabay), Night Dark-Photo picker, Favorite/Ban/Next controls, and private in-app API key tester."
+          files: "**/app/build/outputs/apk/release/BeatWall-v19.0.apk"
           fail_on_unmatched_files: false

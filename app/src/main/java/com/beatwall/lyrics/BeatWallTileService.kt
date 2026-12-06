@@ -39,7 +39,7 @@ class BeatWallTileService : TileService() {
         val cfg = AuraPreferences.load(applicationContext)
         tile.label = "BeatWall"
         tile.subtitle = if (cfg.mode == WallpaperMode.AURA) {
-            "Luminous Aura"
+            "4K Gallery"
         } else {
             val biomes = WorldBiome.values()
             val saved = LocationStore.getPreviewDayOfYear(applicationContext)

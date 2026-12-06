@@ -191,7 +191,7 @@
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:text="Luminous Aura"
+                    android:text="4K Gallery"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -208,14 +208,268 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- ==================== SECTION 1: LUMINOUS AURA (100% AUTOMATED) ==================== -->
+        <!-- ==================== SECTION 1: INFINITE 4K GALLERY ==================== -->
         <LinearLayout
             android:id="@+id/sectionAura"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- Current Wallpaper Live Card -->
             <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                app:cardBackgroundColor="#11131C"
+                app:cardCornerRadius="20dp"
+                app:strokeColor="#1E293B"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:id="@+id/txtGalleryStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="● Infinite 4K Gallery • Syncing..."
+                        android:textColor="#38BDF8"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:id="@+id/imgCurrentWallpaper"
+                            android:layout_width="76dp"
+                            android:layout_height="128dp"
+                            android:background="#0B1120"
+                            android:contentDescription="Current 4K Wallpaper"
+                            android:scaleType="centerCrop" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/txtWallpaperSource"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="INFINITE 4K VAULT"
+                                android:textColor="#38BDF8"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/txtWallpaperTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:ellipsize="end"
+                                android:maxLines="3"
+                                android:text="Downloading your first crisp 4K/8K photos..."
+                                android:textColor="#F8FAFC"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:text="Fresh 4K photo on every unlock • 0-fps idle battery"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnFavPhoto"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:text="♡ Fav"
+                            android:textAllCaps="false"
+                            android:textColor="#F8FAFC"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+
+                        <Button
+                            android:id="@+id/btnBanPhoto"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:text="✕ Ban"
+                            android:textAllCaps="false"
+                            android:textColor="#FCA5A5"
+                            app:backgroundTint="#1E293B"
+                            app:cornerRadius="12dp" />
+
+                        <Button
+                            android:id="@+id/btnNextPhoto"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="↻ Next"
+                            android:textAllCaps="false"
+                            android:textColor="#04060A"
+                            app:backgroundTint="#38BDF8"
+                            app:cornerRadius="12dp" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnSyncGallery"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Sync Fresh 4K Photos Now (Wi-Fi &amp; Mobile Data)"
+                        android:textAllCaps="false"
+                        android:textColor="#E0F2FE"
+                        app:cornerRadius="12dp"
+                        app:strokeColor="#334155" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- 6 Sources & Night Picker Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                app:cardBackgroundColor="#11131C"
+                app:cardCornerRadius="20dp"
+                app:strokeColor="#1E293B"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Photo Sources (200-Photo Rolling Vault)"
+                        android:textColor="#F8FAFC"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/chkSrcBing"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Bing UHD"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+
+                        <CheckBox
+                            android:id="@+id/chkSrcSpotlight"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Spotlight"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/chkSrcWallhaven"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Wallhaven"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+
+                        <CheckBox
+                            android:id="@+id/chkSrcNasa"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="NASA APOD"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/chkSrcUnsplash"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Unsplash"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+
+                        <CheckBox
+                            android:id="@+id/chkSrcPixabay"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="Pixabay"
+                            android:textColor="#CBD5E1"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <CheckBox
+                        android:id="@+id/chkNightDark"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:checked="true"
+                        android:text="Night Dark-Photo Picker (10 PM – 6 AM)"
+                        android:textColor="#93C5FD"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Collapsible Private API Keys Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardApiKeys"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="20dp"
@@ -231,43 +485,102 @@
                     android:padding="18dp">
 
                     <TextView
-                        android:id="@+id/txtAuraStatus"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/txtApiKeysHeader"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="● 24 Painterly + 0 Music Echoes + 0 Photos • Living Aura Ready"
-                        android:textColor="#38BDF8"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="Living Aura"
+                        android:text="Private API Keys (Unsplash • NASA • Pixabay) ▾"
                         android:textColor="#F8FAFC"
-                        android:textSize="18sp"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
-                    <TextView
+                    <LinearLayout
+                        android:id="@+id/boxApiKeysBody"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:lineSpacingExtra="3dp"
-                        android:text="Always-fresh liquid color backdrops powered by 24 handcrafted painterly moods, your Living Music Memory (auto-saved from songs you play), and optional gallery photos—zero heavy shaders, ice-cold battery."
-                        android:textColor="#94A3B8"
-                        android:textSize="13sp" />
+                        android:layout_marginTop="12dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
 
-                    <Button
-                        android:id="@+id/btnAddAuraPhotos"
-                        style="@style/Widget.Material3.Button.TonalButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:text="Add Photos to Aura"
-                        android:textAllCaps="false"
-                        android:textColor="#E0F2FE"
-                        app:backgroundTint="#1E293B"
-                        app:cornerRadius="12dp" />
+                        <EditText
+                            android:id="@+id/edtUnsplashKey"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:backgroundTint="#334155"
+                            android:hint="Unsplash Access Key"
+                            android:inputType="textPassword"
+                            android:singleLine="true"
+                            android:textColor="#F8FAFC"
+                            android:textColorHint="#64748B"
+                            android:textSize="13sp" />
+
+                        <EditText
+                            android:id="@+id/edtNasaKey"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:backgroundTint="#334155"
+                            android:hint="NASA API Key"
+                            android:inputType="textPassword"
+                            android:singleLine="true"
+                            android:textColor="#F8FAFC"
+                            android:textColorHint="#64748B"
+                            android:textSize="13sp" />
+
+                        <EditText
+                            android:id="@+id/edtPixabayKey"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:backgroundTint="#334155"
+                            android:hint="Pixabay API Key"
+                            android:inputType="textPassword"
+                            android:singleLine="true"
+                            android:textColor="#F8FAFC"
+                            android:textColorHint="#64748B"
+                            android:textSize="13sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnSaveKeys"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:text="Save Keys"
+                                android:textAllCaps="false"
+                                android:textColor="#04060A"
+                                app:backgroundTint="#38BDF8"
+                                app:cornerRadius="12dp" />
+
+                            <Button
+                                android:id="@+id/btnTestKeys"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Test Keys"
+                                android:textAllCaps="false"
+                                android:textColor="#E0F2FE"
+                                app:cornerRadius="12dp"
+                                app:strokeColor="#38BDF8" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/txtKeyTestResult"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:lineSpacingExtra="3dp"
+                            android:text="Stored privately on your phone only (never uploaded)."
+                            android:textColor="#94A3B8"
+                            android:textSize="12sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

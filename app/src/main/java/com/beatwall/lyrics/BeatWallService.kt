@@ -70,7 +70,13 @@ class BeatWallService : WallpaperService() {
         private val tracker = MediaSessionTracker.getInstance(applicationContext)
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
-        private val auraEngine = LuminousAuraEngine(applicationContext)
+        private val auraEngine = InfiniteGalleryEngine(applicationContext) {
+            postRender {
+                if (visible && surfaceReady && powerManager.isInteractive) {
+                    updateLoopState()
+                }
+            }
+        }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f
@@ -239,6 +245,9 @@ class BeatWallService : WallpaperService() {
                     val prevMode = auraConfig.mode
                     auraConfig = AuraPreferences.load(applicationContext)
                     updateTiltSensor()
+                    if (key == AuraPreferences.KEY_AURA_SHUFFLE_SEED && auraConfig.mode == WallpaperMode.AURA) {
+                        auraEngine.advanceImmediately()
+                    }
                     if (prevMode != auraConfig.mode || key == AuraPreferences.KEY_AURA_PINNED_PALETTE || key == AuraPreferences.KEY_AURA_SHUFFLE_SEED) {
                         mainHandler.removeCallbacks(deferredColorsRunnable)
                         mainHandler.postDelayed(deferredColorsRunnable, 900L)
@@ -501,6 +510,9 @@ class BeatWallService : WallpaperService() {
                 postRender {
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_OFF -> {
+                            if (auraConfig.mode == WallpaperMode.AURA && activeState == null) {
+                                auraEngine.advanceOnScreenOff()
+                            }
                             stopLoop()
                             return@postRender
                         }
@@ -558,6 +570,7 @@ class BeatWallService : WallpaperService() {
             } catch (_: Exception) {
             }
             tracker.removeListener(this)
+            auraEngine.release()
             artProcessor.releaseCircadian()
             try {
                 unregisterReceiver(systemReceiver)
@@ -687,10 +700,8 @@ class BeatWallService : WallpaperService() {
                 this.visible = visible
                 if (visible && powerManager.isInteractive) {
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
-                    if (hiddenMs > 5_000L && activeState == null &&
-                        auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
-                    ) {
-                        auraEngine.nudgeFreshOnUnlock()
+                    if (activeState == null && auraConfig.mode == WallpaperMode.AURA) {
+                        auraEngine.ensurePhotosLoaded()
                     }
                     // Pillar 4: Defer sky/astronomy & session refreshes 450ms (strictly AFTER One UI's unlock/app-close animation!)
                     if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
@@ -894,6 +905,8 @@ class BeatWallService : WallpaperService() {
             if (isLowBattery) return false
             val st = activeState
             if (st != null && !st.isPlaying) return false
+            // 0-FPS idle battery for sharp 4K Gallery (only animates during 0.45s manual dissolve or music!)
+            if (isAuraIdle) return false
             return true
         }
 
