@@ -47,6 +47,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
     private lateinit var btnModeBiomes: Button
     private lateinit var sectionAura: View
     private lateinit var sectionBiomes: View
+    private lateinit var txtAuraStatus: TextView
+    private lateinit var btnAddAuraPhotos: Button
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -65,6 +67,23 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
             detectCoarseLocation()
         } else {
             Toast.makeText(this, "Location permission denied; using saved city", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val auraPhotoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        btnAddAuraPhotos.isEnabled = false
+        btnAddAuraPhotos.text = "Importing ${uris.size} photo(s)..."
+        AuraCanvasVault.getInstance(applicationContext).importFromUris(uris) { imported ->
+            runOnUiThread {
+                btnAddAuraPhotos.isEnabled = true
+                btnAddAuraPhotos.text = "Add Photos to Aura"
+                refreshAuraStatus()
+                val msg = if (imported > 0) "Added $imported photo(s) to Living Aura" else "Could not import selected photo(s)"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -92,6 +111,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeBiomes = findViewById(R.id.btnModeBiomes)
         sectionAura = findViewById(R.id.sectionAura)
         sectionBiomes = findViewById(R.id.sectionBiomes)
+        txtAuraStatus = findViewById(R.id.txtAuraStatus)
+        btnAddAuraPhotos = findViewById(R.id.btnAddAuraPhotos)
 
         // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
         cleanupLegacyCosmicData()
@@ -129,6 +150,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeBiomes.setOnClickListener {
             AuraPreferences.setWallpaperMode(this, WallpaperMode.BIOMES)
             updateModeUi()
+        }
+
+        btnAddAuraPhotos.setOnClickListener {
+            auraPhotoPickerLauncher.launch("image/*")
         }
 
         // Living Biomes & Sky controls
@@ -231,6 +256,12 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener {
         btnModeAura.setTextColor(if (isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
         btnModeBiomes.setBackgroundColor(if (!isAura) 0xFF38BDF8.toInt() else Color.TRANSPARENT)
         btnModeBiomes.setTextColor(if (!isAura) 0xFF04060A.toInt() else 0xFFCBD5E1.toInt())
+        refreshAuraStatus()
+    }
+
+    private fun refreshAuraStatus() {
+        val (p, m, u) = AuraCanvasVault.getInstance(applicationContext).counts()
+        txtAuraStatus.text = "● $p Painterly + $m Music Echoes + $u Photos • Living Aura Ready"
     }
 
     private fun cleanupLegacyCosmicData() {

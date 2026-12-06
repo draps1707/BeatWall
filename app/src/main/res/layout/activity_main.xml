@@ -231,9 +231,10 @@
                     android:padding="18dp">
 
                     <TextView
+                        android:id="@+id/txtAuraStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="● Fully Automated"
+                        android:text="● 24 Painterly + 0 Music Echoes + 0 Photos • Living Aura Ready"
                         android:textColor="#38BDF8"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -242,7 +243,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="Luminous Aura 8K"
+                        android:text="Living Aura"
                         android:textColor="#F8FAFC"
                         android:textSize="18sp"
                         android:textStyle="bold" />
@@ -252,9 +253,21 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="Auto-morphs across 4 sculpted OLED light forms—Liquid Prism Silk, Arctic Aurora, Molten Caustics, and Prismatic Halos—over pitch-black velvet with razor-sharp starlight motes, shifting fresh on unlock and Quick Settings tap."
+                        android:text="Always-fresh liquid color backdrops powered by 24 handcrafted painterly moods, your Living Music Memory (auto-saved from songs you play), and optional gallery photos—zero heavy shaders, ice-cold battery."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnAddAuraPhotos"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="Add Photos to Aura"
+                        android:textAllCaps="false"
+                        android:textColor="#E0F2FE"
+                        app:backgroundTint="#1E293B"
+                        app:cornerRadius="12dp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

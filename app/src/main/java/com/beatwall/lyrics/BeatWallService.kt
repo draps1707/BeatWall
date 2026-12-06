@@ -70,7 +70,7 @@ class BeatWallService : WallpaperService() {
         private val tracker = MediaSessionTracker.getInstance(applicationContext)
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
-        private val auraEngine = LuminousAuraEngine()
+        private val auraEngine = LuminousAuraEngine(applicationContext)
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f
@@ -766,7 +766,7 @@ class BeatWallService : WallpaperService() {
                 val hadActive = activeState != null
                 activeState = state
                 if (state?.processedArt != null) {
-                    auraEngine.seedFromMusicArt(state.processedArt)
+                    auraEngine.seedFromMusicArt(state.processedArt, state.trackKey)
                 } else if (hadActive && state == null) {
                     auraEngine.beginSongSoulRelease()
                 }
