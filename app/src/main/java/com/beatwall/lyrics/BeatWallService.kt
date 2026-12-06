@@ -24,7 +24,11 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.PowerManager
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
@@ -107,8 +111,43 @@ class BeatWallService : WallpaperService() {
                 rawTiltY = 0f
             }
         }
-        private val choreographer = Choreographer.getInstance()
+        // Pillar 2 (One UI 9 Butter): Dedicated display-priority render thread so Main UI Thread
+        // NEVER blocks One UI binder callbacks (onZoomChanged, onVisibilityChanged, onOffsetsChanged).
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val renderThread = HandlerThread("BeatWallRender", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+        private val renderHandler = Handler(renderThread.looper)
+        private val choreographer: Choreographer = run {
+            var ch: Choreographer? = null
+            val latch = CountDownLatch(1)
+            renderHandler.post {
+                ch = Choreographer.getInstance()
+                latch.countDown()
+            }
+            try { latch.await(500L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+            ch ?: Choreographer.getInstance()
+        }
+
+        private fun postRender(block: () -> Unit) {
+            if (Looper.myLooper() == renderThread.looper) {
+                block()
+            } else {
+                renderHandler.post(block)
+            }
+        }
+
+        private fun runOnRenderSync(block: () -> Unit) {
+            if (Looper.myLooper() == renderThread.looper) {
+                block()
+                return
+            }
+            val latch = CountDownLatch(1)
+            val posted = renderHandler.post {
+                try { block() } finally { latch.countDown() }
+            }
+            if (posted) {
+                try { latch.await(250L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+            }
+        }
         private val proceduralAnimator = ProceduralAnimator()
 
         private val density = resources.displayMetrics.density
@@ -195,25 +234,27 @@ class BeatWallService : WallpaperService() {
 
         // Instant live refresh when Quick Settings tile or MainActivity changes Aura or Biomes settings
         private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (AuraPreferences.isAuraKey(key)) {
-                val prevMode = auraConfig.mode
-                auraConfig = AuraPreferences.load(applicationContext)
-                updateTiltSensor()
-                if (prevMode != auraConfig.mode || key == AuraPreferences.KEY_AURA_PINNED_PALETTE || key == AuraPreferences.KEY_AURA_SHUFFLE_SEED) {
-                    mainHandler.removeCallbacks(deferredColorsRunnable)
-                    mainHandler.postDelayed(deferredColorsRunnable, 900L)
+            postRender {
+                if (AuraPreferences.isAuraKey(key)) {
+                    val prevMode = auraConfig.mode
+                    auraConfig = AuraPreferences.load(applicationContext)
+                    updateTiltSensor()
+                    if (prevMode != auraConfig.mode || key == AuraPreferences.KEY_AURA_PINNED_PALETTE || key == AuraPreferences.KEY_AURA_SHUFFLE_SEED) {
+                        mainHandler.removeCallbacks(deferredColorsRunnable)
+                        mainHandler.postDelayed(deferredColorsRunnable, 900L)
+                    }
+                    if (visible && surfaceReady && powerManager.isInteractive) {
+                        updateLoopState()
+                    }
                 }
-                if (visible && surfaceReady && powerManager.isInteractive) {
-                    updateLoopState()
-                }
-            }
-            if (key == null || key == "loc_lat" || key == "loc_lon" || key == "loc_city" ||
-                key == "sky_preview_minute" || key == "preview_day_of_year" || key == "weather_ts"
-            ) {
-                lastEnvCacheMs = 0L
-                lastSkyComputeMs = 0L
-                if (visible && surfaceReady && powerManager.isInteractive) {
-                    scheduleNextFrame()
+                if (key == null || key == "loc_lat" || key == "loc_lon" || key == "loc_city" ||
+                    key == "sky_preview_minute" || key == "preview_day_of_year" || key == "weather_ts"
+                ) {
+                    lastEnvCacheMs = 0L
+                    lastSkyComputeMs = 0L
+                    if (visible && surfaceReady && powerManager.isInteractive) {
+                        scheduleNextFrame()
+                    }
                 }
             }
         }
@@ -229,6 +270,15 @@ class BeatWallService : WallpaperService() {
         // Long-idle-only session resync (runs after unlock animation finishes, never blocking Frame 1)
         private val deferredSessionRefreshRunnable = Runnable {
             if (visible && powerManager.isInteractive) tracker.refreshActiveSessions()
+        }
+
+        // Pillar 4 (One UI 9 Butter): Defer sky/astronomy invalidation by 450ms so Frame 1 of unlock/app-close is instant
+        private val deferredEnvRefreshRunnable = Runnable {
+            if (visible && powerManager.isInteractive) {
+                lastSkyComputeMs = 0L
+                lastEnvCacheMs = 0L
+                if (needsAnimation()) scheduleNextFrame()
+            }
         }
         private var cachedDay = 1
         private var cachedDayOfYear = 1
@@ -448,20 +498,22 @@ class BeatWallService : WallpaperService() {
 
         private val systemReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        stopLoop()
-                        return
+                postRender {
+                    when (intent?.action) {
+                        Intent.ACTION_SCREEN_OFF -> {
+                            stopLoop()
+                            return@postRender
+                        }
+                        Intent.ACTION_USER_PRESENT -> { /* keep backdrop steady on unlock */ }
+                        Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
+                        PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updateBatteryFlags(null)
                     }
-                    Intent.ACTION_USER_PRESENT -> { /* keep backdrop steady on unlock */ }
-                    Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
-                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updateBatteryFlags(null)
-                }
-                if (visible && powerManager.isInteractive) {
-                    snapToCurrentPosition()
-                    updateLoopState()
-                } else {
-                    stopLoop()
+                    if (visible && powerManager.isInteractive) {
+                        snapToCurrentPosition()
+                        updateLoopState()
+                    } else {
+                        stopLoop()
+                    }
                 }
             }
         }
@@ -489,13 +541,17 @@ class BeatWallService : WallpaperService() {
         }
 
         override fun onDestroy() {
-            stopLoop()
-            if (tiltRegistered) {
-                try { sensorManager?.unregisterListener(tiltListener) } catch (_: Exception) {}
-                tiltRegistered = false
+            runOnRenderSync {
+                stopLoop()
+                renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
+                renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                if (tiltRegistered) {
+                    try { sensorManager?.unregisterListener(tiltListener) } catch (_: Exception) {}
+                    tiltRegistered = false
+                }
             }
             mainHandler.removeCallbacks(deferredColorsRunnable)
-            mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
+            try { renderThread.quitSafely() } catch (_: Exception) {}
             try {
                 applicationContext.getSharedPreferences("beatwall_prefs", Context.MODE_PRIVATE)
                     .unregisterOnSharedPreferenceChangeListener(prefsChangeListener)
@@ -568,26 +624,33 @@ class BeatWallService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            surfaceReady = true
-            updateLoopState()
+            postRender {
+                surfaceReady = true
+                setSurfaceFrameRate(0f)
+                updateLoopState()
+            }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
             super.onSurfaceChanged(holder, format, w, h)
-            width = w.coerceAtLeast(1)
-            height = h.coerceAtLeast(1)
-            cachedPreferredHighFrameRate = null
-            lockLyricsClip.set(0f, height * 0.415f, width.toFloat(), height * 0.73f)
-            homeLyricsClip.set(0f, height * 0.21f, width.toFloat(), height * 0.77f)
-            headerTitleCacheKey = null
-            lastSkyComputeMs = 0L
-            rebuildLayoutsIfNeeded(force = true)
-            if (visible) scheduleNextFrame()
+            postRender {
+                width = w.coerceAtLeast(1)
+                height = h.coerceAtLeast(1)
+                cachedPreferredHighFrameRate = null
+                lockLyricsClip.set(0f, height * 0.415f, width.toFloat(), height * 0.73f)
+                homeLyricsClip.set(0f, height * 0.21f, width.toFloat(), height * 0.77f)
+                headerTitleCacheKey = null
+                lastSkyComputeMs = 0L
+                rebuildLayoutsIfNeeded(force = true)
+                if (visible) scheduleNextFrame()
+            }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            surfaceReady = false
-            stopLoop()
+            runOnRenderSync {
+                surfaceReady = false
+                stopLoop()
+            }
             super.onSurfaceDestroyed(holder)
         }
 
@@ -599,53 +662,60 @@ class BeatWallService : WallpaperService() {
             xPixelOffset: Int,
             yPixelOffset: Int
         ) {
-            targetPageOffset = ((xOffset - 0.5f) * 2f).coerceIn(-1f, 1f)
-            if (visible && surfaceReady && powerManager.isInteractive && !frameScheduled) {
-                updateLoopState()
+            val mapped = ((xOffset - 0.5f) * 2f).coerceIn(-1f, 1f)
+            postRender {
+                targetPageOffset = mapped
+                // Pillar 5: Always wake immediately on page swipe (cancels pending 41-50ms idle timer!)
+                if (visible && surfaceReady && powerManager.isInteractive) {
+                    updateLoopState()
+                }
             }
         }
 
         override fun onZoomChanged(zoom: Float) {
-            wallpaperZoom = zoom.coerceIn(0f, 1f)
-            if (visible && powerManager.isInteractive) {
-                updateLoopState()
+            val z = zoom.coerceIn(0f, 1f)
+            postRender {
+                wallpaperZoom = z
+                if (visible && powerManager.isInteractive) {
+                    updateLoopState()
+                }
             }
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
-            this.visible = visible
-            if (visible && powerManager.isInteractive) {
-                wallpaperZoom = 0f
-                smoothZoom = 0f
-                val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
-                // Fresh-on-Unlock subtle composition & hue evolution after >90s sleep
-                if (hiddenMs > 90_000L && activeState == null &&
-                    auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
-                ) {
-                    auraEngine.nudgeFreshOnUnlock()
+            postRender {
+                this.visible = visible
+                if (visible && powerManager.isInteractive) {
+                    val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
+                    if (hiddenMs > 90_000L && activeState == null &&
+                        auraConfig.mode == WallpaperMode.AURA && auraConfig.freshOnUnlock
+                    ) {
+                        auraEngine.nudgeFreshOnUnlock()
+                    }
+                    // Pillar 4: Defer sky/astronomy & session refreshes 450ms (strictly AFTER One UI's unlock/app-close animation!)
+                    if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
+                        renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
+                        renderHandler.postDelayed(deferredEnvRefreshRunnable, 450L)
+                    }
+                    if (hiddenMs > 60_000L) {
+                        renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                        renderHandler.postDelayed(deferredSessionRefreshRunnable, 450L)
+                    }
+                    updateTiltSensor()
+                    snapToCurrentPosition()
+                    updateLoopState()
+                } else {
+                    lastHiddenAtMs = SystemClock.elapsedRealtime()
+                    renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
+                    renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                    updateTiltSensor()
+                    stopLoop()
                 }
-                // Keep warm in-memory sky/weather caches on quick unlocks, app switches, shade & drawer toggles
-                if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
-                    lastSkyComputeMs = 0L
-                    lastEnvCacheMs = 0L
-                }
-                // Active session listener already tracks media live; only force-resync after >60s hidden, off Frame 1
-                if (hiddenMs > 60_000L) {
-                    mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
-                    mainHandler.postDelayed(deferredSessionRefreshRunnable, 350L)
-                }
-                updateTiltSensor()
-                snapToCurrentPosition()
-                updateLoopState()
-            } else {
-                lastHiddenAtMs = SystemClock.elapsedRealtime()
-                mainHandler.removeCallbacks(deferredSessionRefreshRunnable)
-                updateTiltSensor()
-                stopLoop()
             }
         }
 
         override fun onTrackStateChanged(state: ActiveTrackState?) {
+            postRender {
             try {
                 val prevKey = activeState?.trackKey
                 val newKey = state?.trackKey
@@ -717,6 +787,7 @@ class BeatWallService : WallpaperService() {
                     updateLoopState()
                 }
             } catch (_: Throwable) {
+            }
             }
         }
 
@@ -809,18 +880,12 @@ class BeatWallService : WallpaperService() {
 
         private fun needsAnimation(): Boolean {
             if (!visible || !surfaceReady || !powerManager.isInteractive) return false
+            // Pillar 1 (One UI 9 Butter): Yield GPU immediately whenever One UI zooms or blurs
+            // (app open, app close, Notification Centre, App Drawer) so SurfaceFlinger runs at locked 120 fps!
+            if (wallpaperZoom > 0.01f && !isCrossfading) return false
             val isAuraIdle = activeState == null && auraConfig.mode == WallpaperMode.AURA
-            if (isAuraIdle) {
-                // Stay butter-smooth during the App Drawer / Shade swipe gesture,
-                // then sleep cleanly at 0 fps once settled inside the drawer or shade.
-                if (wallpaperZoom >= 0.40f && smoothZoom >= 0.40f && abs(wallpaperZoom - smoothZoom) <= 0.005f && !isCrossfading) return false
-            } else {
-                // Heavy vector biomes yield GPU budget once launcher zoom crosses 0.18
-                if (wallpaperZoom > 0.18f && !isCrossfading) return false
-            }
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
-            if (abs(wallpaperZoom - smoothZoom) > 0.005f) return true
             if (isCrossfading) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
@@ -837,7 +902,6 @@ class BeatWallService : WallpaperService() {
             if (isCrossfading) return true
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
-            if (abs(wallpaperZoom - smoothZoom) > 0.005f) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
             if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
@@ -879,7 +943,7 @@ class BeatWallService : WallpaperService() {
             // If a low-rate timer is waiting and the workload becomes active,
             // cancel the timer and resume on the next display vsync immediately.
             if (isHighRateNeeded() && lowRateCallbackPending) {
-                mainHandler.removeCallbacks(lowRateFrameRunnable)
+                renderHandler.removeCallbacks(lowRateFrameRunnable)
                 lowRateCallbackPending = false
                 frameScheduled = false
             }
@@ -892,7 +956,6 @@ class BeatWallService : WallpaperService() {
 
         private fun updateLoopState() {
             if (needsAnimation()) {
-                setSurfaceFrameRate(if (isHighRateNeeded()) preferredHighFrameRate() else 0f)
                 scheduleNextFrame()
             } else {
                 stopLoop()
@@ -903,8 +966,7 @@ class BeatWallService : WallpaperService() {
             frameScheduled = false
             lowRateCallbackPending = false
             choreographer.removeFrameCallback(this)
-            mainHandler.removeCallbacks(lowRateFrameRunnable)
-            setSurfaceFrameRate(0f)
+            renderHandler.removeCallbacks(lowRateFrameRunnable)
         }
 
         private fun setSurfaceFrameRate(hz: Float) {
@@ -1041,7 +1103,7 @@ class BeatWallService : WallpaperService() {
                 // - Calm Luminous Aura idle: ~24 fps (41 ms) — liquid smooth for soft volumetric silk, ~25% cooler than v12.6
                 // - Calm Living Biomes idle: ~20 fps (50 ms) — cuts vector landscape CPU/GPU battery draw by ~40%
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
-                setSurfaceFrameRate(if (highRate) preferredHighFrameRate() else 0f)
+                // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
                 val idleGapMs = if (activeState == null && auraConfig.mode == WallpaperMode.BIOMES) 50L else 41L
                 val minFrameGapNanos = idleGapMs * 1_000_000L
                 if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGapNanos) {
@@ -1055,7 +1117,7 @@ class BeatWallService : WallpaperService() {
                         choreographer.postFrameCallback(this)
                     } else {
                         lowRateCallbackPending = true
-                        mainHandler.postDelayed(lowRateFrameRunnable, idleGapMs)
+                        renderHandler.postDelayed(lowRateFrameRunnable, idleGapMs)
                     }
                 }
             } catch (_: Throwable) {
