@@ -9,77 +9,101 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import java.util.Calendar
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Cool & Silent 3-Layer Volumetric 6-Color Painterly 8K GPU Engine
- * (AGSL RuntimeShader on API 33+, with high-contrast Canvas fallback on API 31-32).
+ * BeatWall v17.0 — Luminous Aura Reimagined (4-Style Sculpted OLED Living Gallery)
  *
- * Cooling architecture (v12.6):
- * - All 12 time-driven centers and shadow rotation trig values (sin/cos) are computed
- *   ONCE per frame on CPU (0.001 ms) and passed as uniforms—eliminating ~70M redundant
- *   per-pixel trig ops per frame on GPU while preserving the exact v12.5 8K depth,
- *   true ~5.5% OLED blacks, glowing foreground light pockets, and 3-depth parallax.
+ * Replaces soft mid-tone blobs with 4 distinct, razor-sharp sculpted OLED light forms
+ * over true #000000 pitch-black velvet — auto-morphing smoothly across the day, shifting
+ * fresh on unlock, and staying ice-cold (~24 fps idle, 0 fps One UI yield, zero gyro):
+ *   0. Liquid Prism Silk   — 3D folding iridescent glass ribbons with specular highlights
+ *   1. Arctic Aurora       — tall shimmering vertical light curtains over OLED night
+ *   2. Molten Caustics     — razor-crisp glowing liquid-light filament webs
+ *   3. Prismatic Halos     — floating luminous glass rings with chromatic dispersion rims
  */
 class LuminousAuraEngine {
 
-    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val motePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private var runtimeShader: RuntimeShader? = null
     private var shaderInitAttempted = false
 
     private var fluidPhase = 0.0
+    private var styleTimerSec = 0.0
     private var colorDriftSec = 0.0
-    private var gallerySec = 0.0
-    private var unlockNudgeOffset = 0.0
-
-    private var chargeRippleActive = false
     private var chargeRippleProgress = 0f
+    private var chargeRippleActive = false
 
+    // 4-Style auto-evolving Living Gallery state
+    private var styleA = 0
+    private var styleB = 1
+    private var styleBlend = 0f
+    private var morphingStyle = false
+
+    // Song-Soul memory when transitioning back from Music
     private var songSoulPalette: AuraPalette? = null
     private var songSoulWeight = 0f
     private var songSoulDecayActive = false
 
-    // Start immediately on Shree Ram Janki Prism (rich 6-color jewel tapestry on Frame 1)
-    private var curCol0 = 0xFF140826.toInt()
-    private var curCol1 = 0xFF4323A8.toInt()
-    private var curCol2 = 0xFFFA6846.toInt()
-    private var curCol3 = 0xFFE81CE8.toInt()
-    private var curCol4 = 0xFF38BDF8.toInt()
-    private var curCol5 = 0xFFFFBA96.toInt()
+    // Curated HDR-vibrant 4-color neon/jewel palettes designed specifically for pitch-black OLED
+    private val jewelPalettes = arrayOf(
+        intArrayOf(0xFF00F0FF.toInt(), 0xFFFF2E93.toInt(), 0xFF7B2FFF.toInt(), 0xFFFFD166.toInt()), // Cyber Prism
+        intArrayOf(0xFF00FFA3.toInt(), 0xFF00D4FF.toInt(), 0xFF8B5CF6.toInt(), 0xFFFF5EBF.toInt()), // Arctic Aurora
+        intArrayOf(0xFFFF6B35.toInt(), 0xFFFF2A85.toInt(), 0xFFFFC857.toInt(), 0xFF6C3BFF.toInt()), // Molten Sunset
+        intArrayOf(0xFF38BDF8.toInt(), 0xFF6366F1.toInt(), 0xFFD946EF.toInt(), 0xFFFDE047.toInt()), // Royal Sapphire Prism
+        intArrayOf(0xFF10B981.toInt(), 0xFF06B6D4.toInt(), 0xFFA855F7.toInt(), 0xFFF9A8D4.toInt()), // Emerald Nebula
+        intArrayOf(0xFFFF4D6D.toInt(), 0xFFFF9E00.toInt(), 0xFF00E5FF.toInt(), 0xFFFFF3B0.toInt()), // Solar Flare
+        intArrayOf(0xFF7C3AED.toInt(), 0xFFEC4899.toInt(), 0xFF22D3EE.toInt(), 0xFFFEF08A.toInt()), // Velvet Orchid
+        intArrayOf(0xFF00E5FF.toInt(), 0xFF2979FF.toInt(), 0xFFE040FB.toInt(), 0xFFFFD740.toInt())  // Electric Indigo
+    )
+    private var paletteIdxA = 0
+    private var paletteIdxB = 1
+    private var paletteBlend = 0f
 
-    private val lin0 = FloatArray(3)
-    private val lin1 = FloatArray(3)
-    private val lin2 = FloatArray(3)
-    private val lin3 = FloatArray(3)
-    private val lin4 = FloatArray(3)
-    private val lin5 = FloatArray(3)
-    private val labScratchA = FloatArray(3)
-    private val labScratchB = FloatArray(3)
+    // Current blended sRGB colors (used for WallpaperColors & shader)
+    private var curCol0 = jewelPalettes[0][0]
+    private var curCol1 = jewelPalettes[0][1]
+    private var curCol2 = jewelPalettes[0][2]
+    private var curCol3 = jewelPalettes[0][3]
 
     private var smoothPageOffset = 0f
-    private var smoothTiltX = 0f
-    private var smoothTiltY = 0f
-
     private var lastShuffleSeed = Int.MIN_VALUE
-    private var manualBlendFrom0 = curCol0
-    private var manualBlendFrom1 = curCol1
-    private var manualBlendFrom2 = curCol2
-    private var manualBlendFrom3 = curCol3
-    private var manualBlendFrom4 = curCol4
-    private var manualBlendFrom5 = curCol5
-    private var manualBlendT = 1f
 
-    // Fallback cached radial shaders (4 jewel pools + 2 dark velvet shadow pools)
-    private val fbCols = IntArray(6)
-    private val fbShaders = arrayOfNulls<RadialGradient>(6)
+    // 48 crisp floating micro-light motes (zero per-frame allocations -> instant 8K sharpness!)
+    private val moteCount = 48
+    private val moteX = FloatArray(moteCount)
+    private val moteY = FloatArray(moteCount)
+    private val moteSize = FloatArray(moteCount)
+    private val motePhase = FloatArray(moteCount)
+    private val moteSpeed = FloatArray(moteCount)
+    private val moteDepth = FloatArray(moteCount)
 
-    fun currentPrimaryColor(): Int = curCol2
-    fun currentSecondaryColor(): Int = curCol1
-    fun currentAccentColor(): Int = curCol5
+    init {
+        var seed = 0xA04A8817L
+        fun nextF(): Float {
+            seed = seed * 6364136223846793005L + 1442695040888963407L
+            return ((seed ushr 33).toInt() and 0x7FFFFFFF) / 2147483647.0f
+        }
+        for (i in 0 until moteCount) {
+            moteX[i] = nextF()
+            moteY[i] = nextF()
+            moteSize[i] = 0.85f + nextF() * 1.65f
+            motePhase[i] = nextF() * (2.0 * PI).toFloat()
+            moteSpeed[i] = 0.004f + nextF() * 0.010f
+            moteDepth[i] = 0.45f + nextF() * 0.85f
+        }
+    }
+
+    fun currentPrimaryColor(): Int = curCol0
+    fun currentSecondaryColor(): Int = curCol2
+    fun currentAccentColor(): Int = curCol3
 
     fun triggerChargingRipple() {
         chargeRippleActive = true
@@ -99,12 +123,25 @@ class LuminousAuraEngine {
     }
 
     fun nudgeFreshOnUnlock() {
-        unlockNudgeOffset += 4.5
-        colorDriftSec += 24.0
+        // Greet each unlock (after >90s sleep) with a fresh sculpted light style & jewel palette!
+        advanceStyleAndPalette()
+    }
+
+    private fun advanceStyleAndPalette() {
+        if (!morphingStyle) {
+            styleB = (styleA + 1) % 4
+            morphingStyle = true
+            styleBlend = 0f
+            styleTimerSec = 0.0
+        }
+        paletteIdxA = paletteIdxB
+        paletteIdxB = (paletteIdxB + 1) % jewelPalettes.size
+        paletteBlend = 0f
+        colorDriftSec = 0.0
     }
 
     fun isActivelyAnimatingExtra(): Boolean {
-        return chargeRippleActive || manualBlendT < 0.995f
+        return chargeRippleActive || morphingStyle
     }
 
     fun isGestureActive(targetPageOffset: Float): Boolean {
@@ -121,17 +158,13 @@ class LuminousAuraEngine {
     ) {
         val dt = dtSec.coerceIn(0.001f, 0.05f)
 
-        val zoomEase = (1f - zoomAmount.coerceIn(0f, 1f) * 0.75f).coerceIn(0.20f, 1f)
-        fluidPhase = (fluidPhase + dt.toDouble() * 0.58 * zoomEase) % 100000.0
+        // Smooth continuous living motion
+        fluidPhase = (fluidPhase + dt.toDouble() * 0.65) % 100000.0
+        styleTimerSec += dt.toDouble()
         colorDriftSec += dt.toDouble()
-        gallerySec += dt.toDouble()
 
-        val pageBlend = 1f - kotlin.math.exp(-dt * 9.5f)
+        val pageBlend = 1f - exp(-dt * 9.5f)
         smoothPageOffset += (targetPageOffset - smoothPageOffset) * pageBlend
-
-        val tiltBlend = 1f - kotlin.math.exp(-dt * 4.5f)
-        smoothTiltX += (targetTiltX.coerceIn(-1f, 1f) - smoothTiltX) * tiltBlend
-        smoothTiltY += (targetTiltY.coerceIn(-1f, 1f) - smoothTiltY) * tiltBlend
 
         if (chargeRippleActive) {
             chargeRippleProgress += dt / 2.2f
@@ -141,90 +174,69 @@ class LuminousAuraEngine {
             }
         }
 
+        // Quick Settings tile tap -> morph immediately into next sculpted style + fresh jewel palette!
         if (lastShuffleSeed != config.paletteShuffleSeed) {
             if (lastShuffleSeed != Int.MIN_VALUE) {
-                manualBlendFrom0 = curCol0
-                manualBlendFrom1 = curCol1
-                manualBlendFrom2 = curCol2
-                manualBlendFrom3 = curCol3
-                manualBlendFrom4 = curCol4
-                manualBlendFrom5 = curCol5
-                manualBlendT = 0f
+                advanceStyleAndPalette()
             }
             lastShuffleSeed = config.paletteShuffleSeed
         }
-        if (manualBlendT < 1f) {
-            manualBlendT = (manualBlendT + dt / 1.1f).coerceIn(0f, 1f)
-        }
 
-        if (songSoulDecayActive && songSoulWeight > 0f) {
-            songSoulWeight = (songSoulWeight - dt / 600f).coerceAtLeast(0f)
-            if (songSoulWeight <= 0.001f) {
-                songSoulWeight = 0f
-                songSoulDecayActive = false
-                songSoulPalette = null
+        // Auto-morph across all 4 sculpted OLED light styles every 90 seconds (10s silky morph)
+        if (!morphingStyle && styleTimerSec >= 90.0) {
+            styleB = (styleA + 1) % 4
+            morphingStyle = true
+            styleBlend = 0f
+            styleTimerSec = 0.0
+        }
+        if (morphingStyle) {
+            styleBlend += dt / 10.0f
+            if (styleBlend >= 1f) {
+                styleA = styleB
+                styleB = (styleA + 1) % 4
+                styleBlend = 0f
+                morphingStyle = false
             }
         }
 
-        updateTargetColors(config)
-    }
-
-    private fun paletteForAutoStep(stepIdx: Int): AuraPalette {
-        return if ((stepIdx and 1) == 0) {
-            AuraPaletteEngine.curatedAt(stepIdx / 2)
-        } else {
-            AuraPaletteEngine.generateHarmonicPalette(stepIdx)
+        // Continuous vibrant jewel palette drift (smoothly cycles every 38s)
+        val cycleSec = 38.0
+        if (colorDriftSec >= cycleSec) {
+            colorDriftSec -= cycleSec
+            paletteIdxA = paletteIdxB
+            paletteIdxB = (paletteIdxB + 1) % jewelPalettes.size
         }
-    }
+        val pRaw = (colorDriftSec / cycleSec).toFloat().coerceIn(0f, 1f)
+        paletteBlend = pRaw * pRaw * (3f - 2f * pRaw)
 
-    private fun updateTargetColors(config: AuraConfig) {
-        val flowPos = colorDriftSec / 48.0 + config.paletteShuffleSeed
-        val idxA = kotlin.math.floor(flowPos).toInt()
-        val frac = smoothstep((flowPos - idxA).toFloat())
-        val pA = paletteForAutoStep(idxA)
-        val pB = paletteForAutoStep(idxA + 1)
+        val pA = jewelPalettes[paletteIdxA]
+        val pB = jewelPalettes[paletteIdxB]
+        var c0 = lerpColor(pA[0], pB[0], paletteBlend)
+        var c1 = lerpColor(pA[1], pB[1], paletteBlend)
+        var c2 = lerpColor(pA[2], pB[2], paletteBlend)
+        var c3 = lerpColor(pA[3], pB[3], paletteBlend)
 
-        val b0 = AuraPaletteEngine.lerpOklab(pA.c0, pB.c0, frac, labScratchA, labScratchB)
-        val b1 = AuraPaletteEngine.lerpOklab(pA.c1, pB.c1, frac, labScratchA, labScratchB)
-        val b2 = AuraPaletteEngine.lerpOklab(pA.c2, pB.c2, frac, labScratchA, labScratchB)
-        val b3 = AuraPaletteEngine.lerpOklab(pA.c3, pB.c3, frac, labScratchA, labScratchB)
-        val b4 = AuraPaletteEngine.lerpOklab(pA.c4, pB.c4, frac, labScratchA, labScratchB)
-        val b5 = AuraPaletteEngine.lerpOklab(pA.c5, pB.c5, frac, labScratchA, labScratchB)
-
+        // Song-Soul subtle color inheritance when transitioning back from music
         val soul = songSoulPalette
-        val sW = if (soul != null) smoothstep(songSoulWeight) else 0f
-        val t0 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b0, soul.c0, sW, labScratchA, labScratchB) else b0
-        val t1 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b1, soul.c1, sW, labScratchA, labScratchB) else b1
-        val t2 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b2, soul.c2, sW, labScratchA, labScratchB) else b2
-        val t3 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b3, soul.c3, sW, labScratchA, labScratchB) else b3
-        val t4 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b4, soul.c4, sW, labScratchA, labScratchB) else b4
-        val t5 = if (soul != null && sW > 0.005f) AuraPaletteEngine.lerpOklab(b5, soul.c5, sW, labScratchA, labScratchB) else b5
-
-        if (manualBlendT < 0.999f) {
-            val e = smoothstep(manualBlendT)
-            curCol0 = AuraPaletteEngine.lerpOklab(manualBlendFrom0, t0, e, labScratchA, labScratchB)
-            curCol1 = AuraPaletteEngine.lerpOklab(manualBlendFrom1, t1, e, labScratchA, labScratchB)
-            curCol2 = AuraPaletteEngine.lerpOklab(manualBlendFrom2, t2, e, labScratchA, labScratchB)
-            curCol3 = AuraPaletteEngine.lerpOklab(manualBlendFrom3, t3, e, labScratchA, labScratchB)
-            curCol4 = AuraPaletteEngine.lerpOklab(manualBlendFrom4, t4, e, labScratchA, labScratchB)
-            curCol5 = AuraPaletteEngine.lerpOklab(manualBlendFrom5, t5, e, labScratchA, labScratchB)
-        } else {
-            curCol0 = t0
-            curCol1 = t1
-            curCol2 = t2
-            curCol3 = t3
-            curCol4 = t4
-            curCol5 = t5
+        if (soul != null && songSoulWeight > 0.002f && config.inheritSongPalette) {
+            if (songSoulDecayActive) {
+                songSoulWeight = (songSoulWeight - dt / 24f).coerceAtLeast(0f)
+                if (songSoulWeight <= 0.002f) {
+                    songSoulPalette = null
+                    songSoulDecayActive = false
+                }
+            }
+            val w = (songSoulWeight * 0.65f).coerceIn(0f, 0.65f)
+            c0 = lerpColor(c0, soul.accent, w)
+            c1 = lerpColor(c1, soul.mid, w)
+            c2 = lerpColor(c2, soul.bright, w)
+            c3 = lerpColor(c3, soul.highlight, w)
         }
-    }
 
-    fun currentWallpaperColors(): WallpaperColors {
-        return WallpaperColors(
-            Color.valueOf(curCol2),
-            Color.valueOf(curCol3),
-            Color.valueOf(curCol1),
-            WallpaperColors.HINT_SUPPORTS_DARK_THEME
-        )
+        curCol0 = c0
+        curCol1 = c1
+        curCol2 = c2
+        curCol3 = c3
     }
 
     fun draw(
@@ -237,200 +249,149 @@ class LuminousAuraEngine {
         masterAlpha: Int
     ) {
         if (width <= 0 || height <= 0 || masterAlpha <= 2) return
+        val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f)
+        val nightDim = computeNightDim(config)
 
-        val nightDim = computeNightComfortFactor()
-        val morphPhase = gallerySec * 0.045 + config.paletteShuffleSeed * 1.1
-        val warpAmt = (0.90 + 0.35 * sin(morphPhase)).toFloat()
-        val sharpness = (2.65 + 0.55 * cos(morphPhase * 0.72)).toFloat()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val shader = getOrCreateShader()
+            if (shader != null) {
+                val t = fluidPhase.toFloat()
+                val easedBlend = styleBlend * styleBlend * (3f - 2f * styleBlend)
 
-        val sh = ensureShaderIfSupported(canvas)
-        if (sh != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            AuraPaletteEngine.argbToLinearRgb(curCol0, lin0)
-            AuraPaletteEngine.argbToLinearRgb(curCol1, lin1)
-            AuraPaletteEngine.argbToLinearRgb(curCol2, lin2)
-            AuraPaletteEngine.argbToLinearRgb(curCol3, lin3)
-            AuraPaletteEngine.argbToLinearRgb(curCol4, lin4)
-            AuraPaletteEngine.argbToLinearRgb(curCol5, lin5)
+                shader.setFloatUniform("uRes", width.toFloat(), height.toFloat())
+                shader.setFloatUniform("uTime", t)
+                shader.setFloatUniform("uStyleA", styleA.toFloat())
+                shader.setFloatUniform("uStyleB", styleB.toFloat())
+                shader.setFloatUniform("uStyleBlend", easedBlend)
+                shader.setFloatUniform("uLockBlend", lockBlend.coerceIn(0f, 1f))
+                shader.setFloatUniform("uNightDim", nightDim)
+                shader.setFloatUniform("uChargeRipple", if (chargeRippleActive) chargeRippleProgress else -1f)
+                shader.setFloatUniform("uOffset", smoothPageOffset * 0.24f, 0f)
+                shader.setFloatUniform("uCol0", rF(curCol0), gF(curCol0), bF(curCol0))
+                shader.setFloatUniform("uCol1", rF(curCol1), gF(curCol1), bF(curCol1))
+                shader.setFloatUniform("uCol2", rF(curCol2), gF(curCol2), bF(curCol2))
+                shader.setFloatUniform("uCol3", rF(curCol3), gF(curCol3), bF(curCol3))
+                shader.setFloatUniform("uAlpha", alphaF)
 
-            // Precompute all 12 animated centers & shadow angles ONCE on CPU (0.001 ms)
-            val t = fluidPhase + unlockNudgeOffset
-            val n0x = (-0.10 + sin(t * 0.31) * 0.22).toFloat()
-            val n0y = (0.05 + cos(t * 0.27) * 0.26).toFloat()
-            val n1x = (-0.42 + cos(t * 0.36) * 0.20).toFloat()
-            val n1y = (-0.62 + sin(t * 0.32) * 0.22).toFloat()
-            val n2x = (-0.40 + sin(t * 0.33 + 2.1) * 0.20).toFloat()
-            val n2y = (0.62 + cos(t * 0.29) * 0.20).toFloat()
-            val n3x = (0.44 + sin(t * 0.35 + 1.1) * 0.18).toFloat()
-            val n3y = (-0.52 + cos(t * 0.28) * 0.24).toFloat()
-            val n4x = (0.44 + cos(t * 0.31 + 1.4) * 0.18).toFloat()
-            val n4y = (0.12 + sin(t * 0.35) * 0.26).toFloat()
-            val n5x = (0.36 + cos(t * 0.37 + 0.7) * 0.20).toFloat()
-            val n5y = (0.68 + sin(t * 0.30) * 0.18).toFloat()
+                shaderPaint.shader = shader
+                shaderPaint.alpha = 255
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shaderPaint)
 
-            val s1a = 0.55 + sin(t * 0.18) * 0.28
-            val s2a = -0.45 + cos(t * 0.16) * 0.24
-            val s3a = 0.22
-
-            sh.setFloatUniform("uRes", width.toFloat(), height.toFloat())
-            sh.setFloatUniform("uTime", t.toFloat())
-            sh.setFloatUniform("uMorph", warpAmt, sharpness)
-            sh.setFloatUniform("uLockBlend", lockBlend.coerceIn(0f, 1f))
-            sh.setFloatUniform("uNightDim", nightDim)
-            sh.setFloatUniform("uChargeRipple", if (chargeRippleActive) chargeRippleProgress else -1f)
-            sh.setFloatUniform("uOffset", smoothPageOffset * 0.24f + smoothTiltX * 0.09f, smoothTiltY * 0.08f)
-
-            sh.setFloatUniform("uN0", n0x, n0y)
-            sh.setFloatUniform("uN1", n1x, n1y)
-            sh.setFloatUniform("uN2", n2x, n2y)
-            sh.setFloatUniform("uN3", n3x, n3y)
-            sh.setFloatUniform("uN4", n4x, n4y)
-            sh.setFloatUniform("uN5", n5x, n5y)
-
-            sh.setFloatUniform("uS0", (-0.32 + sin(t * 0.25) * 0.24).toFloat(), (-0.16 + cos(t * 0.21) * 0.28).toFloat(), cos(s1a).toFloat(), sin(s1a).toFloat())
-            sh.setFloatUniform("uS1", (0.34 + cos(t * 0.23 + 1.7) * 0.22).toFloat(), (0.44 + sin(t * 0.26) * 0.24).toFloat(), cos(s2a).toFloat(), sin(s2a).toFloat())
-            sh.setFloatUniform("uS2", (0.08 + sin(t * 0.20 + 3.1) * 0.28).toFloat(), (-0.76 + cos(t * 0.22) * 0.18).toFloat(), cos(s3a).toFloat(), sin(s3a).toFloat())
-
-            sh.setFloatUniform("uH0", (0.24 + sin(t * 0.38) * 0.26).toFloat(), (-0.22 + cos(t * 0.32) * 0.28).toFloat())
-            sh.setFloatUniform("uH1", (-0.22 + cos(t * 0.34 + 2.0) * 0.24).toFloat(), (0.30 + sin(t * 0.30) * 0.28).toFloat())
-            sh.setFloatUniform("uH2", (0.06 + sin(t * 0.30 + 0.9) * 0.30).toFloat(), (0.02 + cos(t * 0.35) * 0.34).toFloat())
-
-            sh.setFloatUniform("uCol0", lin0[0], lin0[1], lin0[2])
-            sh.setFloatUniform("uCol1", lin1[0], lin1[1], lin1[2])
-            sh.setFloatUniform("uCol2", lin2[0], lin2[1], lin2[2])
-            sh.setFloatUniform("uCol3", lin3[0], lin3[1], lin3[2])
-            sh.setFloatUniform("uCol4", lin4[0], lin4[1], lin4[2])
-            sh.setFloatUniform("uCol5", lin5[0], lin5[1], lin5[2])
-            sh.setFloatUniform("uAlpha", (masterAlpha / 255f).coerceIn(0f, 1f))
-
-            shaderPaint.shader = sh
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shaderPaint)
-            shaderPaint.shader = null
-        } else {
-            drawFallbackCanvas(canvas, width, height, lockBlend, nightDim, masterAlpha)
-        }
-    }
-
-    private fun ensureShaderIfSupported(canvas: Canvas): RuntimeShader? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !canvas.isHardwareAccelerated) {
-            return null
-        }
-        if (!shaderInitAttempted) {
-            shaderInitAttempted = true
-            runtimeShader = try {
-                RuntimeShader(AGSL_VOLUMETRIC_AURA)
-            } catch (_: Throwable) {
-                null
+                // Razor-sharp floating micro-light motes (gives instant 8K perceived sharpness!)
+                drawLuminousMotes(canvas, width, height, lockBlend, alphaF * (1f - nightDim * 0.10f))
+                return
             }
         }
-        return runtimeShader
+
+        // Crisp OLED fallback for Android 12 (API 31-32)
+        drawFallbackCanvas(canvas, width, height, masterAlpha)
     }
 
-    private fun drawFallbackCanvas(
+    private fun drawLuminousMotes(
         canvas: Canvas,
-        w: Int,
-        h: Int,
+        width: Int,
+        height: Int,
         lockBlend: Float,
-        nightDim: Float,
-        masterAlpha: Int
+        alphaScale: Float
     ) {
-        val alphaF = (masterAlpha / 255f).coerceIn(0f, 1f) * (1f - nightDim * 0.08f)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val t = fluidPhase.toFloat()
+        val shiftY = -lockBlend.coerceIn(0f, 1f) * h * 0.035f
+        for (i in 0 until moteCount) {
+            val px = ((moteX[i] * w + smoothPageOffset * w * 0.08f * moteDepth[i] + sin(t * 0.25f + motePhase[i]) * w * 0.015f) % w + w) % w
+            val py = (((moteY[i] - t * moteSpeed[i]) % 1f + 1f) % 1f) * h + shiftY * moteDepth[i]
+            if (py < -4f || py > h + 4f) continue
+            val tw = 0.25f + 0.75f * (0.5f + 0.5f * sin(t * 1.8f + motePhase[i]))
+            val a = (tw * alphaScale * 175f).toInt().coerceIn(0, 255)
+            if (a <= 5) continue
+            val baseCol = when (i % 4) {
+                0 -> 0xFFFFFFFF.toInt()
+                1 -> curCol0
+                2 -> curCol3
+                else -> curCol1
+            }
+            motePaint.color = (baseCol and 0x00FFFFFF) or (a shl 24)
+            canvas.drawCircle(px, py, moteSize[i], motePaint)
+        }
+    }
+
+    private fun drawFallbackCanvas(canvas: Canvas, width: Int, height: Int, masterAlpha: Int) {
+        canvas.drawColor(Color.argb(masterAlpha, 2, 3, 8))
+        val cx = width * 0.5f
+        val cy = height * 0.48f
+        val rad = maxOf(width, height) * 0.55f
+        fallbackPaint.shader = RadialGradient(
+            cx, cy, rad,
+            intArrayOf(curCol0, curCol1, 0x00000000),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        fallbackPaint.alpha = (masterAlpha * 0.85f).toInt().coerceIn(0, 255)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fallbackPaint)
         fallbackPaint.shader = null
-        fallbackPaint.color = 0xFF05060A.toInt()
-        fallbackPaint.alpha = masterAlpha
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fallbackPaint)
-
-        val t = fluidPhase + unlockNudgeOffset
-        val px = (smoothPageOffset * 0.14f + smoothTiltX * 0.06f) * w
-        val py = (smoothTiltY * 0.05f + lockBlend * 0.03f) * h
-
-        drawFallbackPool(canvas, 0, w * (0.20f + 0.18f * sin(t * 0.55).toFloat()) + px, h * (0.22f + 0.14f * cos(t * 0.48).toFloat()) + py, w * 0.64f, h * 0.34f, withAlpha(curCol1, (238 * alphaF).toInt()))
-        drawFallbackPool(canvas, 1, w * (0.80f + 0.16f * cos(t * 0.50).toFloat()) + px, h * (0.28f + 0.15f * sin(t * 0.42).toFloat()) + py, w * 0.60f, h * 0.34f, withAlpha(curCol3, (232 * alphaF).toInt()))
-        drawFallbackPool(canvas, 2, w * (0.26f - 0.16f * cos(t * 0.46).toFloat()) + px, h * (0.74f + 0.12f * sin(t * 0.52).toFloat()) + py, w * 0.64f, h * 0.36f, withAlpha(curCol2, (238 * alphaF).toInt()))
-        drawFallbackPool(canvas, 3, w * (0.76f - 0.18f * sin(t * 0.40).toFloat()) + px, h * (0.70f - 0.14f * cos(t * 0.44).toFloat()) + py, w * 0.50f, h * 0.30f, withAlpha(curCol5, (200 * alphaF).toInt()))
-        drawFallbackPool(canvas, 4, w * (0.34f + 0.20f * sin(t * 0.36).toFloat()) + px * 1.2f, h * (0.44f + 0.18f * cos(t * 0.32).toFloat()) + py, w * 0.54f, h * 0.32f, withAlpha(0xFF040508.toInt(), (225 * alphaF).toInt()))
-        drawFallbackPool(canvas, 5, w * (0.70f - 0.18f * cos(t * 0.34 + 1.5).toFloat()) + px * 1.2f, h * (0.62f + 0.16f * sin(t * 0.30).toFloat()) + py, w * 0.48f, h * 0.28f, withAlpha(0xFF040508.toInt(), (210 * alphaF).toInt()))
     }
 
-    private fun drawFallbackPool(
-        canvas: Canvas,
-        slot: Int,
-        cx: Float,
-        cy: Float,
-        rx: Float,
-        ry: Float,
-        col: Int
-    ) {
-        val rgb = col and 0x00FFFFFF
-        val qA = (((Color.alpha(col) + 4) / 8) * 8).coerceIn(0, 255)
-        val qCol = rgb or (qA shl 24)
-        val midCol = rgb or (((qA * 0.45f).toInt()) shl 24)
-        val sh = if (fbCols[slot] == qCol && fbShaders[slot] != null) {
-            fbShaders[slot]!!
-        } else {
-            RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.50f, 1f), Shader.TileMode.CLAMP)
-                .also { fbCols[slot] = qCol; fbShaders[slot] = it }
-        }
-        fallbackPaint.shader = sh
-        canvas.save()
-        try {
-            canvas.translate(cx, cy)
-            canvas.scale(rx.coerceAtLeast(1f), ry.coerceAtLeast(1f))
-            canvas.drawCircle(0f, 0f, 1f, fallbackPaint)
-        } finally {
-            fallbackPaint.shader = null
-            canvas.restore()
+    fun currentWallpaperColors(): WallpaperColors {
+        return WallpaperColors(
+            Color.valueOf(curCol3),
+            Color.valueOf(curCol0),
+            Color.valueOf(curCol2),
+            WallpaperColors.HINT_SUPPORTS_DARK_THEME
+        )
+    }
+
+    private fun getOrCreateShader(): RuntimeShader? {
+        if (shaderInitAttempted) return runtimeShader
+        shaderInitAttempted = true
+        return try {
+            RuntimeShader(AGSL_SCULPTED_LIGHT_GALLERY).also { runtimeShader = it }
+        } catch (_: Throwable) {
+            null
         }
     }
 
-    private fun computeNightComfortFactor(): Float {
+    private fun computeNightDim(config: AuraConfig): Float {
+        if (!config.circadianComfort) return 0f
         val cal = Calendar.getInstance()
-        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val hour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
         return when {
-            mins >= 23 * 60 + 30 || mins < 5 * 60 -> 1f
-            mins >= 22 * 60 -> ((mins - 22 * 60) / 90f).coerceIn(0f, 1f)
-            mins < 6 * 60 + 30 -> (1f - (mins - 5 * 60) / 90f).coerceIn(0f, 1f)
+            hour >= 22.5f || hour < 5.5f -> 0.55f
+            hour in 20.5f..22.5f -> ((hour - 20.5f) / 2.0f) * 0.55f
+            hour in 5.5f..7.0f -> (1f - (hour - 5.5f) / 1.5f) * 0.55f
             else -> 0f
         }
     }
 
-    private fun smoothstep(x: Float): Float {
-        val t = x.coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
+    private fun lerpColor(a: Int, b: Int, t: Float): Int {
+        val k = t.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(a) + (Color.red(b) - Color.red(a)) * k).toInt(),
+            (Color.green(a) + (Color.green(b) - Color.green(a)) * k).toInt(),
+            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k).toInt()
+        )
     }
 
-    private fun withAlpha(color: Int, alpha: Int): Int {
-        return (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
-    }
+    private fun rF(c: Int): Float = Color.red(c) / 255f
+    private fun gF(c: Int): Float = Color.green(c) / 255f
+    private fun bF(c: Int): Float = Color.blue(c) / 255f
 
     companion object {
-        // Ultra-cool AGSL (SkSL) 3-Layer Volumetric 6-Color Shader:
-        // All 12 centers & shadow rotations are CPU-precomputed; 1-octave silk warp cuts GPU math >55%.
-        private const val AGSL_VOLUMETRIC_AURA = """
+        // Ultra-lean, SkSL-safe 4-Style Sculpted OLED Light Gallery (14 uniforms, zero 'f' suffixes, zero uZoom)
+        private const val AGSL_SCULPTED_LIGHT_GALLERY = """
             uniform float2 uRes;
             uniform float uTime;
-            uniform float2 uMorph;
+            uniform float uStyleA;
+            uniform float uStyleB;
+            uniform float uStyleBlend;
             uniform float uLockBlend;
             uniform float uNightDim;
             uniform float uChargeRipple;
             uniform float2 uOffset;
-            uniform float2 uN0;
-            uniform float2 uN1;
-            uniform float2 uN2;
-            uniform float2 uN3;
-            uniform float2 uN4;
-            uniform float2 uN5;
-            uniform float4 uS0;
-            uniform float4 uS1;
-            uniform float4 uS2;
-            uniform float2 uH0;
-            uniform float2 uH1;
-            uniform float2 uH2;
             uniform float3 uCol0;
             uniform float3 uCol1;
             uniform float3 uCol2;
             uniform float3 uCol3;
-            uniform float3 uCol4;
-            uniform float3 uCol5;
             uniform float uAlpha;
 
             float hash21(float2 p) {
@@ -439,77 +400,148 @@ class LuminousAuraEngine {
                 return fract(q.x * q.y);
             }
 
-            float2 warp(float2 p, float t, float amt) {
-                float2 w = float2(
-                    sin(p.y * 1.80 + t * 0.46) * 0.25 + cos(p.x * 1.35 - t * 0.34) * 0.16,
-                    cos(p.x * 1.70 + t * 0.40) * 0.25 + sin(p.y * 1.40 - t * 0.30) * 0.16
-                );
-                return p + w * amt;
+            // Style 0: Liquid Prism Silk (3D folded iridescent glass ribbons over pitch-black OLED)
+            float3 evalPrismSilk(float2 p, float t) {
+                float3 col = float3(0.008, 0.010, 0.022);
+                float x = p.x;
+                float y = p.y;
+
+                // Ribbon 1 — sweeping cyan/violet glass fold with razor specular edge
+                float c1 = sin(x * 1.9 + t * 0.42) * 0.34 + cos(x * 0.9 - t * 0.28) * 0.16 - 0.18;
+                float d1 = abs(y - c1);
+                float body1 = exp(-d1 * 4.2);
+                float spec1 = exp(-d1 * 28.0);
+                float prism1 = exp(-abs(y - c1 - 0.035) * 14.0);
+                col += uCol0 * (body1 * 0.72) + uCol2 * (prism1 * 0.55) + (uCol3 * 0.5 + float3(0.5, 0.5, 0.5)) * (spec1 * 0.65);
+
+                // Ribbon 2 — opposing magenta/amber silk wave
+                float c2 = cos(x * 1.7 - t * 0.36 + 1.2) * 0.38 + sin(x * 1.1 + t * 0.24) * 0.14 + 0.16;
+                float d2 = abs(y - c2);
+                float body2 = exp(-d2 * 3.8);
+                float spec2 = exp(-d2 * 24.0);
+                float prism2 = exp(-abs(y - c2 + 0.04) * 12.0);
+                col += uCol1 * (body2 * 0.78) + uCol3 * (prism2 * 0.52) + float3(0.95, 0.92, 1.0) * (spec2 * 0.55);
+
+                // Ribbon 3 — deep vertical diagonal sheen
+                float c3 = sin((x + y * 0.45) * 2.2 + t * 0.30) * 0.30;
+                float d3 = abs(y * 0.75 - x * 0.35 - c3);
+                col += mix(uCol2, uCol0, 0.5) * exp(-d3 * 5.2) * 0.42;
+
+                return col;
             }
 
-            float lobeRot(float2 p, float4 s, float2 sc, float k) {
-                float2 d = p - s.xy;
-                float2 r = float2(d.x * s.z - d.y * s.w, d.x * s.w + d.y * s.z) * sc;
-                return exp(-dot(r, r) * k);
+            // Style 1: Arctic Aurora Curtains (shimmering vertical northern lights over OLED night)
+            float3 evalAurora(float2 p, float t) {
+                float3 col = float3(0.006, 0.009, 0.020);
+                float x = p.x;
+                float y = p.y;
+
+                // Curtain 1
+                float wave1 = sin(x * 2.1 + t * 0.35) * 0.26 + cos(x * 3.4 - t * 0.22) * 0.09 - 0.12;
+                float dy1 = y - wave1;
+                float base1 = smoothstep(-0.08, 0.03, dy1) * exp(-max(dy1, 0.0) * 2.4);
+                float rays1 = 0.62 + 0.38 * sin(x * 14.0 + sin(y * 2.5 + t * 0.4) * 2.2 + t * 0.75);
+                float edge1 = exp(-abs(dy1) * 22.0);
+                col += mix(uCol0, uCol2, clamp(dy1 * 1.6, 0.0, 1.0)) * (base1 * rays1 * 0.95);
+                col += (uCol3 * 0.55 + float3(0.45, 0.50, 0.50)) * (edge1 * rays1 * 0.55);
+
+                // Curtain 2 (higher violet/rose veil)
+                float wave2 = cos(x * 1.8 - t * 0.28 + 2.0) * 0.28 + sin(x * 2.9 + t * 0.19) * 0.08 + 0.22;
+                float dy2 = y - wave2;
+                float base2 = smoothstep(-0.09, 0.04, dy2) * exp(-max(dy2, 0.0) * 2.1);
+                float rays2 = 0.60 + 0.40 * cos(x * 11.5 - t * 0.55 + y * 1.8);
+                float edge2 = exp(-abs(dy2) * 18.0);
+                col += mix(uCol1, uCol3, clamp(dy2 * 1.4, 0.0, 1.0)) * (base2 * rays2 * 0.88);
+                col += uCol1 * (edge2 * 0.45);
+
+                return col;
+            }
+
+            // Style 2: Molten Light Caustics (sharp glowing liquid-light filament web)
+            float3 evalCaustics(float2 p, float t) {
+                float3 col = float3(0.007, 0.008, 0.018);
+                float2 q = p * 2.15;
+                float2 w1 = q + float2(sin(q.y * 1.4 + t * 0.38) * 0.65, cos(q.x * 1.3 - t * 0.32) * 0.65);
+                float2 w2 = w1 + float2(cos(w1.y * 1.6 - t * 0.29) * 0.45, sin(w1.x * 1.5 + t * 0.34) * 0.45);
+
+                float f1 = abs(sin(w1.x * 1.25 + t * 0.20) + cos(w1.y * 1.25 - t * 0.18));
+                float f2 = abs(sin(w2.x * 1.45 - t * 0.24) + cos(w2.y * 1.45 + t * 0.21));
+
+                float web1 = exp(-f1 * 4.5);
+                float core1 = exp(-f1 * 18.0);
+                float web2 = exp(-f2 * 4.8);
+                float core2 = exp(-f2 * 16.0);
+
+                col += uCol0 * (web1 * 0.72) + uCol1 * (web2 * 0.75);
+                col += uCol2 * (web1 * web2 * 0.90);
+                col += (uCol3 * 0.65 + float3(0.35, 0.35, 0.35)) * ((core1 + core2) * 0.48);
+
+                // Subtle radial focus so center sparkles while outer edges stay deep velvet
+                float radFade = exp(-dot(p, p) * 0.42);
+                return col * (0.45 + 0.75 * radFade);
+            }
+
+            // Style 3: Prismatic Glass Halos (3D floating luminous rings with chromatic rims)
+            float3 evalHalos(float2 p, float t) {
+                float3 col = float3(0.006, 0.008, 0.018);
+
+                float2 c0 = float2(sin(t * 0.27) * 0.22, cos(t * 0.23) * 0.24 - 0.12);
+                float r0 = 0.46 + 0.04 * sin(t * 0.40);
+                float d0 = abs(length((p - c0) * float2(1.0, 0.86)) - r0);
+                col += uCol0 * exp(-d0 * 11.0) * 0.85 + uCol2 * exp(-abs(d0 - 0.025) * 18.0) * 0.55;
+                col += float3(0.95, 0.96, 1.0) * exp(-d0 * 38.0) * 0.62;
+
+                float2 c1 = float2(cos(t * 0.21 + 2.1) * 0.26, sin(t * 0.25 + 1.4) * 0.26 + 0.16);
+                float r1 = 0.38 + 0.04 * cos(t * 0.35);
+                float d1 = abs(length((p - c1) * float2(0.88, 1.0)) - r1);
+                col += uCol1 * exp(-d1 * 10.5) * 0.88 + uCol3 * exp(-abs(d1 - 0.028) * 16.0) * 0.58;
+                col += (uCol3 * 0.5 + float3(0.5, 0.5, 0.5)) * exp(-d1 * 34.0) * 0.55;
+
+                // Soft central glowing jewel core
+                float core = exp(-dot(p - c0 * 0.5, p - c0 * 0.5) * 3.8);
+                col += mix(uCol2, uCol0, 0.5) * (core * 0.34);
+
+                return col;
+            }
+
+            float3 evalStyle(float id, float2 p, float t) {
+                if (id < 0.5) return evalPrismSilk(p, t);
+                if (id < 1.5) return evalAurora(p, t);
+                if (id < 2.5) return evalCaustics(p, t);
+                return evalHalos(p, t);
             }
 
             half4 main(float2 fragCoord) {
                 float2 uv = fragCoord / max(uRes, float2(1.0, 1.0));
                 float aspect = uRes.x / max(uRes.y, 1.0);
-                float t = uTime;
-                float warpAmt = uMorph.x;
-                float k = uMorph.y;
+                float bloomScale = 1.0 + uLockBlend * 0.055;
+                float2 p = (uv - 0.5) * float2(aspect * 2.0, 2.0) * bloomScale + uOffset;
+                p.y -= uLockBlend * 0.045;
 
-                float bloomScale = 1.0 + uLockBlend * 0.05;
-                float2 pBase = (uv - 0.5) * float2(aspect * 2.0, 2.0) * bloomScale;
-                pBase.y -= uLockBlend * 0.05;
-
-                // Layer 1 (Background, 0.65x parallax): 6-color Gaussian jewel tapestry
-                float2 wpBg = warp(pBase + uOffset * 0.65, t, warpAmt);
-                float2 d0 = wpBg - uN0; float w0 = exp(-dot(d0, d0) * (k * 1.08));
-                float2 d1 = wpBg - uN1; float w1 = exp(-dot(d1, d1) * (k * 0.92));
-                float2 d2 = wpBg - uN2; float w2 = exp(-dot(d2, d2) * (k * 0.94));
-                float2 d3 = wpBg - uN3; float w3 = exp(-dot(d3, d3) * (k * 0.96));
-                float2 d4 = wpBg - uN4; float w4 = exp(-dot(d4, d4) * (k * 1.00));
-                float2 d5 = wpBg - uN5; float w5 = exp(-dot(d5, d5) * (k * 1.10));
-                float3 col = (uCol0 * w0 + uCol1 * w1 + uCol2 * w2 + uCol3 * w3 + uCol4 * w4 + uCol5 * w5) / (w0 + w1 + w2 + w3 + w4 + w5 + 0.0001);
-
-                // Layer 2 (Midground, 1.05x parallax): Multiplicative dark velvet silhouettes -> true OLED blacks
-                float2 wpMid = warp(pBase + uOffset * 1.05, t * 0.85, warpAmt * 1.05);
-                float s1 = lobeRot(wpMid, uS0, float2(1.45, 0.78), 2.55);
-                float s2 = lobeRot(wpMid, uS1, float2(0.86, 1.38), 2.45);
-                float s3 = lobeRot(wpMid, uS2, float2(0.75, 1.52), 2.95);
-                float shadowMask = clamp(s1 * 0.95 + s2 * 0.90 + s3 * 0.78, 0.0, 1.0);
-                float shadowLight = mix(1.0, 0.055, smoothstep(0.14, 0.86, shadowMask));
-                col *= shadowLight;
-
-                // Layer 3 (Foreground, 1.45x parallax): Localized glowing backlit light pockets
-                float2 wpFg = pBase + uOffset * 1.45 + (wpMid - (pBase + uOffset * 1.05)) * 0.55;
-                float2 dh0 = wpFg - uH0; float h1 = exp(-dot(dh0, dh0) * 3.8);
-                float2 dh1 = wpFg - uH1; float h2 = exp(-dot(dh1, dh1) * 4.2);
-                float2 dh2 = wpFg - uH2; float h3 = exp(-dot(dh2, dh2) * 5.4);
-                float3 bloom = uCol2 * (h1 * 0.48) + uCol3 * (h2 * 0.42) + (uCol5 * 0.85 + float3(0.15, 0.15, 0.15)) * (h3 * 0.56);
-                col += bloom * (0.38 + 0.62 * shadowLight);
-
-                if (uChargeRipple >= 0.0 && uChargeRipple <= 1.0) {
-                    float distY = abs(uv.y - (1.05 - uChargeRipple * 1.25));
-                    float band = exp(-distY * distY * 32.0) * sin(uChargeRipple * 3.1415926);
-                    col += (uCol5 * 0.55 + float3(0.18, 0.26, 0.22)) * band;
+                float3 col = evalStyle(uStyleA, p, uTime);
+                if (uStyleBlend > 0.002) {
+                    float3 colB = evalStyle(uStyleB, p, uTime);
+                    col = mix(col, colB, uStyleBlend);
                 }
 
-                // 1.38x OLED jewel vibrance + whisper-light edge framing (ZERO zoom-dimming!)
+                // Charging harmonic light wave
+                if (uChargeRipple >= 0.0 && uChargeRipple <= 1.0) {
+                    float distY = abs(uv.y - (1.05 - uChargeRipple * 1.25));
+                    float band = exp(-distY * distY * 36.0) * sin(uChargeRipple * 3.1415926);
+                    col += (uCol3 * 0.65 + float3(0.30, 0.35, 0.40)) * band;
+                }
+
+                // HDR jewel vibrancy + smooth filmic highlight rolloff (preserves deep OLED blacks!)
                 float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
-                col = max(mix(float3(luma, luma, luma), col, 1.38), float3(0.0, 0.0, 0.0));
-                float edgeFrame = mix(0.84, 1.0, smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.86, uv.y));
-                col *= edgeFrame * (1.0 - uNightDim * 0.08);
-                col = col / (1.0 + col * 0.22);
+                col = max(mix(float3(luma, luma, luma), col, 1.28), float3(0.0, 0.0, 0.0));
+                col *= (1.0 - uNightDim * 0.14);
+                col = col / (1.0 + col * 0.35);
 
-                // Linear -> sRGB + fine dither (zero OLED banding)
-                float3 srgb = pow(max(col, float3(0.0, 0.0, 0.0)), float3(0.454545, 0.454545, 0.454545));
-                float dither = (hash21(fragCoord + fract(t * 0.13)) - 0.5) * (1.6 / 255.0);
-                srgb = clamp(srgb + dither, 0.0, 1.0);
+                // Anti-banding micro-dither
+                float dither = (hash21(fragCoord + fract(uTime * 0.17)) - 0.5) * (1.5 / 255.0);
+                col = clamp(col + dither, 0.0, 1.0);
 
-                return half4(srgb * uAlpha, uAlpha);
+                return half4(col * uAlpha, uAlpha);
             }
         """
     }

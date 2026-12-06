@@ -252,7 +252,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="Evolves continuously across radiant liquid-glass textures and infinite color harmonies—adapting automatically to your music, unlocks, swipes, tilt, and night comfort."
+                        android:text="Auto-morphs across 4 sculpted OLED light forms—Liquid Prism Silk, Arctic Aurora, Molten Caustics, and Prismatic Halos—over pitch-black velvet with razor-sharp starlight motes, shifting fresh on unlock and Quick Settings tap."
                         android:textColor="#94A3B8"
                         android:textSize="13sp" />
                 </LinearLayout>
