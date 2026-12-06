@@ -22,6 +22,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -202,14 +203,25 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             updateModeUi()
         }
 
-        // Clean Settings toggle
-        btnToggleSettings.setOnClickListener {
-            showingSettings = !showingSettings
-            panelMain.visibility = if (showingSettings) View.GONE else View.VISIBLE
-            panelSettings.visibility = if (showingSettings) View.VISIBLE else View.GONE
-            txtHeaderTitle.text = if (showingSettings) "Settings" else "BeatWall"
-            btnToggleSettings.text = if (showingSettings) "Done" else "Settings"
+        // Clean Settings toggle + Back gesture support
+        fun setSettingsOpen(open: Boolean) {
+            showingSettings = open
+            panelMain.visibility = if (open) View.GONE else View.VISIBLE
+            panelSettings.visibility = if (open) View.VISIBLE else View.GONE
+            txtHeaderTitle.text = if (open) "Settings" else "BeatWall"
+            btnToggleSettings.text = if (open) "Done" else "Settings"
         }
+        btnToggleSettings.setOnClickListener { setSettingsOpen(!showingSettings) }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (showingSettings) {
+                    setSettingsOpen(false)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         // Gallery controls
         val vault = PhotoVaultManager.getInstance(applicationContext)

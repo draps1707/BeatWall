@@ -664,7 +664,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         val out = ArrayList<Candidate>()
         val cat = URLEncoder.encode(WIKIMEDIA_CATEGORIES[Random.nextInt(WIKIMEDIA_CATEGORIES.size)], "UTF-8")
         val startChar = ('A' + Random.nextInt(26)).toString()
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=$cat&gcmtype=file&gcmlimit=24&gcmsort=sortkey&gcmstartsortkeyprefix=$startChar&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=2200&format=json"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=categorymembers&gcmtitle=$cat&gcmtype=file&gcmlimit=24&gcmsort=sortkey&gcmstartsortkeyprefix=$startChar&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=3200&format=json"
         val jsonStr = httpGetText(url) ?: return out
         try {
             val pages = JSONObject(jsonStr).optJSONObject("query")?.optJSONObject("pages") ?: return out
@@ -798,7 +798,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         val title = obj.optString("title", "Fine Art")
                         val artist = obj.optString("artist_title", "")
                         val label = if (artist.isNotBlank() && artist != "null") "$title · $artist" else title
-                        val iiifUrl = "https://www.artic.edu/iiif/2/$imgId/full/1600,/0/default.jpg"
+                        val iiifUrl = "https://www.artic.edu/iiif/2/$imgId/full/2400,/0/default.jpg"
                         out.add(Candidate("aic_$imgId", "Museum", label.take(72), iiifUrl))
                     }
                 }
@@ -950,7 +950,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         val q = URLEncoder.encode(PIXABAY_TOPICS[Random.nextInt(PIXABAY_TOPICS.size)], "UTF-8")
         val cat = if (Random.nextBoolean()) "nature" else "places"
         val page = Random.nextInt(1, 5)
-        val url = "https://pixabay.com/api/?key=$encKey&q=$q&category=$cat&orientation=vertical&image_type=photo&safesearch=true&editors_choice=true&order=popular&per_page=40&page=$page&min_height=1600"
+        val url = "https://pixabay.com/api/?key=$encKey&q=$q&category=$cat&orientation=vertical&image_type=photo&safesearch=true&editors_choice=true&order=popular&per_page=40&page=$page&min_height=1200"
         val jsonStr = httpGetText(url) ?: return out
         try {
             val hits = JSONObject(jsonStr).optJSONArray("hits") ?: return out
@@ -977,8 +977,18 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val rw = raw.width
             val rh = raw.height
             val isLandscape = rw > rh
-            if (isLandscape && rh < 1200) return null
-            if (!isLandscape && (rh < 1300 || rw < 720)) return null
+            val minPortH = when (cand.source) {
+                "Pixabay" -> 1200
+                "Museum" -> 1400
+                else -> 1800
+            }
+            val minLandH = when (cand.source) {
+                "Pixabay" -> 1080
+                "Museum" -> 1200
+                else -> 1600
+            }
+            if (isLandscape && rh < minLandH) return null
+            if (!isLandscape && (rh < minPortH || rw < 720)) return null
 
             val targetAspect = targetW.toFloat() / targetH.toFloat()
             val srcAspect = rw.toFloat() / rh.toFloat()
@@ -1004,7 +1014,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val dest = File(vaultDir, fileName)
             val tmp = File(vaultDir, "$fileName.tmp")
             FileOutputStream(tmp).use { fos ->
-                fitted.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+                fitted.compress(Bitmap.CompressFormat.JPEG, 96, fos)
             }
             fitted.recycle()
             if (dest.exists()) dest.delete()

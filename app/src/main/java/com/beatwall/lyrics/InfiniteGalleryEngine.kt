@@ -5,36 +5,51 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import androidx.palette.graphics.Palette
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
- * BeatWall v19.0 — Infinite 4K/8K Gallery Renderer
+ * BeatWall v19.4 — Shared Singleton Infinite 4K/8K Gallery Engine
  *
- * - Razor-sharp 1:1 native OLED clarity on BOTH Lock Screen & Home Screen (zero blur!).
- * - Screen-Off Instant Pre-Swap: swaps to the next pre-decoded photo while the display is off,
- *   so every one of your 150 daily unlocks wakes up to a brand-new 4K photo in 0.00 ms!
- * - 0-FPS Idle Battery: draws once and halts the render loop completely until unlock,
- *   manual Next tap, Quick Settings tile tap, or Spotify Music Wallpaper takeover.
+ * Shared across BOTH Samsung One UI Lock Screen & Home Screen WallpaperService engines:
+ *   1. Lock Screen and Home Screen are ALWAYS 100% identical on every unlock.
+ *   2. 1.5-second screen-off debounce ensures exactly 1 photo advances per lock/unlock (never 2).
+ *   3. Single shared 4K bitmap in RAM (50% lower memory than separate Lock/Home engines).
+ *   4. Zero double-skip on Next / Quick Settings tile tap.
+ *   5. Official WallpaperColors.fromBitmap() + upper-35% dark-text hint for crisp One UI clocks.
  */
-class InfiniteGalleryEngine(
-    context: Context,
-    private val onNeedRedraw: () -> Unit = {},
-    private val onColorsChanged: () -> Unit = {}
-) {
+class InfiniteGalleryEngine private constructor(context: Context) {
+
+    interface EngineListener {
+        fun onNeedRedraw()
+        fun onColorsChanged()
+    }
 
     companion object {
         private const val MANUAL_CROSSFADE_SEC = 0.45f
+        private const val SCREEN_OFF_DEBOUNCE_MS = 1500L
+        private const val MANUAL_DEBOUNCE_MS = 350L
+
+        @Volatile
+        private var instance: InfiniteGalleryEngine? = null
+
+        fun getInstance(context: Context): InfiniteGalleryEngine {
+            return instance ?: synchronized(this) {
+                instance ?: InfiniteGalleryEngine(context.applicationContext).also { instance = it }
+            }
+        }
     }
 
     private val vault = PhotoVaultManager.getInstance(context)
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val stateLock = Any()
+    private val engineListeners = CopyOnWriteArrayList<EngineListener>()
 
     @Volatile private var currentMeta: PhotoVaultManager.PhotoMeta? = null
     @Volatile private var currentBitmap: Bitmap? = null
@@ -46,7 +61,9 @@ class InfiniteGalleryEngine(
     @Volatile private var crossfadeProgress = 1f
     @Volatile private var isDissolving = false
 
-    private var lastShuffleSeed = Int.MIN_VALUE
+    @Volatile private var lastScreenOffAdvanceMs = 0L
+    @Volatile private var lastManualAdvanceMs = 0L
+    @Volatile private var lastStepMs = 0L
 
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -71,38 +88,47 @@ class InfiniteGalleryEngine(
         }
     }
 
-    fun release() {
-        vault.removeListener(vaultListener)
+    fun addEngineListener(l: EngineListener) {
+        if (!engineListeners.contains(l)) engineListeners.add(l)
+    }
+
+    fun removeEngineListener(l: EngineListener) {
+        engineListeners.remove(l)
+    }
+
+    private fun notifyRedrawAll() {
+        for (l in engineListeners) {
+            try { l.onNeedRedraw() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun notifyColorsAll() {
+        for (l in engineListeners) {
+            try { l.onColorsChanged() } catch (_: Throwable) {}
+        }
     }
 
     fun currentPrimaryColor(): Int = primaryColor
     fun currentSecondaryColor(): Int = secondaryColor
     fun currentAccentColor(): Int = accentColor
 
-    fun triggerChargingRipple() {
-        // Gallery mode stays 100% crisp & distraction-free
-    }
-
-    fun seedFromMusicArt(art: ProcessedArt, trackKey: String? = null) {
-        // Music Wallpaper handles its own blurred album art; Gallery stays pure photography
-    }
-
-    fun beginSongSoulRelease() {
-        // Returning from music restores the crisp 4K photo cleanly
-    }
+    fun triggerChargingRipple() {}
+    fun seedFromMusicArt(art: ProcessedArt, trackKey: String? = null) {}
+    fun beginSongSoulRelease() {}
 
     fun isActivelyAnimatingExtra(): Boolean = isDissolving
-
     fun isGestureActive(targetPageOffset: Float): Boolean = false
 
     /**
-     * Called on ACTION_SCREEN_OFF while the screen is black:
-     * Immediately promotes the pre-decoded next photo into current so the very next unlock
-     * wakes up to a brand-new razor-sharp 4K photo in 0 ms!
+     * Debounced screen-off pre-swap: even if Samsung One UI fires ACTION_SCREEN_OFF on
+     * BOTH Lock and Home engines simultaneously, this advances EXACTLY ONCE!
      */
     fun advanceOnScreenOff() {
+        val now = SystemClock.elapsedRealtime()
         var promotedMeta: PhotoVaultManager.PhotoMeta? = null
         synchronized(stateLock) {
+            if (now - lastScreenOffAdvanceMs < SCREEN_OFF_DEBOUNCE_MS) return
+            lastScreenOffAdvanceMs = now
             val nBmp = nextBitmap
             val nMeta = nextMeta
             if (nBmp != null && !nBmp.isRecycled && nMeta != null) {
@@ -121,15 +147,19 @@ class InfiniteGalleryEngine(
             vault.setCurrentFileName(promotedMeta!!.fileName)
             extractColorsAsync(currentBitmap)
             prefetchNextAsync(promotedMeta!!.fileName)
+            notifyRedrawAll()
         } else {
             ensurePhotosLoaded()
         }
     }
 
-    /** Instant manual switch (Quick Settings tile, Next button, or Ban) with a silky 0.45s dissolve. */
+    /** Debounced immediate advance (Next button, Ban, or Quick Settings tile — never double-skips!). */
     fun advanceImmediately() {
+        val now = SystemClock.elapsedRealtime()
         var promotedMeta: PhotoVaultManager.PhotoMeta? = null
         synchronized(stateLock) {
+            if (now - lastManualAdvanceMs < MANUAL_DEBOUNCE_MS) return
+            lastManualAdvanceMs = now
             val nBmp = nextBitmap
             val nMeta = nextMeta
             if (nBmp != null && !nBmp.isRecycled && nMeta != null) {
@@ -148,9 +178,8 @@ class InfiniteGalleryEngine(
             vault.setCurrentFileName(promotedMeta!!.fileName)
             extractColorsAsync(currentBitmap)
             prefetchNextAsync(promotedMeta!!.fileName)
-            onNeedRedraw()
+            notifyRedrawAll()
         } else {
-            // Decode a fresh one immediately if next wasn't preloaded yet
             decodeExecutor.execute {
                 val pick = vault.pickNextMeta(currentMeta?.fileName) ?: return@execute
                 val bmp = decodePhotoFile(pick) ?: return@execute
@@ -165,7 +194,7 @@ class InfiniteGalleryEngine(
                 vault.setCurrentFileName(pick.fileName)
                 extractColorsAsync(bmp)
                 prefetchNextAsync(pick.fileName)
-                onNeedRedraw()
+                notifyRedrawAll()
             }
         }
     }
@@ -188,7 +217,7 @@ class InfiniteGalleryEngine(
                         vault.markSeen(pick.fileName)
                         vault.setCurrentFileName(pick.fileName)
                         extractColorsAsync(bmp)
-                        onNeedRedraw()
+                        notifyRedrawAll()
                     }
                 }
             }
@@ -234,13 +263,11 @@ class InfiniteGalleryEngine(
 
     private fun extractColorsAsync(bmp: Bitmap?) {
         if (bmp == null || bmp.isRecycled) return
-        // Offload to background thread on tiny 48x96 sample (<2 ms, zero render-thread lag!)
         decodeExecutor.execute {
             try {
                 if (bmp.isRecycled) return@execute
                 val tiny = Bitmap.createScaledBitmap(bmp, 48, 96, false)
 
-                // Measure upper 35% (status bar + Lock Screen clock zone) luminance accurately
                 val topH = 34
                 val topPix = IntArray(48 * topH)
                 tiny.getPixels(topPix, 0, 48, 0, 0, 48, topH)
@@ -253,7 +280,6 @@ class InfiniteGalleryEngine(
                 }
                 val topBright = (topSum / topPix.size) > 0.58
 
-                // Use Android's official WallpaperColors.fromBitmap() so One UI gets exact Monet/Lock palette!
                 val sysColors = WallpaperColors.fromBitmap(tiny)
                 val pal = Palette.from(tiny).maximumColorCount(8).generate()
                 tiny.recycle()
@@ -273,7 +299,7 @@ class InfiniteGalleryEngine(
                     sysColors.tertiaryColor,
                     hints
                 )
-                onColorsChanged()
+                notifyColorsAll()
             } catch (_: Throwable) {}
         }
     }
@@ -286,21 +312,16 @@ class InfiniteGalleryEngine(
         targetTiltY: Float,
         zoomAmount: Float
     ) {
-        // Quick Settings tile tap OR Next/Ban button in MainActivity triggers immediate smooth switch!
-        if (lastShuffleSeed != config.paletteShuffleSeed) {
-            if (lastShuffleSeed != Int.MIN_VALUE) {
-                advanceImmediately()
-            }
-            lastShuffleSeed = config.paletteShuffleSeed
-        }
+        if (!isDissolving) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStepMs < 6L) return // Prevent 2x step speed if both Lock & Home draw simultaneously
+        lastStepMs = now
 
-        if (isDissolving) {
-            val dt = dtSec.coerceIn(0.001f, 0.05f)
-            crossfadeProgress = (crossfadeProgress + dt / MANUAL_CROSSFADE_SEC).coerceAtMost(1f)
-            if (crossfadeProgress >= 1f) {
-                isDissolving = false
-                prevBitmap = null
-            }
+        val dt = dtSec.coerceIn(0.001f, 0.05f)
+        crossfadeProgress = (crossfadeProgress + dt / MANUAL_CROSSFADE_SEC).coerceAtMost(1f)
+        if (crossfadeProgress >= 1f) {
+            isDissolving = false
+            prevBitmap = null
         }
     }
 
@@ -319,7 +340,6 @@ class InfiniteGalleryEngine(
         val prev = if (isDissolving) prevBitmap else null
 
         if (cur == null || cur.isRecycled) {
-            // Clean dark obsidian gradient while first-boot 4K photos download (~3 seconds)
             if (masterAlpha >= 254) {
                 fallbackPaint.shader = LinearGradient(
                     0f, 0f, 0f, height.toFloat(),
@@ -361,9 +381,9 @@ class InfiniteGalleryEngine(
     fun currentWallpaperColors(): WallpaperColors {
         cachedWallpaperColors?.let { return it }
         return WallpaperColors(
-            Color.valueOf(accentColor),
-            Color.valueOf(primaryColor),
-            Color.valueOf(secondaryColor),
+            android.graphics.Color.valueOf(accentColor),
+            android.graphics.Color.valueOf(primaryColor),
+            android.graphics.Color.valueOf(secondaryColor),
             WallpaperColors.HINT_SUPPORTS_DARK_THEME
         )
     }

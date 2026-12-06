@@ -70,20 +70,20 @@ class BeatWallService : WallpaperService() {
         private val tracker = MediaSessionTracker.getInstance(applicationContext)
         private val artProcessor = ArtEffectProcessor()
         private val landscapeEngine = LandscapeEngine()
-        private val auraEngine = InfiniteGalleryEngine(
-            context = applicationContext,
-            onNeedRedraw = {
+        private val auraEngine = InfiniteGalleryEngine.getInstance(applicationContext)
+        private val galleryEngineListener = object : InfiniteGalleryEngine.EngineListener {
+            override fun onNeedRedraw() {
                 postRender {
                     if (visible && surfaceReady && powerManager.isInteractive) {
                         updateLoopState()
                     }
                 }
-            },
-            onColorsChanged = {
+            }
+            override fun onColorsChanged() {
                 mainHandler.removeCallbacks(deferredColorsRunnable)
                 mainHandler.postDelayed(deferredColorsRunnable, 250L)
             }
-        )
+        }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var targetPageOffset = 0f
@@ -541,6 +541,7 @@ class BeatWallService : WallpaperService() {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(false)
             tracker.addListener(this)
+            auraEngine.addEngineListener(galleryEngineListener)
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -577,7 +578,7 @@ class BeatWallService : WallpaperService() {
             } catch (_: Exception) {
             }
             tracker.removeListener(this)
-            auraEngine.release()
+            auraEngine.removeEngineListener(galleryEngineListener)
             artProcessor.releaseCircadian()
             try {
                 unregisterReceiver(systemReceiver)
@@ -1162,10 +1163,20 @@ class BeatWallService : WallpaperService() {
                     val switchingTracks = prevState != null && activeState != null && prevState?.trackKey != activeState?.trackKey
                     val prevHeaderAlpha = if (switchingTracks) (1f - (t / 0.42f)).coerceIn(0f, 1f) else (1f - eased)
                     val nextHeaderAlpha = if (switchingTracks) ((t - 0.50f) / 0.50f).coerceIn(0f, 1f) else eased
-                    // Zero-dip Butter-Melt: outgoing wallpaper stays 100% solid underneath (no black blink!)
-                    // while incoming wallpaper melts cleanly 0% -> 100% on top at locked 120 Hz!
-                    drawState(canvas, prevState, isLock, 1f, frameTimeNanos, prevHeaderAlpha)
-                    drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
+                    // Zero-dip & zero-ghosting Butter-Melt across all 3 directions:
+                    if (prevState == null && activeState != null) {
+                        // Gallery -> Music: keep crisp 4K photo solid underneath while Music melts 0% -> 100% on top
+                        drawState(canvas, prevState, isLock, 1f, frameTimeNanos, 1f)
+                        drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
+                    } else if (prevState != null && activeState == null) {
+                        // Music -> Gallery: draw crisp 4K photo solid underneath first, melt old Music out 100% -> 0% on top!
+                        drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)
+                        drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
+                    } else {
+                        // Song A -> Song B: smooth track crossfade with zero lyric ghosting
+                        drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
+                        drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
+                    }
                 } else {
                     drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)
                 }
