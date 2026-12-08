@@ -2,6 +2,46 @@ package com.beatwall.lyrics
 
 import android.content.Context
 
+enum class WeatherPlacement(val id: Int, val label: String) {
+    LOCK_AND_HOME(0, "Lock & Home"),
+    LOCK_ONLY(1, "Lock Only"),
+    OFF(2, "Off");
+
+    companion object {
+        fun fromId(id: Int): WeatherPlacement = values().firstOrNull { it.id == id } ?: LOCK_AND_HOME
+    }
+}
+
+enum class WeatherIntensity(val id: Int, val label: String, val scale: Float) {
+    SUBTLE(0, "Subtle", 0.62f),
+    NORMAL(1, "Normal", 1.00f),
+    VIVID(2, "Vivid", 1.42f);
+
+    companion object {
+        fun fromId(id: Int): WeatherIntensity = values().firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
+enum class AmbientAtmosphere(val id: Int, val label: String) {
+    LIVE(0, "Live (Auto)"),
+    MORNING_SUN(1, "Morning Sun"),
+    GOLDEN_HOUR(2, "Golden Hour"),
+    BLUE_HOUR(3, "Blue Hour"),
+    CLEAR_NIGHT(4, "Starlit Night"),
+    CLOUDY(5, "Cloudy"),
+    FOG(6, "Fog & Mist"),
+    DRIZZLE(7, "Light Drizzle"),
+    HEAVY_RAIN(8, "Monsoon Rain"),
+    STORM(9, "Thunderstorm"),
+    SNOW(10, "Snowfall"),
+    SPRING_PETALS(11, "Spring Petals"),
+    AUTUMN_LEAVES(12, "Autumn Leaves");
+
+    companion object {
+        fun fromId(id: Int): AmbientAtmosphere = values().firstOrNull { it.id == id } ?: LIVE
+    }
+}
+
 data class GalleryConfig(
     val unsplashKey: String = "",
     val nasaKey: String = "",
@@ -17,7 +57,10 @@ data class GalleryConfig(
     val srcEsaWebb: Boolean = true,
     val srcMuseums: Boolean = true,
     val srcSmithsonian: Boolean = true,
-    val nightDarkMode: Boolean = true
+    val nightDarkMode: Boolean = true,
+    val weatherPlacement: WeatherPlacement = WeatherPlacement.LOCK_AND_HOME,
+    val weatherIntensity: WeatherIntensity = WeatherIntensity.NORMAL,
+    val weatherPreview: AmbientAtmosphere = AmbientAtmosphere.LIVE
 )
 
 object GalleryPreferences {
@@ -40,6 +83,14 @@ object GalleryPreferences {
     const val KEY_SRC_SMITHSONIAN = "gallery_src_smithsonian"
     const val KEY_NIGHT_DARK = "gallery_night_dark"
 
+    const val KEY_WEATHER_PLACEMENT = "gallery_weather_placement"
+    const val KEY_WEATHER_INTENSITY = "gallery_weather_intensity"
+    const val KEY_WEATHER_PREVIEW = "gallery_weather_preview"
+
+    fun isGalleryWeatherKey(key: String?): Boolean {
+        return key == KEY_WEATHER_PLACEMENT || key == KEY_WEATHER_INTENSITY || key == KEY_WEATHER_PREVIEW
+    }
+
     fun load(context: Context): GalleryConfig {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return GalleryConfig(
@@ -57,7 +108,10 @@ object GalleryPreferences {
             srcEsaWebb = p.getBoolean(KEY_SRC_ESA, true),
             srcMuseums = p.getBoolean(KEY_SRC_MUSEUMS, true),
             srcSmithsonian = p.getBoolean(KEY_SRC_SMITHSONIAN, true),
-            nightDarkMode = p.getBoolean(KEY_NIGHT_DARK, true)
+            nightDarkMode = p.getBoolean(KEY_NIGHT_DARK, true),
+            weatherPlacement = WeatherPlacement.fromId(p.getInt(KEY_WEATHER_PLACEMENT, WeatherPlacement.LOCK_AND_HOME.id)),
+            weatherIntensity = WeatherIntensity.fromId(p.getInt(KEY_WEATHER_INTENSITY, WeatherIntensity.NORMAL.id)),
+            weatherPreview = AmbientAtmosphere.fromId(p.getInt(KEY_WEATHER_PREVIEW, AmbientAtmosphere.LIVE.id))
         )
     }
 
@@ -72,6 +126,12 @@ object GalleryPreferences {
     fun setBool(context: Context, key: String, value: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(key, value)
+            .apply()
+    }
+
+    fun setInt(context: Context, key: String, value: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(key, value)
             .apply()
     }
 }

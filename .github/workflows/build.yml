@@ -1,4 +1,4 @@
-name: Build BeatWall v19.4 APK
+name: Build BeatWall v20.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v19.4)
+      - name: Build Signed Release APK (v20.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v19.4.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.0.apk
 
-      - name: Upload BeatWall v19.4 Release APK Artifact
+      - name: Upload BeatWall v20.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v19.4-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v19.4.apk"
+          name: BeatWall-v20.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v20.0.apk"
 
-      - name: Publish GitHub Release v19.4
+      - name: Publish GitHub Release v20.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v19.4
-          name: BeatWall v19.4
-          body: "BeatWall v19.4 — Lock=Home Sync & Final Polish: shared singleton 4K Gallery engine (100% identical Lock & Home wallpaper, 1 photo per unlock, 50% lower RAM), fixed Next/Tile double-skip, Back gesture in Settings, 3-way zero-dip zero-ghosting Butter-Melt between Gallery & Music, smart per-source 4K sharpness gate (fixing Pixabay + upgrading Wikimedia 3200px, Art Institute 2400px, JPEG 96)."
-          files: "**/app/build/outputs/apk/release/BeatWall-v19.4.apk"
+          tag_name: v20.0
+          name: BeatWall v20.0
+          body: "BeatWall v20.0 — Living Photo Ambient Weather Edition: Hybrid AGSL Refractive Rain-on-Glass + Volumetric Fog/God-Rays + Zero-GC Particle Engine across all 12 atmospheres (Morning Sun, Golden Hour, Blue Hour, Starlit Night + Meteor Showers, Cloudy, Fog/Mist, Light Drizzle, Monsoon Rain, Thunderstorm, Snowfall, Spring Petals, Autumn Leaves) on Lock & Home, driven by live Open-Meteo weather & SkyAstronomy with Subtle/Normal/Vivid intensity and 1-tap Preview."
+          files: "**/app/build/outputs/apk/release/BeatWall-v20.0.apk"
           fail_on_unmatched_files: false

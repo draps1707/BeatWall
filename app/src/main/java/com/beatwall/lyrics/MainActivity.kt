@@ -79,6 +79,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnSrcMuseums: Button
     private lateinit var btnSrcSmithsonian: Button
     private lateinit var btnNightDark: Button
+    private lateinit var txtWeatherLiveBadge: TextView
+    private lateinit var btnWeatherLockHome: Button
+    private lateinit var btnWeatherLockOnly: Button
+    private lateinit var btnWeatherOff: Button
+    private lateinit var btnIntensitySubtle: Button
+    private lateinit var btnIntensityNormal: Button
+    private lateinit var btnIntensityVivid: Button
+    private lateinit var btnWeatherPreview: Button
     private lateinit var edtUnsplashKey: EditText
     private lateinit var edtNasaKey: EditText
     private lateinit var edtPixabayKey: EditText
@@ -158,6 +166,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSrcMuseums = findViewById(R.id.btnSrcMuseums)
         btnSrcSmithsonian = findViewById(R.id.btnSrcSmithsonian)
         btnNightDark = findViewById(R.id.btnNightDark)
+        txtWeatherLiveBadge = findViewById(R.id.txtWeatherLiveBadge)
+        btnWeatherLockHome = findViewById(R.id.btnWeatherLockHome)
+        btnWeatherLockOnly = findViewById(R.id.btnWeatherLockOnly)
+        btnWeatherOff = findViewById(R.id.btnWeatherOff)
+        btnIntensitySubtle = findViewById(R.id.btnIntensitySubtle)
+        btnIntensityNormal = findViewById(R.id.btnIntensityNormal)
+        btnIntensityVivid = findViewById(R.id.btnIntensityVivid)
+        btnWeatherPreview = findViewById(R.id.btnWeatherPreview)
         edtUnsplashKey = findViewById(R.id.edtUnsplashKey)
         edtNasaKey = findViewById(R.id.edtNasaKey)
         edtPixabayKey = findViewById(R.id.edtPixabayKey)
@@ -250,6 +266,45 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         bindToggle(btnSrcMuseums, GalleryPreferences.KEY_SRC_MUSEUMS) { it.srcMuseums }
         bindToggle(btnSrcSmithsonian, GalleryPreferences.KEY_SRC_SMITHSONIAN) { it.srcSmithsonian }
         bindToggle(btnNightDark, GalleryPreferences.KEY_NIGHT_DARK) { it.nightDarkMode }
+
+        // Ambient Weather placement, intensity & preview controls
+        btnWeatherLockHome.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_PLACEMENT, WeatherPlacement.LOCK_AND_HOME.id)
+            refreshSourcePills()
+        }
+        btnWeatherLockOnly.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_PLACEMENT, WeatherPlacement.LOCK_ONLY.id)
+            refreshSourcePills()
+        }
+        btnWeatherOff.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_PLACEMENT, WeatherPlacement.OFF.id)
+            refreshSourcePills()
+        }
+        btnIntensitySubtle.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_INTENSITY, WeatherIntensity.SUBTLE.id)
+            refreshSourcePills()
+        }
+        btnIntensityNormal.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_INTENSITY, WeatherIntensity.NORMAL.id)
+            refreshSourcePills()
+        }
+        btnIntensityVivid.setOnClickListener {
+            GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_INTENSITY, WeatherIntensity.VIVID.id)
+            refreshSourcePills()
+        }
+        btnWeatherPreview.setOnClickListener {
+            val modes = AmbientAtmosphere.values()
+            val labels = modes.map { it.label }.toTypedArray()
+            val currentIdx = modes.indexOf(GalleryPreferences.load(this).weatherPreview).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Ambient Atmosphere")
+                .setSingleChoiceItems(labels, currentIdx) { dlg, which ->
+                    GalleryPreferences.setInt(this, GalleryPreferences.KEY_WEATHER_PREVIEW, modes[which].id)
+                    refreshSourcePills()
+                    dlg.dismiss()
+                }
+                .show()
+        }
 
         btnSaveKeys.setOnClickListener {
             GalleryPreferences.saveKeys(
@@ -436,6 +491,19 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         stylePill(btnSrcSmithsonian, c.srcSmithsonian)
         stylePill(btnNightDark, c.nightDarkMode)
         btnNightDark.text = if (c.nightDarkMode) "Dark photos at night · On" else "Dark photos at night · Off"
+
+        stylePill(btnWeatherLockHome, c.weatherPlacement == WeatherPlacement.LOCK_AND_HOME)
+        stylePill(btnWeatherLockOnly, c.weatherPlacement == WeatherPlacement.LOCK_ONLY)
+        stylePill(btnWeatherOff, c.weatherPlacement == WeatherPlacement.OFF)
+
+        stylePill(btnIntensitySubtle, c.weatherIntensity == WeatherIntensity.SUBTLE)
+        stylePill(btnIntensityNormal, c.weatherIntensity == WeatherIntensity.NORMAL)
+        stylePill(btnIntensityVivid, c.weatherIntensity == WeatherIntensity.VIVID)
+
+        btnWeatherPreview.text = "Atmosphere: ${c.weatherPreview.label} ▾"
+        val loc = LocationStore.load(this)
+        val wx = WeatherClient.getCachedOrRefresh(this, loc.lat, loc.lon)
+        txtWeatherLiveBadge.text = "${loc.cityName} · ${wx.tempC.roundToInt()}°C · ${wx.windKmh.roundToInt()} km/h"
     }
 
     private fun refreshGalleryCard() {

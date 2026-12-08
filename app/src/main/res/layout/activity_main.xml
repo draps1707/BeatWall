@@ -625,6 +625,151 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- Ambient Weather Card (Photo Ambient Effects) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    app:cardBackgroundColor="#141416"
+                    app:cardCornerRadius="22dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="18dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Ambient Weather"
+                            android:textColor="#F5F5F7"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtWeatherLiveBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:layout_marginBottom="14dp"
+                            android:text="Live weather &amp; seasonal atmosphere"
+                            android:textColor="#8E8E93"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnWeatherLockHome"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Lock &amp; Home"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnWeatherLockOnly"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Lock Only"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnWeatherOff"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="0.7"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Off"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnIntensitySubtle"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Subtle"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnIntensityNormal"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Normal"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnIntensityVivid"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Vivid"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnWeatherPreview"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="42dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Atmosphere: Live (Auto) ▾"
+                            android:textAllCaps="false"
+                            android:textColor="#F5F5F7"
+                            android:textSize="13sp"
+                            app:backgroundTint="#2C2C2E"
+                            app:cornerRadius="14dp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
                 <!-- Sources Card (Sleek Monochrome Tappable Pills — zero purple checkboxes!) -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"

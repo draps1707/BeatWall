@@ -29,7 +29,8 @@ data class WeatherState(
     val cloudHighPct: Int = 10,
     val tempC: Float = 24f,
     val visibilityM: Float = 12000f,
-    val precipMm: Float = 0f
+    val precipMm: Float = 0f,
+    val wmoCode: Int = 0
 )
 
 object WeatherClient {
@@ -73,7 +74,7 @@ object WeatherClient {
             val savedPrecip = prefs.getFloat(KEY_PRECIP, 0f)
             cachedState = WeatherState(
                 mapWmoCode(savedCode), savedWind, savedCloud, savedHum,
-                savedGusts, savedDir, savedCLow, savedCHigh, savedTemp, savedVis, savedPrecip
+                savedGusts, savedDir, savedCLow, savedCHigh, savedTemp, savedVis, savedPrecip, savedCode
             )
             lastCheckMs = prefs.getLong(KEY_TS, 0L)
         }
@@ -113,7 +114,7 @@ object WeatherClient {
 
                         val st = WeatherState(
                             mapWmoCode(code), wind, cloud, hum,
-                            gusts, wdir, cLow, cHigh, temp, vis, precip
+                            gusts, wdir, cLow, cHigh, temp, vis, precip, code
                         )
                         cachedState = st
                         lastCheckMs = System.currentTimeMillis()

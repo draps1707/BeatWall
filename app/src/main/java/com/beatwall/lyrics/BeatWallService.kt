@@ -248,6 +248,12 @@ class BeatWallService : WallpaperService() {
         // Instant live refresh when Quick Settings tile or MainActivity changes Aura or Biomes settings
         private val prefsChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             postRender {
+                if (GalleryPreferences.isGalleryWeatherKey(key)) {
+                    auraEngine.reloadGalleryConfig()
+                    if (visible && surfaceReady && powerManager.isInteractive) {
+                        updateLoopState()
+                    }
+                }
                 if (AuraPreferences.isAuraKey(key)) {
                     val prevMode = auraConfig.mode
                     auraConfig = AuraPreferences.load(applicationContext)
@@ -913,8 +919,11 @@ class BeatWallService : WallpaperService() {
             if (isLowBattery) return false
             val st = activeState
             if (st != null && !st.isPlaying) return false
-            // 0-FPS idle battery for sharp 4K Gallery (only animates during 0.45s manual dissolve or music!)
-            if (isAuraIdle) return false
+            // 0-FPS idle on calm midday / OFF; cool ~28 fps when a live Photo Ambient Weather effect is active!
+            if (isAuraIdle) {
+                val isLockNow = keyguardManager.isKeyguardLocked
+                return auraEngine.isWeatherActive(weatherState, getSkySnapshot(isLockNow), isLockNow)
+            }
             return true
         }
 
@@ -1077,7 +1086,8 @@ class BeatWallService : WallpaperService() {
 
                 // Step Luminous Aura fluid shader when idle or crossfading to/from idle
                 if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null || activeState?.processedArt == null)) {
-                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom)
+                    val isLockNow = keyguardManager.isKeyguardLocked
+                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom, weatherState, getSkySnapshot(isLockNow), isLockNow)
                 }
 
                 // Momentum & friction phase integrators for music physics + NotebookLM studio
@@ -1203,7 +1213,7 @@ class BeatWallService : WallpaperService() {
 
             if (state == null) {
                 if (auraConfig.mode == WallpaperMode.AURA) {
-                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
+                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha, weatherState, getSkySnapshot(isLock), isLock)
                     return
                 }
                 val sky = getSkySnapshot(isLock)

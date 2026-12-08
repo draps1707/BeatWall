@@ -46,7 +46,10 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         }
     }
 
-    private val vault = PhotoVaultManager.getInstance(context)
+    private val appContext = context.applicationContext
+    private val vault = PhotoVaultManager.getInstance(appContext)
+    private val weatherEngine = PhotoAmbientWeatherEngine()
+    @Volatile private var galleryConfig: GalleryConfig = GalleryPreferences.load(appContext)
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val stateLock = Any()
     private val engineListeners = CopyOnWriteArrayList<EngineListener>()
@@ -115,6 +118,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
     fun triggerChargingRipple() {}
     fun seedFromMusicArt(art: ProcessedArt, trackKey: String? = null) {}
     fun beginSongSoulRelease() {}
+
+    fun reloadGalleryConfig() {
+        galleryConfig = GalleryPreferences.load(appContext)
+    }
+
+    fun isWeatherActive(weather: WeatherState, sky: SkySnapshot, isLock: Boolean): Boolean {
+        return weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock) != null
+    }
 
     fun isActivelyAnimatingExtra(): Boolean = isDissolving
     fun isGestureActive(targetPageOffset: Float): Boolean = false
@@ -310,18 +321,26 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         targetPageOffset: Float,
         targetTiltX: Float,
         targetTiltY: Float,
-        zoomAmount: Float
+        zoomAmount: Float,
+        weather: WeatherState? = null,
+        sky: SkySnapshot? = null,
+        isLock: Boolean = false
     ) {
-        if (!isDissolving) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastStepMs < 6L) return // Prevent 2x step speed if both Lock & Home draw simultaneously
         lastStepMs = now
 
         val dt = dtSec.coerceIn(0.001f, 0.05f)
-        crossfadeProgress = (crossfadeProgress + dt / MANUAL_CROSSFADE_SEC).coerceAtMost(1f)
-        if (crossfadeProgress >= 1f) {
-            isDissolving = false
-            prevBitmap = null
+        if (isDissolving) {
+            crossfadeProgress = (crossfadeProgress + dt / MANUAL_CROSSFADE_SEC).coerceAtMost(1f)
+            if (crossfadeProgress >= 1f) {
+                isDissolving = false
+                prevBitmap = null
+            }
+        }
+        if (weather != null && sky != null) {
+            val activeMode = weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
+            weatherEngine.step(dt, activeMode, weather, sky)
         }
     }
 
@@ -332,7 +351,10 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         config: AuraConfig,
         lockBlend: Float,
         zoomAmount: Float,
-        masterAlpha: Int
+        masterAlpha: Int,
+        weather: WeatherState? = null,
+        sky: SkySnapshot? = null,
+        isLock: Boolean = false
     ) {
         if (width <= 0 || height <= 0 || masterAlpha <= 2) return
 
@@ -352,16 +374,29 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             return
         }
 
+        val activeMode = if (weather != null && sky != null) {
+            weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
+        } else null
+        val intensityScale = galleryConfig.weatherIntensity.scale
+
         if (prev != null && !prev.isRecycled && crossfadeProgress < 0.995f) {
             val t = crossfadeProgress.coerceIn(0f, 1f)
             val eased = t * t * (3f - 2f * t)
             drawCrispCenterCrop(canvas, prev, width, height, masterAlpha)
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
-                drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
+                if (activeMode != null && weather != null) {
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather)
+                } else {
+                    drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
+                }
             }
         } else {
-            drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
+            if (activeMode != null && weather != null) {
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather)
+            } else {
+                drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
+            }
         }
     }
 
