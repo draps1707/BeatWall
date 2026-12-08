@@ -922,7 +922,7 @@ class BeatWallService : WallpaperService() {
             // 0-FPS idle on calm midday / OFF; cool ~28 fps when a live Photo Ambient Weather effect is active!
             if (isAuraIdle) {
                 val isLockNow = keyguardManager.isKeyguardLocked
-                return auraEngine.isWeatherActive(weatherState, getSkySnapshot(isLockNow), isLockNow)
+                return auraEngine.isWeatherActive(cachedWeather, getSkySnapshot(isLockNow), isLockNow)
             }
             return true
         }
@@ -1087,7 +1087,7 @@ class BeatWallService : WallpaperService() {
                 // Step Luminous Aura fluid shader when idle or crossfading to/from idle
                 if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null || activeState?.processedArt == null)) {
                     val isLockNow = keyguardManager.isKeyguardLocked
-                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom, weatherState, getSkySnapshot(isLockNow), isLockNow)
+                    auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom, cachedWeather, getSkySnapshot(isLockNow), isLockNow)
                 }
 
                 // Momentum & friction phase integrators for music physics + NotebookLM studio
@@ -1212,10 +1212,6 @@ class BeatWallService : WallpaperService() {
             val timeSec = frameTimeNanos / 1_000_000_000.0
 
             if (state == null) {
-                if (auraConfig.mode == WallpaperMode.AURA) {
-                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha, weatherState, getSkySnapshot(isLock), isLock)
-                    return
-                }
                 val sky = getSkySnapshot(isLock)
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs - lastEnvCacheMs >= 15_000L || lastEnvCacheMs == 0L) {
@@ -1232,6 +1228,10 @@ class BeatWallService : WallpaperService() {
                     cachedMin = effMin
                     cachedLoc = LocationStore.load(applicationContext)
                     cachedWeather = WeatherClient.getCachedOrRefresh(applicationContext, cachedLoc.lat, cachedLoc.lon)
+                }
+                if (auraConfig.mode == WallpaperMode.AURA) {
+                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha, cachedWeather, sky, isLock)
+                    return
                 }
                 val weatherState = cachedWeather
                 val circ = artProcessor.getCircadianTheme(cachedDay, cachedMin, sky.sunAltDeg, weatherState.humidityPct)
