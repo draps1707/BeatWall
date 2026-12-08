@@ -1,4 +1,4 @@
-name: Build BeatWall v20.0 APK
+name: Build BeatWall v20.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v20.0)
+      - name: Build Signed Release APK (v20.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.1.apk
 
-      - name: Upload BeatWall v20.0 Release APK Artifact
+      - name: Upload BeatWall v20.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v20.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v20.0.apk"
+          name: BeatWall-v20.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v20.1.apk"
 
-      - name: Publish GitHub Release v20.0
+      - name: Publish GitHub Release v20.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v20.0
-          name: BeatWall v20.0
-          body: "BeatWall v20.0 — Living Photo Ambient Weather Edition: Hybrid AGSL Refractive Rain-on-Glass + Volumetric Fog/God-Rays + Zero-GC Particle Engine across all 12 atmospheres (Morning Sun, Golden Hour, Blue Hour, Starlit Night + Meteor Showers, Cloudy, Fog/Mist, Light Drizzle, Monsoon Rain, Thunderstorm, Snowfall, Spring Petals, Autumn Leaves) on Lock & Home, driven by live Open-Meteo weather & SkyAstronomy with Subtle/Normal/Vivid intensity and 1-tap Preview."
-          files: "**/app/build/outputs/apk/release/BeatWall-v20.0.apk"
+          tag_name: v20.1
+          name: BeatWall v20.1
+          body: "BeatWall v20.1 — Time-of-Day Curation & Smart Sky Guard: 4-bucket photo curation (Morning, Day, Evening, Night), targeted Night fetching so dark hours never fall back to daytime skies, smart sky-aware Starlight guard (no stars over bright clouds), compulsory Muzei-style Night Focus vignette after 10 PM, and Time-of-Day mood tags on the hero card."
+          files: "**/app/build/outputs/apk/release/BeatWall-v20.1.apk"
           fail_on_unmatched_files: false

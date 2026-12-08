@@ -519,7 +519,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
 
         val cur = vault.getCurrentMeta()
         if (cur != null) {
-            txtWallpaperSource.text = cur.source.uppercase(Locale.US)
+            txtWallpaperSource.text = "${cur.source.uppercase(Locale.US)} · ${cur.timeBucket}"
             txtWallpaperTitle.text = cur.title
             btnFavPhoto.text = if (cur.isFavorite) "Saved ✓" else "Save"
             val file = vault.getFileForMeta(cur)

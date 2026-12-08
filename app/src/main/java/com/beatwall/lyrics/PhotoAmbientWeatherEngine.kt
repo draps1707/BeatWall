@@ -214,6 +214,10 @@ class PhotoAmbientWeatherEngine {
     private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val nightVignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lastVigW = 0
+    private var lastVigH = 0
+    private var nightVigShader: android.graphics.RadialGradient? = null
     private val floraPath = Path()
     private val destRect = RectF()
 
@@ -428,7 +432,9 @@ class PhotoAmbientWeatherEngine {
         mode: AmbientAtmosphere?,
         intensityScale: Float,
         photoAccentColor: Int,
-        weather: WeatherState
+        weather: WeatherState,
+        skyLuma: Float = 0.25f,
+        isDeepSpacePhoto: Boolean = false
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
@@ -472,6 +478,13 @@ class PhotoAmbientWeatherEngine {
             canvas.drawBitmap(bmp, null, destRect, agslPaint)
         }
 
+        // Compulsory Night Focus Vignette (10 PM - 6 AM): keeps dark-room unlocks comfortable (inspired by Muzei)
+        val cal = Calendar.getInstance()
+        val hourNow = cal.get(Calendar.HOUR_OF_DAY)
+        if ((hourNow >= 22 || hourNow < 6) && alpha > 10) {
+            drawCompulsoryNightFocus(canvas, width, height, (alpha / 255f).coerceIn(0f, 1f), skyLuma)
+        }
+
         if (mode == null || alpha <= 10) return
         val alphaF = (alpha / 255f).coerceIn(0f, 1f)
 
@@ -509,11 +522,35 @@ class PhotoAmbientWeatherEngine {
             }
             AmbientAtmosphere.SNOW -> drawSnowflakes(canvas, width, height, intensityScale, alphaF, photoAccentColor)
             AmbientAtmosphere.MORNING_SUN -> drawSunlitMotes(canvas, width, height, intensityScale, alphaF, photoAccentColor)
-            AmbientAtmosphere.CLEAR_NIGHT -> drawStarlight(canvas, width, height, intensityScale, alphaF, photoAccentColor)
+            AmbientAtmosphere.CLEAR_NIGHT -> {
+                // Smart Sky-Aware Star Guard: NEVER draw stars over bright daytime skies!
+                if (skyLuma <= 0.34f) {
+                    val spaceScale = if (isDeepSpacePhoto) 0.45f else 1.0f
+                    drawStarlight(canvas, width, height, intensityScale * spaceScale, alphaF, photoAccentColor)
+                }
+            }
             AmbientAtmosphere.SPRING_PETALS -> drawFlora(canvas, width, height, true, intensityScale, alphaF, photoAccentColor)
             AmbientAtmosphere.AUTUMN_LEAVES -> drawFlora(canvas, width, height, false, intensityScale, alphaF, photoAccentColor)
             else -> Unit
         }
+    }
+
+    private fun drawCompulsoryNightFocus(canvas: Canvas, width: Int, height: Int, alphaF: Float, skyLuma: Float) {
+        if (nightVigShader == null || lastVigW != width || lastVigH != height) {
+            lastVigW = width
+            lastVigH = height
+            val rad = maxOf(width, height) * 0.72f
+            nightVigShader = android.graphics.RadialGradient(
+                width * 0.5f, height * 0.46f, rad,
+                intArrayOf(0x00000000, 0x3804060D, 0x8202040A.toInt()),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        val extraDim = if (skyLuma > 0.45f) 1.25f else 1.0f
+        nightVignettePaint.shader = nightVigShader
+        nightVignettePaint.alpha = (210f * alphaF * extraDim).toInt().coerceIn(0, 245)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), nightVignettePaint)
     }
 
     private fun getOrBuildPhotoShader(bmp: Bitmap, scale: Float, left: Float, top: Float): BitmapShader {

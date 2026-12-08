@@ -378,6 +378,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
         } else null
         val intensityScale = galleryConfig.weatherIntensity.scale
+        val curSkyLuma = currentMeta?.skyLuma ?: 0.28f
+        val isDeepSpace = currentMeta?.source == "NASA" || currentMeta?.source == "ESA Webb"
 
         if (prev != null && !prev.isRecycled && crossfadeProgress < 0.995f) {
             val t = crossfadeProgress.coerceIn(0f, 1f)
@@ -385,15 +387,15 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             drawCrispCenterCrop(canvas, prev, width, height, masterAlpha)
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
-                if (activeMode != null && weather != null) {
-                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather)
+                if (weather != null) {
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace)
                 } else {
                     drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
                 }
             }
         } else {
-            if (activeMode != null && weather != null) {
-                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather)
+            if (weather != null) {
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace)
             } else {
                 drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
             }

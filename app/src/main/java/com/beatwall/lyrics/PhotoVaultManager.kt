@@ -61,7 +61,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         val isDark: Boolean,
         val seen: Boolean,
         val isFavorite: Boolean,
-        val addedAt: Long
+        val addedAt: Long,
+        val timeBucket: String = "DAY", // MORNING, DAY, EVENING, NIGHT
+        val skyLuma: Float = 0.45f
     )
 
     data class Candidate(
@@ -112,6 +114,12 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             "golden hour desert canyon",
             "volcano glacier aerial",
             "ancient temple architecture"
+        )
+        private val UNSPLASH_NIGHT_TOPICS = arrayOf(
+            "milky way night sky mountains",
+            "aurora borealis dark night",
+            "neon city skyline night",
+            "starry night desert canyon"
         )
         private val NASA_QUERIES = arrayOf("nebula", "galaxy", "earth from space", "aurora", "jwst", "hubble")
         private val PIXABAY_TOPICS = arrayOf(
@@ -263,12 +271,22 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return File(vaultDir, meta.fileName)
     }
 
-    /** Round-Robin Source Deck picker: guarantees rich source diversity on every unlock + night dark mode. */
+    fun currentTargetBucket(): String {
+        val cal = Calendar.getInstance()
+        val h = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
+        return when {
+            h in 5.5f..10.0f -> "MORNING"
+            h in 10.0f..16.5f -> "DAY"
+            h in 16.5f..19.5f -> "EVENING"
+            else -> "NIGHT"
+        }
+    }
+
+    /** Round-Robin Source Deck picker with 4-Bucket Time-of-Day Curation! */
     fun pickNextMeta(avoidFileName: String?): PhotoMeta? {
         val cfg = GalleryPreferences.load(appContext)
-        val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val preferDark = cfg.nightDarkMode && (hour >= 22 || hour < 6)
+        val bucket = currentTargetBucket()
+        val isNightHour = bucket == "NIGHT"
 
         synchronized(lock) {
             if (metaMap.isEmpty()) return null
@@ -283,11 +301,35 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val unseen = pool.filter { !it.seen }
             val stage1 = if (unseen.isNotEmpty()) unseen else pool
 
-            val stage2 = if (preferDark) {
-                val darks = stage1.filter { it.isDark }
-                if (darks.isNotEmpty()) darks else stage1
+            // 4-Bucket Time-of-Day matching (Night stays strictly dark/space/evening-twilight!)
+            val bucketMatched = when (bucket) {
+                "NIGHT" -> {
+                    val strictNight = stage1.filter { it.timeBucket == "NIGHT" || it.isDark || it.skyLuma < 0.32f }
+                    if (strictNight.isNotEmpty()) strictNight
+                    else {
+                        val duskFallback = stage1.filter { it.timeBucket == "EVENING" || it.skyLuma < 0.45f }
+                        if (duskFallback.isNotEmpty()) duskFallback else stage1
+                    }
+                }
+                "MORNING" -> {
+                    val morn = stage1.filter { it.timeBucket == "MORNING" || it.timeBucket == "DAY" }
+                    if (morn.isNotEmpty()) morn else stage1
+                }
+                "EVENING" -> {
+                    val eve = stage1.filter { it.timeBucket == "EVENING" || it.timeBucket == "NIGHT" }
+                    if (eve.isNotEmpty()) eve else stage1
+                }
+                else -> {
+                    val day = stage1.filter { it.timeBucket == "DAY" || it.timeBucket == "MORNING" || (!it.isDark && it.timeBucket != "NIGHT") }
+                    if (day.isNotEmpty()) day else stage1
+                }
+            }
+
+            val stage2 = if (cfg.nightDarkMode && isNightHour) {
+                val darks = bucketMatched.filter { it.isDark || it.skyLuma < 0.34f }
+                if (darks.isNotEmpty()) darks else bucketMatched
             } else {
-                stage1
+                bucketMatched
             }
 
             // Round-Robin Source Rotation: strongly prefer sources NOT shown in the last few unlocks!
@@ -453,7 +495,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 if (cfg.srcEsaWebb) addPool("ESA Webb", fetchEsaWebbCandidates())
                 if (cfg.srcMuseums) addPool("Museum", fetchMuseumCandidates())
                 if (cfg.srcUnsplash && cfg.unsplashKey.isNotBlank()) {
-                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH))
+                    val nightCount = synchronized(lock) { metaMap.values.count { !it.seen && (it.timeBucket == "NIGHT" || it.isDark) } }
+                    val forceNightTopic = nightCount < 25 || currentTargetBucket() == "NIGHT"
+                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH, forceNightTopic))
                 }
                 if (cfg.srcNasa) addPool("NASA", fetchNasaCandidates(cfg.nasaKey))
                 if (cfg.srcPixabay && cfg.pixabayKey.isNotBlank()) {
@@ -853,9 +897,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return out
     }
 
-    private fun fetchUnsplashCandidates(apiKey: String, targetW: Int, targetH: Int): List<Candidate> {
+    private fun fetchUnsplashCandidates(apiKey: String, targetW: Int, targetH: Int, preferNight: Boolean = false): List<Candidate> {
         val out = ArrayList<Candidate>()
-        val topic = URLEncoder.encode(UNSPLASH_TOPICS[Random.nextInt(UNSPLASH_TOPICS.size)], "UTF-8")
+        val poolTopics = if (preferNight) UNSPLASH_NIGHT_TOPICS else UNSPLASH_TOPICS
+        val topic = URLEncoder.encode(poolTopics[Random.nextInt(poolTopics.size)], "UTF-8")
         val url = "https://api.unsplash.com/photos/random?count=30&orientation=portrait&content_filter=high&query=$topic"
         val jsonStr = httpGetText(
             url,
@@ -1007,7 +1052,15 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
             canvas.drawBitmap(raw, srcRect, RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), paint)
 
-            val isDark = computeAverageLuma(fitted) < 0.34f
+            val (avgLuma, skyLuma, warmth) = analyzePhotoMood(fitted)
+            val isDark = avgLuma < 0.34f
+            val timeBucket = when {
+                cand.source == "NASA" || cand.source == "ESA Webb" -> "NIGHT"
+                avgLuma < 0.32f || skyLuma < 0.28f -> "NIGHT"
+                warmth > 0.08f && avgLuma < 0.58f -> "EVENING"
+                warmth > 0.03f && skyLuma >= 0.45f -> "MORNING"
+                else -> "DAY"
+            }
             val toneTag = if (isDark) "dark" else "bright"
             val safeId = cand.id.replace(Regex("[^A-Za-z0-9_]"), "_")
             val fileName = "${cand.source.lowercase().replace(" ", "")}_${toneTag}_${safeId}.jpg"
@@ -1028,7 +1081,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 isDark = isDark,
                 seen = false,
                 isFavorite = false,
-                addedAt = System.currentTimeMillis()
+                addedAt = System.currentTimeMillis(),
+                timeBucket = timeBucket,
+                skyLuma = skyLuma
             )
         } catch (_: Throwable) {
             return null
@@ -1037,19 +1092,33 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun computeAverageLuma(bmp: Bitmap): Float {
-        val sample = Bitmap.createScaledBitmap(bmp, 16, 32, false)
-        val pix = IntArray(16 * 32)
-        sample.getPixels(pix, 0, 16, 0, 0, 16, 32)
+    /** Returns Triple(avgLuma, upper40PctSkyLuma, redMinusBlueWarmth) in <1 ms. */
+    private fun analyzePhotoMood(bmp: Bitmap): Triple<Float, Float, Float> {
+        val w = 16
+        val h = 32
+        val sample = Bitmap.createScaledBitmap(bmp, w, h, false)
+        val pix = IntArray(w * h)
+        sample.getPixels(pix, 0, w, 0, 0, w, h)
         sample.recycle()
         var sum = 0.0
-        for (p in pix) {
+        var skySum = 0.0
+        var warmSum = 0.0
+        val skyCut = w * 13 // top ~40%
+        for (i in pix.indices) {
+            val p = pix[i]
             val r = ((p ushr 16) and 0xFF) / 255.0
             val g = ((p ushr 8) and 0xFF) / 255.0
             val b = (p and 0xFF) / 255.0
-            sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+            val l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            sum += l
+            warmSum += (r - b)
+            if (i < skyCut) skySum += l
         }
-        return (sum / pix.size).toFloat()
+        return Triple(
+            (sum / pix.size).toFloat(),
+            (skySum / skyCut).toFloat(),
+            (warmSum / pix.size).toFloat()
+        )
     }
 
     private fun pruneVaultLocked() {
@@ -1163,15 +1232,23 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         val fav = o.optBoolean("fav", false)
                         val file = if (fav && File(favDir, fn).exists()) File(favDir, fn) else File(vaultDir, fn)
                         if (!file.exists() || file.length() < 2048L) continue
+                        val srcName = o.optString("src", "Gallery")
+                        val isDk = o.optBoolean("dark", false)
+                        val defBucket = when {
+                            srcName == "NASA" || srcName == "ESA Webb" || isDk -> "NIGHT"
+                            else -> "DAY"
+                        }
                         metaMap[fn] = PhotoMeta(
                             fileName = fn,
                             id = o.optString("id", fn),
-                            source = o.optString("src", "Gallery"),
+                            source = srcName,
                             title = o.optString("title", "4K Photo"),
-                            isDark = o.optBoolean("dark", false),
+                            isDark = isDk,
                             seen = o.optBoolean("seen", false),
                             isFavorite = fav,
-                            addedAt = o.optLong("ts", 0L)
+                            addedAt = o.optLong("ts", 0L),
+                            timeBucket = o.optString("bucket", defBucket),
+                            skyLuma = o.optDouble("sky", if (isDk) 0.22 else 0.55).toFloat()
                         )
                     }
                 }
@@ -1193,6 +1270,8 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         .put("seen", m.seen)
                         .put("fav", m.isFavorite)
                         .put("ts", m.addedAt)
+                        .put("bucket", m.timeBucket)
+                        .put("sky", m.skyLuma.toDouble())
                 )
             }
             metaFile.writeText(arr.toString())
