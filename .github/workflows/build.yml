@@ -1,4 +1,4 @@
-name: Build BeatWall v20.3 APK
+name: Build BeatWall v20.4 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v20.3)
+      - name: Build Signed Release APK (v20.4)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.3.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.4.apk
 
-      - name: Upload BeatWall v20.3 Release APK Artifact
+      - name: Upload BeatWall v20.4 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v20.3-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v20.3.apk"
+          name: BeatWall-v20.4-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v20.4.apk"
 
-      - name: Publish GitHub Release v20.3
+      - name: Publish GitHub Release v20.4
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v20.3
-          name: BeatWall v20.3
-          body: "BeatWall v20.3 — Reliable Rotation, Visual Dedupe & 400-Photo Vault: Fixes paused-music rotation lock and CPU-sleep prefetch misses, adds 64-bit perceptual dHash duplicate detection across Bing/Spotlight/sources, raises vault to 400 with 12-hour WorkManager sync + manual +200 deep pull, enforces bucket-first Morning/Day/Evening/Night curation, adds deep-space & bright-sky weather guards, and migrates legacy cached photos."
-          files: "**/app/build/outputs/apk/release/BeatWall-v20.3.apk"
+          tag_name: v20.4
+          name: BeatWall v20.4
+          body: "BeatWall v20.4 — Reliable Rotation, Visual Dedupe & 400-Photo Vault: Fixes paused-music rotation lock and CPU-sleep prefetch misses, adds 64-bit perceptual dHash duplicate detection across Bing/Spotlight/sources, raises vault to 400 with 12-hour WorkManager sync + manual +200 deep pull, enforces bucket-first Morning/Day/Evening/Night curation, adds deep-space & bright-sky weather guards, and migrates legacy cached photos."
+          files: "**/app/build/outputs/apk/release/BeatWall-v20.4.apk"
           fail_on_unmatched_files: false

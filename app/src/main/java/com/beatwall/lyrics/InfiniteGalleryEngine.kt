@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
@@ -300,22 +301,66 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 val topBright = (topSum / topPix.size) > 0.58
 
                 val sysColors = WallpaperColors.fromBitmap(tiny)
-                val pal = Palette.from(tiny).maximumColorCount(8).generate()
+                val pal = Palette.from(tiny).maximumColorCount(16).generate()
                 tiny.recycle()
 
                 primaryColor = pal.getDarkVibrantColor(pal.getDarkMutedColor(0xFF0F172A.toInt()))
                 secondaryColor = pal.getMutedColor(0xFF1E293B.toInt())
                 accentColor = pal.getVibrantColor(pal.getLightVibrantColor(0xFF38BDF8.toInt()))
 
+                // Pick the photo's richest chromatic hero swatches instead of sky-dominated white/grey!
+                val hsv = FloatArray(3)
+                fun swatchSat(rgb: Int): Float {
+                    Color.colorToHSV(rgb, hsv)
+                    return hsv[1]
+                }
+                val richSwatches = pal.swatches
+                    .filter { it.population >= 10 }
+                    .sortedByDescending { swatchSat(it.rgb) * (0.4f + (it.population.toFloat() / 4608f).coerceAtMost(0.6f)) }
+
+                val rawHero = pal.vibrantSwatch?.rgb
+                    ?: pal.darkVibrantSwatch?.rgb
+                    ?: pal.lightVibrantSwatch?.rgb
+                    ?: richSwatches.firstOrNull()?.rgb
+                    ?: sysColors.primaryColor.toArgb()
+
+                val rawSecond = pal.darkVibrantSwatch?.rgb?.takeIf { it != rawHero }
+                    ?: pal.mutedSwatch?.rgb?.takeIf { it != rawHero }
+                    ?: richSwatches.getOrNull(1)?.rgb
+                    ?: sysColors.secondaryColor?.toArgb()
+                    ?: rawHero
+
+                val rawThird = pal.lightVibrantSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
+                    ?: pal.darkMutedSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
+                    ?: richSwatches.getOrNull(2)?.rgb
+                    ?: sysColors.tertiaryColor?.toArgb()
+                    ?: rawSecond
+
+                // Tune saturation & brightness so One UI "Colour adapted from wallpaper" shows rich hues
+                // (greens, pinks, purples, golds, blues) and stays dark & readable on bright white/foggy skies!
+                fun tuneForOneUi(rgb: Int, darkTextTop: Boolean): Color {
+                    Color.colorToHSV(rgb, hsv)
+                    val isChromatic = hsv[1] >= 0.14f
+                    if (isChromatic) {
+                        hsv[1] = hsv[1].coerceIn(0.46f, 0.88f)
+                    }
+                    hsv[2] = if (darkTextTop) {
+                        hsv[2].coerceIn(0.24f, 0.54f)
+                    } else {
+                        hsv[2].coerceIn(0.50f, 0.86f)
+                    }
+                    return Color.valueOf(Color.HSVToColor(hsv))
+                }
+
                 val hints = if (topBright) {
                     WallpaperColors.HINT_SUPPORTS_DARK_TEXT
                 } else {
-                    sysColors.colorHints
+                    WallpaperColors.HINT_SUPPORTS_DARK_THEME
                 }
                 cachedWallpaperColors = WallpaperColors(
-                    sysColors.primaryColor,
-                    sysColors.secondaryColor,
-                    sysColors.tertiaryColor,
+                    tuneForOneUi(rawHero, topBright),
+                    tuneForOneUi(rawSecond, topBright),
+                    tuneForOneUi(rawThird, topBright),
                     hints
                 )
                 notifyColorsAll()
