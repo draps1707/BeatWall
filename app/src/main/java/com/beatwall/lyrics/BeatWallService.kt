@@ -74,8 +74,11 @@ class BeatWallService : WallpaperService() {
         private val galleryEngineListener = object : InfiniteGalleryEngine.EngineListener {
             override fun onNeedRedraw() {
                 postRender {
-                    if (visible && surfaceReady && powerManager.isInteractive) {
-                        updateLoopState()
+                    if (visible && surfaceReady) {
+                        drawSingleStaticFrame()
+                        if (powerManager.isInteractive) {
+                            updateLoopState()
+                        }
                     }
                 }
             }
@@ -533,8 +536,16 @@ class BeatWallService : WallpaperService() {
                             if (auraConfig.mode == WallpaperMode.AURA) {
                                 auraEngine.ensureNextPrefetched()
                             }
+                            if (visible && surfaceReady) {
+                                drawSingleStaticFrame()
+                            }
                         }
-                        Intent.ACTION_USER_PRESENT -> { /* keep backdrop steady on unlock */ }
+                        Intent.ACTION_USER_PRESENT -> {
+                            // Ensure S23 Ultra ultrasonic fingerprint unlock from screen-off paints fresh photo immediately
+                            if (visible && surfaceReady) {
+                                drawSingleStaticFrame()
+                            }
+                        }
                         Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
                         PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updateBatteryFlags(null)
                     }
@@ -718,23 +729,40 @@ class BeatWallService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             postRender {
                 this.visible = visible
-                if (visible && powerManager.isInteractive) {
+                if (visible) {
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
                     if (activeState == null && auraConfig.mode == WallpaperMode.AURA) {
                         auraEngine.ensurePhotosLoaded()
                     }
-                    // Pillar 4: Defer sky/astronomy & session refreshes 450ms (strictly AFTER One UI's unlock/app-close animation!)
-                    if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
-                        renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
-                        renderHandler.postDelayed(deferredEnvRefreshRunnable, 450L)
+                    // Immediately paint the fresh photo onto the surface (fixes S23 Ultra ultrasonic fingerprint-from-off stale buffer)
+                    drawSingleStaticFrame()
+
+                    if (powerManager.isInteractive) {
+                        // Pillar 4: Defer sky/astronomy & session refreshes 450ms (strictly AFTER One UI's unlock/app-close animation!)
+                        if (hiddenMs > 15_000L || lastEnvCacheMs == 0L) {
+                            renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
+                            renderHandler.postDelayed(deferredEnvRefreshRunnable, 450L)
+                        }
+                        if (hiddenMs > 60_000L) {
+                            renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                            renderHandler.postDelayed(deferredSessionRefreshRunnable, 450L)
+                        }
+                        updateTiltSensor()
+                        snapToCurrentPosition()
+                        updateLoopState()
+                    } else {
+                        // One UI ultrasonic wake can fire onVisibilityChanged(true) ~10ms before isInteractive flips true
+                        renderHandler.postDelayed({
+                            if (this.visible && surfaceReady) {
+                                drawSingleStaticFrame()
+                                if (powerManager.isInteractive) {
+                                    updateTiltSensor()
+                                    snapToCurrentPosition()
+                                    updateLoopState()
+                                }
+                            }
+                        }, 65L)
                     }
-                    if (hiddenMs > 60_000L) {
-                        renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
-                        renderHandler.postDelayed(deferredSessionRefreshRunnable, 450L)
-                    }
-                    updateTiltSensor()
-                    snapToCurrentPosition()
-                    updateLoopState()
                 } else {
                     lastHiddenAtMs = SystemClock.elapsedRealtime()
                     renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
@@ -987,6 +1015,14 @@ class BeatWallService : WallpaperService() {
                 frameScheduled = true
                 lastFrameNanos = 0L
                 choreographer.postFrameCallback(this)
+            }
+        }
+
+        private fun drawSingleStaticFrame() {
+            if (!visible || !surfaceReady || width <= 0 || height <= 0) return
+            try {
+                drawFrame(System.nanoTime())
+            } catch (_: Throwable) {
             }
         }
 
