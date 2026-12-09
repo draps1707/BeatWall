@@ -495,6 +495,12 @@ class PhotoAmbientWeatherEngine {
             mode == AmbientAtmosphere.CLOUDY ||
             mode == AmbientAtmosphere.CLEAR_AFTERNOON
         )
+        // Smart Top Clock Scrim: invisible (0%) on normal/dark skies; softly feathers a top-30%
+        // neutral shadow ONLY on bright white fog/snow/clouds so vibrant Lock clocks stay crisp!
+        if (skyLuma > 0.56f && alpha > 10) {
+            drawBrightSkyTopScrim(canvas, width, height, (alpha / 255f).coerceIn(0f, 1f), skyLuma)
+        }
+
         val cal = Calendar.getInstance()
         val hourNow = cal.get(Calendar.HOUR_OF_DAY)
         if ((hourNow >= 22 || hourNow < 6) && !isDaytimePreview && alpha > 10) {
@@ -640,6 +646,25 @@ class PhotoAmbientWeatherEngine {
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), flashPaint)
+        flashPaint.shader = null
+    }
+
+    private fun drawBrightSkyTopScrim(canvas: Canvas, width: Int, height: Int, alphaF: Float, skyLuma: Float) {
+        val t = ((skyLuma - 0.56f) / 0.30f).coerceIn(0f, 1f)
+        val topAlpha = (t * 102f * alphaF).toInt().coerceIn(0, 108)
+        if (topAlpha <= 2) return
+        val scrimH = height * 0.32f
+        flashPaint.shader = LinearGradient(
+            0f, 0f, 0f, scrimH,
+            intArrayOf(
+                Color.argb(topAlpha, 8, 12, 20),
+                Color.argb((topAlpha * 0.52f).toInt(), 8, 12, 20),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), scrimH, flashPaint)
         flashPaint.shader = null
     }
 

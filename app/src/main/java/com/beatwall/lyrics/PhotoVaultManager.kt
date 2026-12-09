@@ -580,7 +580,12 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             // Interleave candidates round-robin across all sources so EVERY source is represented!
             val filteredPools = bySource.values.map { pool ->
                 pool.distinctBy { it.id }
-                    .filter { it.id !in bannedSnapshot && it.id !in existingIds && it.id !in seenSnapshot }
+                    .filter {
+                        it.id !in bannedSnapshot &&
+                        it.id !in existingIds &&
+                        it.id !in seenSnapshot &&
+                        !isPortraitOrPeopleTitle(it.title)
+                    }
                     .toMutableList()
             }.filter { it.isNotEmpty() }.toMutableList()
 
@@ -1197,6 +1202,16 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             (skySum / skyCut).toFloat(),
             (warmSum / pix.size).toFloat()
         )
+    }
+
+    private fun isPortraitOrPeopleTitle(title: String): Boolean {
+        val low = title.lowercase(Locale.US)
+        val blocked = arrayOf(
+            "woman", "girl", "lady", "female", "man standing", "portrait", "hijab",
+            "model", "selfie", "bride", "couple", "fashion", "bikini", "lingerie",
+            "anime", "cosplay", "person wearing", "people sitting", "young man", "boy ", "child "
+        )
+        return blocked.any { low.contains(it) }
     }
 
     /** 64-bit 9x8 horizontal gradient perceptual hash (dHash) in <0.5 ms to block visual duplicates across sources. */

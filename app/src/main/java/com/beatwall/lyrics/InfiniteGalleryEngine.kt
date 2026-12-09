@@ -308,60 +308,60 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 secondaryColor = pal.getMutedColor(0xFF1E293B.toInt())
                 accentColor = pal.getVibrantColor(pal.getLightVibrantColor(0xFF38BDF8.toInt()))
 
-                // Pick the photo's richest chromatic hero swatches instead of sky-dominated white/grey!
+                // Pick the photo's richest chromatic hero swatches (ignoring grey/white skies!)
                 val hsv = FloatArray(3)
-                fun swatchSat(rgb: Int): Float {
+                fun chromaScore(rgb: Int, pop: Int): Float {
                     Color.colorToHSV(rgb, hsv)
-                    return hsv[1]
+                    if (hsv[1] < 0.16f || hsv[2] < 0.12f) return 0f
+                    val popWeight = 0.35f + (pop.toFloat() / 2200f).coerceAtMost(0.65f)
+                    return hsv[1] * hsv[1] * popWeight
                 }
                 val richSwatches = pal.swatches
-                    .filter { it.population >= 10 }
-                    .sortedByDescending { swatchSat(it.rgb) * (0.4f + (it.population.toFloat() / 4608f).coerceAtMost(0.6f)) }
+                    .filter { it.population >= 8 && chromaScore(it.rgb, it.population) > 0f }
+                    .sortedByDescending { chromaScore(it.rgb, it.population) }
 
-                val rawHero = pal.vibrantSwatch?.rgb
+                val rawHero = richSwatches.firstOrNull()?.rgb
+                    ?: pal.vibrantSwatch?.rgb
                     ?: pal.darkVibrantSwatch?.rgb
                     ?: pal.lightVibrantSwatch?.rgb
-                    ?: richSwatches.firstOrNull()?.rgb
                     ?: sysColors.primaryColor.toArgb()
 
-                val rawSecond = pal.darkVibrantSwatch?.rgb?.takeIf { it != rawHero }
-                    ?: pal.mutedSwatch?.rgb?.takeIf { it != rawHero }
-                    ?: richSwatches.getOrNull(1)?.rgb
+                val rawSecond = richSwatches.getOrNull(1)?.rgb?.takeIf { it != rawHero }
+                    ?: pal.darkVibrantSwatch?.rgb?.takeIf { it != rawHero }
+                    ?: pal.vibrantSwatch?.rgb?.takeIf { it != rawHero }
                     ?: sysColors.secondaryColor?.toArgb()
                     ?: rawHero
 
-                val rawThird = pal.lightVibrantSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
-                    ?: pal.darkMutedSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
-                    ?: richSwatches.getOrNull(2)?.rgb
+                val rawThird = richSwatches.getOrNull(2)?.rgb?.takeIf { it != rawHero && it != rawSecond }
+                    ?: pal.lightVibrantSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
+                    ?: pal.mutedSwatch?.rgb?.takeIf { it != rawHero && it != rawSecond }
                     ?: sysColors.tertiaryColor?.toArgb()
                     ?: rawSecond
 
-                // Tune saturation & brightness so One UI "Colour adapted from wallpaper" shows rich hues
-                // (greens, pinks, purples, golds, blues) and stays dark & readable on bright white/foggy skies!
-                fun tuneForOneUi(rgb: Int, darkTextTop: Boolean): Color {
+                // High-chroma seed tuning: One UI's Material You engine heavily desaturates Live Wallpaper
+                // seeds, so pushing chromatic seeds to S=0.90..1.0 / V=0.60..0.76 yields rich peach, coral,
+                // emerald, cyan, and lavender clocks (instead of washed-out white).
+                fun tuneHighChromaSeed(rgb: Int): Color {
                     Color.colorToHSV(rgb, hsv)
-                    val isChromatic = hsv[1] >= 0.14f
-                    if (isChromatic) {
-                        hsv[1] = hsv[1].coerceIn(0.46f, 0.88f)
-                    }
-                    hsv[2] = if (darkTextTop) {
-                        hsv[2].coerceIn(0.24f, 0.54f)
+                    if (hsv[1] >= 0.14f) {
+                        hsv[1] = hsv[1].coerceIn(0.90f, 1.0f)
+                        hsv[2] = hsv[2].coerceIn(0.60f, 0.76f)
                     } else {
-                        hsv[2].coerceIn(0.50f, 0.86f)
+                        // True monochrome photo: keep crisp cool slate instead of washed-out white
+                        hsv[0] = 215f
+                        hsv[1] = 0.22f
+                        hsv[2] = 0.64f
                     }
                     return Color.valueOf(Color.HSVToColor(hsv))
                 }
 
-                val hints = if (topBright) {
-                    WallpaperColors.HINT_SUPPORTS_DARK_TEXT
-                } else {
-                    WallpaperColors.HINT_SUPPORTS_DARK_THEME
-                }
+                // Always pass HINT_SUPPORTS_DARK_THEME so One UI 8.5/9 keeps rich adaptive color active
+                // (HINT_SUPPORTS_DARK_TEXT washes adaptive clocks out to white on One UI 8.5+).
                 cachedWallpaperColors = WallpaperColors(
-                    tuneForOneUi(rawHero, topBright),
-                    tuneForOneUi(rawSecond, topBright),
-                    tuneForOneUi(rawThird, topBright),
-                    hints
+                    tuneHighChromaSeed(rawHero),
+                    tuneHighChromaSeed(rawSecond),
+                    tuneHighChromaSeed(rawThird),
+                    WallpaperColors.HINT_SUPPORTS_DARK_THEME
                 )
                 notifyColorsAll()
             } catch (_: Throwable) {}
