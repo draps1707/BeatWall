@@ -436,7 +436,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             return
         }
 
-        val isOneUiTransition = wallpaperZoom > 0.01f || (lockBlend > 0.02f && lockBlend < 0.98f)
+        val isOneUiTransition = zoomAmount > 0.01f || (lockBlend > 0.02f && lockBlend < 0.98f)
         val activeMode = if (!isOneUiTransition && weather != null && sky != null) {
             weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
         } else null
