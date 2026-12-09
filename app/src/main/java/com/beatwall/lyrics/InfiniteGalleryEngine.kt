@@ -68,6 +68,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
     @Volatile private var lastScreenOffAdvanceMs = 0L
     @Volatile private var lastManualAdvanceMs = 0L
     @Volatile private var lastStepMs = 0L
+    @Volatile private var lastColorNotifyMs = 0L
+    @Volatile private var lastNotifiedPrimaryArgb = 0
 
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -107,9 +109,16 @@ class InfiniteGalleryEngine private constructor(context: Context) {
     }
 
     private fun notifyColorsAll() {
-        for (l in engineListeners) {
-            try { l.onColorsChanged() } catch (_: Throwable) {}
-        }
+        val now = SystemClock.elapsedRealtime()
+        val newPrimary = cachedWallpaperColors?.primaryColor?.toArgb() ?: 0
+        // Rate-limit to at most once every 4s and fire on ONLY ONE engine listener (not both Lock & Home)
+        // so Samsung's Wallpaper & Style never leaks RAM rebuilding Material You overlays!
+        if (newPrimary == lastNotifiedPrimaryArgb && (now - lastColorNotifyMs) < 30_000L) return
+        if ((now - lastColorNotifyMs) < 4_000L) return
+        lastColorNotifyMs = now
+        lastNotifiedPrimaryArgb = newPrimary
+        val first = engineListeners.firstOrNull() ?: return
+        try { first.onColorsChanged() } catch (_: Throwable) {}
     }
 
     fun currentPrimaryColor(): Int = primaryColor
@@ -427,7 +436,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             return
         }
 
-        val activeMode = if (weather != null && sky != null) {
+        val isOneUiTransition = wallpaperZoom > 0.01f || (lockBlend > 0.02f && lockBlend < 0.98f)
+        val activeMode = if (!isOneUiTransition && weather != null && sky != null) {
             weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
         } else null
         val intensityScale = galleryConfig.weatherIntensity.scale

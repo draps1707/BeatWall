@@ -84,7 +84,7 @@ class BeatWallService : WallpaperService() {
             }
             override fun onColorsChanged() {
                 mainHandler.removeCallbacks(deferredColorsRunnable)
-                mainHandler.postDelayed(deferredColorsRunnable, 250L)
+                mainHandler.postDelayed(deferredColorsRunnable, 850L)
             }
         }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
