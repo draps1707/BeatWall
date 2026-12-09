@@ -35,7 +35,8 @@ enum class AmbientAtmosphere(val id: Int, val label: String) {
     STORM(9, "Thunderstorm"),
     SNOW(10, "Snowfall"),
     SPRING_PETALS(11, "Spring Petals"),
-    AUTUMN_LEAVES(12, "Autumn Leaves");
+    AUTUMN_LEAVES(12, "Autumn Leaves"),
+    CLEAR_AFTERNOON(13, "Breezy Afternoon");
 
     companion object {
         fun fromId(id: Int): AmbientAtmosphere = values().firstOrNull { it.id == id } ?: LIVE

@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnBanPhoto: Button
     private lateinit var btnNextPhoto: Button
     private lateinit var btnSyncGallery: Button
+    private lateinit var btnDownloadMore: Button
     private lateinit var btnSrcBing: Button
     private lateinit var btnSrcSpotlight: Button
     private lateinit var btnSrcWikimedia: Button
@@ -154,6 +155,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnBanPhoto = findViewById(R.id.btnBanPhoto)
         btnNextPhoto = findViewById(R.id.btnNextPhoto)
         btnSyncGallery = findViewById(R.id.btnSyncGallery)
+        btnDownloadMore = findViewById(R.id.btnDownloadMore)
+        VaultSyncWorker.schedulePeriodicSync(this)
         btnSrcBing = findViewById(R.id.btnSrcBing)
         btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
         btnSrcWikimedia = findViewById(R.id.btnSrcWikimedia)
@@ -351,7 +354,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         }
 
         btnSyncGallery.setOnClickListener {
-            vault.triggerSync(force = true)
+            vault.triggerSync(force = true, deepBatch = false)
+            refreshGalleryCard()
+        }
+
+        btnDownloadMore.setOnClickListener {
+            Toast.makeText(this, "Downloading up to 200 fresh photos...", Toast.LENGTH_SHORT).show()
+            vault.triggerSync(force = true, deepBatch = true)
             refreshGalleryCard()
         }
 
@@ -516,6 +525,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         }
         btnSyncGallery.isEnabled = !stats.isSyncing
         btnSyncGallery.text = if (stats.isSyncing) "Syncing..." else "Refresh"
+        btnDownloadMore.isEnabled = !stats.isSyncing
+        btnDownloadMore.alpha = if (stats.isSyncing) 0.4f else 1.0f
 
         val cur = vault.getCurrentMeta()
         if (cur != null) {

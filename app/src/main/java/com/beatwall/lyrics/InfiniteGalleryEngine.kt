@@ -248,6 +248,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         }
     }
 
+    /** Called on ACTION_SCREEN_ON while CPU is awake so nextBitmap is always ready before screen-off! */
+    fun ensureNextPrefetched() {
+        val needNxt = synchronized(stateLock) { nextBitmap == null || nextBitmap?.isRecycled == true }
+        if (!needNxt) return
+        val curName = currentMeta?.fileName
+        prefetchNextAsync(curName)
+    }
+
     private fun prefetchNextAsync(avoidFileName: String?) {
         decodeExecutor.execute {
             val pick = vault.pickNextMeta(avoidFileName) ?: return@execute
@@ -380,6 +388,9 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         val intensityScale = galleryConfig.weatherIntensity.scale
         val curSkyLuma = currentMeta?.skyLuma ?: 0.28f
         val isDeepSpace = currentMeta?.source == "NASA" || currentMeta?.source == "ESA Webb"
+        val isPreviewMode = galleryConfig.weatherPreview != AmbientAtmosphere.LIVE
+        val moonIllum = sky?.moonIllumination ?: 0.5f
+        val moonUp = (sky?.moonAltDeg ?: 15f) > -2f
 
         if (prev != null && !prev.isRecycled && crossfadeProgress < 0.995f) {
             val t = crossfadeProgress.coerceIn(0f, 1f)
@@ -388,14 +399,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
                 if (weather != null) {
-                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace)
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp)
                 } else {
                     drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
                 }
             }
         } else {
             if (weather != null) {
-                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace)
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp)
             } else {
                 drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
             }

@@ -63,7 +63,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         val isFavorite: Boolean,
         val addedAt: Long,
         val timeBucket: String = "DAY", // MORNING, DAY, EVENING, NIGHT
-        val skyLuma: Float = 0.45f
+        val skyLuma: Float = 0.45f,
+        val dHash: Long = 0L,
+        val moodScored: Boolean = true
     )
 
     data class Candidate(
@@ -87,8 +89,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     }
 
     companion object {
-        private const val TARGET_VAULT_SIZE = 200
-        private const val REFILL_THRESHOLD = 65
+        private const val TARGET_VAULT_SIZE = 400
+        private const val REFILL_THRESHOLD = 150
+        private const val MIN_BUCKET_UNSEEN = 25
         private const val MAX_SEEN_HISTORY = 5000
         private const val USER_AGENT = "android:com.beatwall.lyrics:v19.3 (EditorialPhotography)"
 
@@ -128,7 +131,14 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             "ocean waves aerial",
             "misty forest",
             "waterfall canyon",
-            "architecture sunset"
+            "architecture sunset",
+            "sunrise mountains golden"
+        )
+        private val PIXABAY_NIGHT_TOPICS = arrayOf(
+            "night sky milky way",
+            "aurora borealis night",
+            "dark forest night stars",
+            "city skyline night"
         )
         private val REDDIT_SUBS = arrayOf("EarthPorn", "SpacePorn", "ArchitecturePorn", "CityPorn")
         private val MUSEUM_QUERIES = arrayOf("landscape", "ocean", "mountain", "sunset", "garden", "night sky")
@@ -147,6 +157,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     private val favDir = File(appContext.filesDir, "gallery_favorites_v19").apply { mkdirs() }
     private val metaFile = File(appContext.filesDir, "gallery_vault_meta_v19.json")
     private val seenFile = File(appContext.filesDir, "gallery_seen_ids_v19.txt")
+    private val seenHashesFile = File(appContext.filesDir, "gallery_seen_dhash_v20.txt")
     private val bannedFile = File(appContext.filesDir, "gallery_banned_ids_v19.txt")
 
     private val syncExecutor = Executors.newSingleThreadExecutor { r ->
@@ -160,6 +171,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     private val metaMap = LinkedHashMap<String, PhotoMeta>()
     private val seenIds = LinkedHashSet<String>()
+    private val seenHashes = LinkedHashSet<Long>()
     private val bannedIds = HashSet<String>()
     private val listeners = CopyOnWriteArrayList<Listener>()
 
@@ -178,6 +190,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     init {
         loadState()
         purgeWallhavenAndLegacy()
+        migrateLegacyMoodsAsync()
     }
 
     fun addListener(l: Listener) {
@@ -298,38 +311,52 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             }
             if (pool.isEmpty()) return null
 
-            val unseen = pool.filter { !it.seen }
-            val stage1 = if (unseen.isNotEmpty()) unseen else pool
-
-            // 4-Bucket Time-of-Day matching (Night stays strictly dark/space/evening-twilight!)
+            // 4-Bucket Time-of-Day matching FIRST across entire valid vault (never fall back to daytime at night!)
+            val isSpace = { m: PhotoMeta -> m.source == "NASA" || m.source == "ESA Webb" }
             val bucketMatched = when (bucket) {
                 "NIGHT" -> {
-                    val strictNight = stage1.filter { it.timeBucket == "NIGHT" || it.isDark || it.skyLuma < 0.32f }
+                    val strictNight = pool.filter { it.timeBucket == "NIGHT" || it.isDark || it.skyLuma < 0.32f }
                     if (strictNight.isNotEmpty()) strictNight
                     else {
-                        val duskFallback = stage1.filter { it.timeBucket == "EVENING" || it.skyLuma < 0.45f }
-                        if (duskFallback.isNotEmpty()) duskFallback else stage1
+                        val duskFallback = pool.filter { it.timeBucket == "EVENING" || it.skyLuma < 0.45f }
+                        if (duskFallback.isNotEmpty()) duskFallback else pool
                     }
                 }
                 "MORNING" -> {
-                    val morn = stage1.filter { it.timeBucket == "MORNING" || it.timeBucket == "DAY" }
-                    if (morn.isNotEmpty()) morn else stage1
+                    val strictMorn = pool.filter { it.timeBucket == "MORNING" && !isSpace(it) }
+                    if (strictMorn.isNotEmpty()) strictMorn
+                    else {
+                        val dayFallback = pool.filter { it.timeBucket == "DAY" && !isSpace(it) }
+                        if (dayFallback.isNotEmpty()) dayFallback else pool
+                    }
                 }
                 "EVENING" -> {
-                    val eve = stage1.filter { it.timeBucket == "EVENING" || it.timeBucket == "NIGHT" }
-                    if (eve.isNotEmpty()) eve else stage1
+                    val strictEve = pool.filter { it.timeBucket == "EVENING" }
+                    if (strictEve.isNotEmpty()) strictEve
+                    else {
+                        val nightFallback = pool.filter { it.timeBucket == "NIGHT" }
+                        if (nightFallback.isNotEmpty()) nightFallback else pool
+                    }
                 }
                 else -> {
-                    val day = stage1.filter { it.timeBucket == "DAY" || it.timeBucket == "MORNING" || (!it.isDark && it.timeBucket != "NIGHT") }
-                    if (day.isNotEmpty()) day else stage1
+                    val strictDay = pool.filter { (it.timeBucket == "DAY" || it.timeBucket == "MORNING") && !isSpace(it) && !it.isDark }
+                    if (strictDay.isNotEmpty()) strictDay
+                    else {
+                        val nonNight = pool.filter { it.timeBucket != "NIGHT" && !isSpace(it) }
+                        if (nonNight.isNotEmpty()) nonNight else pool
+                    }
                 }
             }
 
+            // Prefer UNSEEN photos inside the matched time-of-day bucket first!
+            val unseenInBucket = bucketMatched.filter { !it.seen }
+            val stage1 = if (unseenInBucket.isNotEmpty()) unseenInBucket else bucketMatched
+
             val stage2 = if (cfg.nightDarkMode && isNightHour) {
-                val darks = bucketMatched.filter { it.isDark || it.skyLuma < 0.34f }
-                if (darks.isNotEmpty()) darks else bucketMatched
+                val darks = stage1.filter { it.isDark || it.skyLuma < 0.34f }
+                if (darks.isNotEmpty()) darks else stage1
             } else {
-                bucketMatched
+                stage1
             }
 
             // Round-Robin Source Rotation: strongly prefer sources NOT shown in the last few unlocks!
@@ -360,26 +387,26 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     val it = seenIds.iterator()
                     if (it.hasNext()) { it.next(); it.remove() } else break
                 }
+                if (old.dHash != 0L) {
+                    seenHashes.add(old.dHash)
+                    while (seenHashes.size > MAX_SEEN_HISTORY) {
+                        val it = seenHashes.iterator()
+                        if (it.hasNext()) { it.next(); it.remove() } else break
+                    }
+                }
+                pruneVaultLocked()
                 saveStateLocked()
             }
 
             val unseenNow = metaMap.values.count { !it.seen }
-            if (unseenNow >= 15) {
-                val oldSeen = metaMap.values
-                    .filter { it.seen && !it.isFavorite && it.fileName != fileName && it.fileName != currentFileName }
-                    .sortedBy { it.addedAt }
-                val dropCount = (oldSeen.size - 10).coerceAtLeast(0)
-                for (i in 0 until dropCount) {
-                    val m = oldSeen[i]
-                    metaMap.remove(m.fileName)
-                    try { File(vaultDir, m.fileName).delete() } catch (_: Throwable) {}
-                }
-                if (dropCount > 0) saveStateLocked()
-            }
+            val nightUnseen = metaMap.values.count { !it.seen && (it.timeBucket == "NIGHT" || it.isDark) }
+            val morningUnseen = metaMap.values.count { !it.seen && it.timeBucket == "MORNING" }
+            val eveningUnseen = metaMap.values.count { !it.seen && it.timeBucket == "EVENING" }
+            val anyBucketLow = nightUnseen < MIN_BUCKET_UNSEEN || morningUnseen < MIN_BUCKET_UNSEEN || eveningUnseen < MIN_BUCKET_UNSEEN
 
             val now = System.currentTimeMillis()
-            val cooldownMs = if (unseenNow < 30) 30_000L else 5L * 60L * 1000L
-            if (unseenNow < REFILL_THRESHOLD && (now - lastAutoSyncAtMs > cooldownMs)) {
+            val cooldownMs = if (unseenNow < 40) 30_000L else 5L * 60L * 1000L
+            if ((unseenNow < REFILL_THRESHOLD || anyBucketLow) && (now - lastAutoSyncAtMs > cooldownMs)) {
                 shouldTriggerRefill = true
             }
         }
@@ -469,108 +496,155 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    fun triggerSync(force: Boolean = false) {
+    fun syncBlockingForWorker() {
+        if (isBatteryTooLowForBackgroundSync()) return
+        if (!syncing.compareAndSet(false, true)) return
+        lastAutoSyncAtMs = System.currentTimeMillis()
+        lastStatusMsg = "Auto-syncing..."
+        notifyListeners()
+        runSyncInternal(force = false, deepBatch = false)
+    }
+
+    fun triggerSync(force: Boolean = false, deepBatch: Boolean = false) {
         if (!force && isBatteryTooLowForBackgroundSync()) return
         if (!syncing.compareAndSet(false, true)) return
         lastAutoSyncAtMs = System.currentTimeMillis()
-        lastStatusMsg = "Refreshing photos..."
+        lastStatusMsg = if (deepBatch) "Fetching +200 batch..." else "Refreshing photos..."
         notifyListeners()
 
         syncExecutor.execute {
-            try {
-                val cfg = GalleryPreferences.load(appContext)
-                val (targetW, targetH) = getScreenSize()
+            runSyncInternal(force = force, deepBatch = deepBatch)
+        }
+    }
 
-                // Collect balanced candidates across ALL enabled sources!
-                val bySource = LinkedHashMap<String, MutableList<Candidate>>()
-                fun addPool(name: String, list: List<Candidate>) {
-                    if (list.isNotEmpty()) bySource.getOrPut(name) { ArrayList() }.addAll(list.shuffled())
-                }
+    private fun runSyncInternal(force: Boolean, deepBatch: Boolean) {
+        try {
+            val cfg = GalleryPreferences.load(appContext)
+            val (targetW, targetH) = getScreenSize()
 
-                if (cfg.srcBing) addPool("Bing", fetchBingCandidates())
-                if (cfg.srcSpotlight) addPool("Spotlight", fetchSpotlightCandidates())
-                if (cfg.srcWikimedia) addPool("Wikimedia", fetchWikimediaCandidates())
-                if (cfg.srcEarthView) addPool("Earth View", fetchEarthViewCandidates())
-                if (cfg.srcRedditPhoto) addPool("Photography", fetchRedditPhotoCandidates())
-                if (cfg.srcEsaWebb) addPool("ESA Webb", fetchEsaWebbCandidates())
-                if (cfg.srcMuseums) addPool("Museum", fetchMuseumCandidates())
-                if (cfg.srcUnsplash && cfg.unsplashKey.isNotBlank()) {
-                    val nightCount = synchronized(lock) { metaMap.values.count { !it.seen && (it.timeBucket == "NIGHT" || it.isDark) } }
-                    val forceNightTopic = nightCount < 25 || currentTargetBucket() == "NIGHT"
+            val nightCount = synchronized(lock) { metaMap.values.count { !it.seen && (it.timeBucket == "NIGHT" || it.isDark) } }
+            val forceNightTopic = nightCount < MIN_BUCKET_UNSEEN || currentTargetBucket() == "NIGHT"
+
+            // Collect balanced candidates across ALL enabled sources (multi-page when +200 deepBatch!)
+            val bySource = LinkedHashMap<String, MutableList<Candidate>>()
+            fun addPool(name: String, list: List<Candidate>) {
+                if (list.isNotEmpty()) bySource.getOrPut(name) { ArrayList() }.addAll(list.shuffled())
+            }
+
+            val pages = if (deepBatch) 3 else 1
+
+            if (cfg.srcBing) addPool("Bing", fetchBingCandidates())
+            if (cfg.srcSpotlight) addPool("Spotlight", fetchSpotlightCandidates())
+            if (cfg.srcWikimedia) {
+                repeat(pages) { addPool("Wikimedia", fetchWikimediaCandidates()) }
+            }
+            if (cfg.srcEarthView) addPool("Earth View", fetchEarthViewCandidates())
+            if (cfg.srcRedditPhoto) addPool("Photography", fetchRedditPhotoCandidates())
+            if (cfg.srcEsaWebb) addPool("ESA Webb", fetchEsaWebbCandidates())
+            if (cfg.srcMuseums) {
+                repeat(if (deepBatch) 2 else 1) { addPool("Museum", fetchMuseumCandidates()) }
+            }
+            if (cfg.srcUnsplash && cfg.unsplashKey.isNotBlank()) {
+                if (deepBatch) {
+                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH, preferNight = true))
+                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH, preferNight = false))
+                    addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH, preferNight = false))
+                } else {
                     addPool("Unsplash", fetchUnsplashCandidates(cfg.unsplashKey, targetW, targetH, forceNightTopic))
                 }
-                if (cfg.srcNasa) addPool("NASA", fetchNasaCandidates(cfg.nasaKey))
-                if (cfg.srcPixabay && cfg.pixabayKey.isNotBlank()) {
-                    addPool("Pixabay", fetchPixabayCandidates(cfg.pixabayKey))
+            }
+            if (cfg.srcNasa) {
+                repeat(if (deepBatch) 2 else 1) { addPool("NASA", fetchNasaCandidates(cfg.nasaKey)) }
+            }
+            if (cfg.srcPixabay && cfg.pixabayKey.isNotBlank()) {
+                if (deepBatch) {
+                    addPool("Pixabay", fetchPixabayCandidates(cfg.pixabayKey, preferNight = true))
+                    addPool("Pixabay", fetchPixabayCandidates(cfg.pixabayKey, preferNight = false))
+                } else {
+                    addPool("Pixabay", fetchPixabayCandidates(cfg.pixabayKey, forceNightTopic))
                 }
-                if (cfg.srcSmithsonian && cfg.nasaKey.isNotBlank()) {
-                    addPool("Smithsonian", fetchSmithsonianCandidates(cfg.nasaKey))
-                }
+            }
+            if (cfg.srcSmithsonian && cfg.nasaKey.isNotBlank()) {
+                addPool("Smithsonian", fetchSmithsonianCandidates(cfg.nasaKey))
+            }
 
-                val existingIds: Set<String>
-                val bannedSnapshot: Set<String>
-                val seenSnapshot: Set<String>
-                synchronized(lock) {
-                    existingIds = metaMap.values.map { it.id }.toHashSet()
-                    bannedSnapshot = bannedIds.toHashSet()
-                    seenSnapshot = seenIds.toHashSet()
-                }
+            val existingIds: Set<String>
+            val bannedSnapshot: Set<String>
+            val seenSnapshot: Set<String>
+            synchronized(lock) {
+                existingIds = metaMap.values.map { it.id }.toHashSet()
+                bannedSnapshot = bannedIds.toHashSet()
+                seenSnapshot = seenIds.toHashSet()
+            }
 
-                // Interleave candidates round-robin across all sources so EVERY source is represented!
-                val filteredPools = bySource.values.map { pool ->
-                    pool.distinctBy { it.id }
-                        .filter { it.id !in bannedSnapshot && it.id !in existingIds && it.id !in seenSnapshot }
-                        .toMutableList()
-                }.filter { it.isNotEmpty() }.toMutableList()
+            // Interleave candidates round-robin across all sources so EVERY source is represented!
+            val filteredPools = bySource.values.map { pool ->
+                pool.distinctBy { it.id }
+                    .filter { it.id !in bannedSnapshot && it.id !in existingIds && it.id !in seenSnapshot }
+                    .toMutableList()
+            }.filter { it.isNotEmpty() }.toMutableList()
 
-                val interleaved = ArrayList<Candidate>()
-                while (filteredPools.isNotEmpty()) {
-                    val it = filteredPools.iterator()
-                    while (it.hasNext()) {
-                        val p = it.next()
-                        if (p.isNotEmpty()) {
-                            interleaved.add(p.removeAt(0))
-                        } else {
-                            it.remove()
-                        }
+            val interleaved = ArrayList<Candidate>()
+            while (filteredPools.isNotEmpty()) {
+                val it = filteredPools.iterator()
+                while (it.hasNext()) {
+                    val p = it.next()
+                    if (p.isNotEmpty()) {
+                        interleaved.add(p.removeAt(0))
+                    } else {
+                        it.remove()
                     }
                 }
+            }
 
-                val currentUnseen = synchronized(lock) { metaMap.values.count { !it.seen } }
-                val needed = (160 - currentUnseen).coerceIn(25, 110)
-                val batchLimit = if (force) maxOf(60, needed) else needed
-                val toDownload = interleaved.take(batchLimit)
+            val currentUnseen = synchronized(lock) { metaMap.values.count { !it.seen } }
+            val needed = (260 - currentUnseen).coerceIn(30, 120)
+            val targetGoal = when {
+                deepBatch -> 200
+                force -> maxOf(60, needed)
+                else -> needed
+            }
+            val toDownload = interleaved.take(targetGoal + 40) // extra buffer for sharpness/duplicate rejections
 
-                if (toDownload.isEmpty()) {
-                    lastStatusMsg = "Up to date"
-                    return@execute
-                }
+            if (toDownload.isEmpty()) {
+                lastStatusMsg = "Up to date"
+                return
+            }
 
-                var savedCount = 0
-                for (cand in toDownload) {
-                    if (!force && isBatteryTooLowForBackgroundSync()) break
-                    val saved = downloadAndProcessCandidate(cand, targetW, targetH)
-                    if (saved != null) {
-                        synchronized(lock) {
+            var savedCount = 0
+            for (cand in toDownload) {
+                if (savedCount >= targetGoal) break
+                if (!force && isBatteryTooLowForBackgroundSync()) break
+                val saved = downloadAndProcessCandidate(cand, targetW, targetH)
+                if (saved != null) {
+                    var duplicate = false
+                    synchronized(lock) {
+                        if (saved.dHash != 0L && isVisualDuplicateLocked(saved.dHash)) {
+                            duplicate = true
+                        } else {
                             metaMap[saved.fileName] = saved
                             pruneVaultLocked()
                             saveStateLocked()
                             savedCount++
                         }
-                        lastStatusMsg = "Added $savedCount photo(s)..."
+                    }
+                    if (duplicate) {
+                        try { File(vaultDir, saved.fileName).delete() } catch (_: Throwable) {}
+                    } else {
+                        lastStatusMsg = if (deepBatch) "Adding $savedCount / $targetGoal..." else "Added $savedCount photo(s)..."
                         if (savedCount <= 3 || savedCount % 4 == 0) {
                             notifyListeners()
                         }
                     }
-                    try { Thread.sleep(220L) } catch (_: InterruptedException) { break }
                 }
-                lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp photos" else "Ready"
-            } catch (_: Throwable) {
-                lastStatusMsg = "Sync paused"
-            } finally {
-                syncing.set(false)
-                notifyListeners()
+                try { Thread.sleep(200L) } catch (_: InterruptedException) { break }
             }
+            lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp photos" else "Ready"
+        } catch (_: Throwable) {
+            lastStatusMsg = "Sync paused"
+        } finally {
+            syncing.set(false)
+            notifyListeners()
         }
     }
 
@@ -989,10 +1063,11 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return out
     }
 
-    private fun fetchPixabayCandidates(apiKey: String): List<Candidate> {
+    private fun fetchPixabayCandidates(apiKey: String, preferNight: Boolean = false): List<Candidate> {
         val out = ArrayList<Candidate>()
         val encKey = URLEncoder.encode(apiKey, "UTF-8")
-        val q = URLEncoder.encode(PIXABAY_TOPICS[Random.nextInt(PIXABAY_TOPICS.size)], "UTF-8")
+        val poolTopics = if (preferNight) PIXABAY_NIGHT_TOPICS else PIXABAY_TOPICS
+        val q = URLEncoder.encode(poolTopics[Random.nextInt(poolTopics.size)], "UTF-8")
         val cat = if (Random.nextBoolean()) "nature" else "places"
         val page = Random.nextInt(1, 5)
         val url = "https://pixabay.com/api/?key=$encKey&q=$q&category=$cat&orientation=vertical&image_type=photo&safesearch=true&editors_choice=true&order=popular&per_page=40&page=$page&min_height=1200"
@@ -1053,6 +1128,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             canvas.drawBitmap(raw, srcRect, RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), paint)
 
             val (avgLuma, skyLuma, warmth) = analyzePhotoMood(fitted)
+            val dHash = computeDHash(fitted)
             val isDark = avgLuma < 0.34f
             val timeBucket = when {
                 cand.source == "NASA" || cand.source == "ESA Webb" -> "NIGHT"
@@ -1083,7 +1159,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 isFavorite = false,
                 addedAt = System.currentTimeMillis(),
                 timeBucket = timeBucket,
-                skyLuma = skyLuma
+                skyLuma = skyLuma,
+                dHash = dHash,
+                moodScored = true
             )
         } catch (_: Throwable) {
             return null
@@ -1119,6 +1197,88 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             (skySum / skyCut).toFloat(),
             (warmSum / pix.size).toFloat()
         )
+    }
+
+    /** 64-bit 9x8 horizontal gradient perceptual hash (dHash) in <0.5 ms to block visual duplicates across sources. */
+    private fun computeDHash(bmp: Bitmap): Long {
+        val w = 9
+        val h = 8
+        val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+        val pix = IntArray(w * h)
+        small.getPixels(pix, 0, w, 0, 0, w, h)
+        small.recycle()
+        var hash = 0L
+        var bit = 0
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until 8) {
+                val p1 = pix[rowOff + x]
+                val p2 = pix[rowOff + x + 1]
+                val l1 = (((p1 ushr 16) and 0xFF) * 77 + ((p1 ushr 8) and 0xFF) * 150 + (p1 and 0xFF) * 29)
+                val l2 = (((p2 ushr 16) and 0xFF) * 77 + ((p2 ushr 8) and 0xFF) * 150 + (p2 and 0xFF) * 29)
+                if (l1 > l2) hash = hash or (1L shl bit)
+                bit++
+            }
+        }
+        return if (hash == 0L) 1L else hash
+    }
+
+    private fun isVisualDuplicateLocked(hash: Long): Boolean {
+        if (hash == 0L) return false
+        for (existing in seenHashes) {
+            if (java.lang.Long.bitCount(existing xor hash) <= 4) return true
+        }
+        for (m in metaMap.values) {
+            if (m.dHash != 0L && java.lang.Long.bitCount(m.dHash xor hash) <= 4) return true
+        }
+        return false
+    }
+
+    /** One-time background migration so pre-v20.1 cached photos get true skyLuma, timeBucket, and dHash. */
+    private fun migrateLegacyMoodsAsync() {
+        syncExecutor.execute {
+            val toScore = synchronized(lock) {
+                metaMap.values.filter { !it.moodScored || it.dHash == 0L }.toList()
+            }
+            if (toScore.isEmpty()) return@execute
+            var changed = false
+            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            for (m in toScore) {
+                try {
+                    val f = getFileForMeta(m)
+                    if (!f.exists() || f.length() < 2048L) continue
+                    val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: continue
+                    val (avgLuma, skyLuma, warmth) = analyzePhotoMood(bmp)
+                    val dh = computeDHash(bmp)
+                    bmp.recycle()
+                    val isDark = avgLuma < 0.34f
+                    val bucket = when {
+                        m.source == "NASA" || m.source == "ESA Webb" -> "NIGHT"
+                        avgLuma < 0.32f || skyLuma < 0.28f -> "NIGHT"
+                        warmth > 0.08f && avgLuma < 0.58f -> "EVENING"
+                        warmth > 0.03f && skyLuma >= 0.45f -> "MORNING"
+                        else -> "DAY"
+                    }
+                    synchronized(lock) {
+                        val cur = metaMap[m.fileName]
+                        if (cur != null) {
+                            metaMap[m.fileName] = cur.copy(
+                                isDark = isDark,
+                                timeBucket = bucket,
+                                skyLuma = skyLuma,
+                                dHash = dh,
+                                moodScored = true
+                            )
+                            changed = true
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            if (changed) {
+                synchronized(lock) { saveStateLocked() }
+                notifyListeners()
+            }
+        }
     }
 
     private fun pruneVaultLocked() {
@@ -1218,6 +1378,13 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 }
             } catch (_: Throwable) {}
             try {
+                if (seenHashesFile.exists()) {
+                    seenHashesFile.readLines().forEach { line ->
+                        line.trim().toLongOrNull()?.let { if (it != 0L) seenHashes.add(it) }
+                    }
+                }
+            } catch (_: Throwable) {}
+            try {
                 if (bannedFile.exists()) {
                     bannedFile.readLines().forEach { if (it.isNotBlank()) bannedIds.add(it.trim()) }
                 }
@@ -1248,7 +1415,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                             isFavorite = fav,
                             addedAt = o.optLong("ts", 0L),
                             timeBucket = o.optString("bucket", defBucket),
-                            skyLuma = o.optDouble("sky", if (isDk) 0.22 else 0.55).toFloat()
+                            skyLuma = o.optDouble("sky", if (isDk) 0.22 else 0.55).toFloat(),
+                            dHash = o.optLong("dh", 0L),
+                            moodScored = o.optBoolean("ms", o.has("sky"))
                         )
                     }
                 }
@@ -1272,12 +1441,17 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         .put("ts", m.addedAt)
                         .put("bucket", m.timeBucket)
                         .put("sky", m.skyLuma.toDouble())
+                        .put("dh", m.dHash)
+                        .put("ms", m.moodScored)
                 )
             }
             metaFile.writeText(arr.toString())
         } catch (_: Throwable) {}
         try {
             seenFile.writeText(seenIds.joinToString("\n"))
+        } catch (_: Throwable) {}
+        try {
+            seenHashesFile.writeText(seenHashes.joinToString("\n"))
         } catch (_: Throwable) {}
         try {
             bannedFile.writeText(bannedIds.joinToString("\n"))

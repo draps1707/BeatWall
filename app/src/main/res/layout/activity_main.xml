@@ -397,6 +397,21 @@
                             android:textSize="13sp" />
 
                         <Button
+                            android:id="@+id/btnDownloadMore"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="+200"
+                            android:textAllCaps="false"
+                            android:textColor="#93C5FD"
+                            android:textSize="13sp" />
+
+                        <Button
                             android:id="@+id/btnSyncGallery"
                             style="@style/Widget.Material3.Button.TextButton"
                             android:layout_width="wrap_content"
@@ -404,6 +419,8 @@
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="4dp"
                             android:text="Refresh"
                             android:textAllCaps="false"
                             android:textColor="#F5F5F7"

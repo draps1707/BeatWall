@@ -523,11 +523,16 @@ class BeatWallService : WallpaperService() {
                 postRender {
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_OFF -> {
-                            if (auraConfig.mode == WallpaperMode.AURA && activeState == null) {
+                            if (auraConfig.mode == WallpaperMode.AURA && activeState?.isPlaying != true) {
                                 auraEngine.advanceOnScreenOff()
                             }
                             stopLoop()
                             return@postRender
+                        }
+                        Intent.ACTION_SCREEN_ON -> {
+                            if (auraConfig.mode == WallpaperMode.AURA) {
+                                auraEngine.ensureNextPrefetched()
+                            }
                         }
                         Intent.ACTION_USER_PRESENT -> { /* keep backdrop steady on unlock */ }
                         Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
@@ -562,6 +567,7 @@ class BeatWallService : WallpaperService() {
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             updateBatteryFlags(stickyBatt)
+            VaultSyncWorker.schedulePeriodicSync(applicationContext)
             applicationContext.getSharedPreferences("beatwall_prefs", Context.MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(prefsChangeListener)
         }
