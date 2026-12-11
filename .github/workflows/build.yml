@@ -1,4 +1,4 @@
-name: Build BeatWall v21.3 APK
+name: Build BeatWall v21.4 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.3)
+      - name: Build Signed Release APK (v21.4)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.3.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.4.apk
 
-      - name: Upload BeatWall v21.3 Release APK Artifact
+      - name: Upload BeatWall v21.4 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.3-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.3.apk"
+          name: BeatWall-v21.4-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.4.apk"
 
-      - name: Publish GitHub Release v21.3
+      - name: Publish GitHub Release v21.4
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.3
-          name: BeatWall v21.3
-          body: "BeatWall v21.3 — Zero-Touch Multilingual & Auto-Calibrating Beat Edition: Switches AudioBeatReactor to SCALING_MODE_AS_PLAYED with automatic 4s rolling gain calibration and waveform backup (beats punch cleanly at any volume), adds automatic Odia/Hindi/Sanskrit/Bengali/Telugu/Tamil typography sizing & matra breathing room plus regional channel sanitization, restores intentional scrolling diagonal musical-note interlude rows, locks header OLED pixel shift together, adds a beat-breathing concert-stage halo for instrumentals, filters skipped tracks (<20s) from Weekly Pulse, fixes Pause-Melt resume, and removes all dead edge-charging/touch code."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.3.apk"
+          tag_name: v21.4
+          name: BeatWall v21.4
+          body: "BeatWall v21.4 — True Word-by-Word & Syllable Karaoke Edition: Adds WordSyncConverter (TTML + NetEase YRC to Enhanced LRC) and upgrades LrcLibClient with Tier 0A Unison (Better Lyrics open word-by-word TTML database) and Tier 0B NetEase native YRC word-sync ahead of LRCLIB, with seamless line-level fallback for regional/niche tracks and v3 cache auto-upgrade."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.4.apk"
           fail_on_unmatched_files: false

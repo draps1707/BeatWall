@@ -45,7 +45,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v2 cache key includes version tag, 4-second duration bucket & script preference
-        val cacheKey = sha256("v2|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v3|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -74,6 +74,25 @@ class LrcLibClient(context: Context) {
         val netReachable = BooleanArray(1)
 
         var syncedLrc: String? = null
+        var unisonLineFallback: String? = null
+
+        // Tier 0A: Unison (Better Lyrics open word-by-word TTML/richsync database — fast 2.2s timeout)
+        val unisonCand = queryUnisonWordSync(searchTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+        if (!unisonCand.isNullOrBlank()) {
+            if (WordSyncConverter.hasWordTimestamps(unisonCand)) {
+                syncedLrc = unisonCand
+            } else {
+                unisonLineFallback = unisonCand
+            }
+        }
+
+        // Tier 0B: NetEase Native Word-by-Word (YRC) — only accepted at Tier 0 if true word timestamps exist
+        if (syncedLrc.isNullOrBlank()) {
+            val netEaseYrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+            if (!netEaseYrc.isNullOrBlank() && WordSyncConverter.hasWordTimestamps(netEaseYrc)) {
+                syncedLrc = netEaseYrc
+            }
+        }
 
         // Tier 1A: LRCLIB exact /api/get (with album name first for Bollywood/soundtrack precision!)
         if (cleanAlbum.isNotBlank()) {
@@ -109,7 +128,10 @@ class LrcLibClient(context: Context) {
 
         // Tier 3: NetEase Cloud Music Public LRC Search with STRICT title + artist + duration scoring
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable)
+            syncedLrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
+        }
+        if (syncedLrc.isNullOrBlank() && !unisonLineFallback.isNullOrBlank()) {
+            syncedLrc = unisonLineFallback
         }
 
         // Tier 4 fake plain-text timestamp synthesis intentionally REMOVED:
@@ -348,17 +370,56 @@ class LrcLibClient(context: Context) {
         }
     }
 
+    private fun queryUnisonWordSync(
+        title: String,
+        artist: String,
+        album: String,
+        durationSec: Int,
+        netReachable: BooleanArray
+    ): String? {
+        return try {
+            val sEnc = URLEncoder.encode(title.trim(), "UTF-8")
+            val aEnc = URLEncoder.encode(artist.trim(), "UTF-8")
+            val albPart = if (album.isNotBlank()) "&album=${URLEncoder.encode(album.trim(), "UTF-8")}" else ""
+            val durPart = if (durationSec > 0) "&duration=$durationSec" else ""
+            val url = URL("https://unison.betterlyrics.org/lyrics?song=$sEnc&artist=$aEnc$albPart$durPart")
+            val body = httpGet(url, netReachable, timeoutMs = 2200) ?: return null
+            val trimmed = body.trim()
+            if (trimmed.isEmpty()) return null
+
+            val rawPayload = if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                obj.optString("ttml", "").takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("lyrics", "").takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("lrc", "").takeIf { it.isNotBlank() && it != "null" }
+                    ?: return null
+            } else {
+                trimmed
+            }
+
+            val converted = if (rawPayload.contains("<p", ignoreCase = true) || rawPayload.contains("<tt", ignoreCase = true)) {
+                WordSyncConverter.ttmlToEnhancedLrc(rawPayload)
+            } else {
+                rawPayload
+            }
+            if (!converted.isNullOrBlank() && LrcParser.parse(converted).isNotEmpty()) converted else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun queryNetEaseApi(
         title: String,
         artist: String,
         durationSec: Int,
         clean: TitleSanitizer.CleanTrack,
-        netReachable: BooleanArray
+        netReachable: BooleanArray,
+        wordOnly: Boolean = false
     ): String? {
         return try {
             val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
             val searchUrl = URL("https://music.163.com/api/search/get/web?s=$q&type=1&limit=5")
-            val searchBody = httpGet(searchUrl, netReachable) ?: return null
+            val searchBody = httpGet(searchUrl, netReachable, timeoutMs = if (wordOnly) 2200 else 3500) ?: return null
             val songs = JSONObject(searchBody)
                 .optJSONObject("result")
                 ?.optJSONArray("songs") ?: return null
@@ -390,9 +451,22 @@ class LrcLibClient(context: Context) {
             }
             if (bestSongId <= 0L) return null
 
-            val lyricUrl = URL("https://music.163.com/api/song/lyric?id=$bestSongId&lv=1")
-            val lyricBody = httpGet(lyricUrl, netReachable) ?: return null
-            val lrc = JSONObject(lyricBody)
+            // Request both native word-by-word YRC (yv=-1) and line-level LRC (lv=1)
+            val lyricUrl = URL("https://music.163.com/api/song/lyric?id=$bestSongId&lv=1&yv=-1")
+            val lyricBody = httpGet(lyricUrl, netReachable, timeoutMs = if (wordOnly) 2200 else 3500) ?: return null
+            val rootObj = JSONObject(lyricBody)
+            val rawYrc = rootObj.optJSONObject("yrc")
+                ?.optString("lyric")
+                ?.takeIf { it.isNotBlank() && it != "null" }
+            if (rawYrc != null) {
+                val converted = WordSyncConverter.yrcToEnhancedLrc(rawYrc)
+                if (!converted.isNullOrBlank() && LrcParser.parse(converted).isNotEmpty()) {
+                    return converted
+                }
+            }
+            if (wordOnly) return null
+
+            val lrc = rootObj
                 .optJSONObject("lrc")
                 ?.optString("lyric")
                 ?.takeIf { it.isNotBlank() && it != "null" }
@@ -402,12 +476,12 @@ class LrcLibClient(context: Context) {
         }
     }
 
-    private fun httpGet(url: URL, netReachable: BooleanArray? = null): String? {
+    private fun httpGet(url: URL, netReachable: BooleanArray? = null, timeoutMs: Int = 3500): String? {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 3500
-            readTimeout = 3500
-            setRequestProperty("User-Agent", "BeatWall/21.3.0 (https://github.com/beatwall)")
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "BeatWall/21.4.0 (https://github.com/beatwall)")
         }
         return try {
             val code = conn.responseCode
