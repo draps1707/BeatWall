@@ -428,12 +428,12 @@ class BeatWallService : WallpaperService() {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-        private val heroTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val heroTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-        private val heroArtistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val heroArtistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
