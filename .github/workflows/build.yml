@@ -1,4 +1,4 @@
-name: Build BeatWall v20.6 APK
+name: Build BeatWall v20.7 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v20.6)
+      - name: Build Signed Release APK (v20.7)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.6.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.7.apk
 
-      - name: Upload BeatWall v20.6 Release APK Artifact
+      - name: Upload BeatWall v20.7 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v20.6-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v20.6.apk"
+          name: BeatWall-v20.7-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v20.7.apk"
 
-      - name: Publish GitHub Release v20.6
+      - name: Publish GitHub Release v20.7
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v20.6
-          name: BeatWall v20.6
-          body: "BeatWall v20.6 — Precision Lyrics Sync & Ultra-Cool Battery Optimization: Adds strict title/artist/album/version/duration verification for LRCLIB, SimpMusic & NetEase; removes fake plain-text timestamps; fixes duration==0 start race and adds 8s drift re-sync + Bluetooth sync slider & cache clear in Settings; removes daytime afternoon dots for true 0-FPS calm idle; caches top-scrim/moonlight/mist shaders; calms background photo refills; paces steady music at 60 fps with instant 120 Hz scroll bursts."
-          files: "**/app/build/outputs/apk/release/BeatWall-v20.6.apk"
+          tag_name: v20.7
+          name: BeatWall v20.7
+          body: "BeatWall v20.7 — Live Beat-Reactive Lyrics & Classical Resonance Edition: Adds lightweight AudioBeatReactor (Visualizer(0) internal audio output with automatic Alexa/Cast organic fallback), upgrades Live Lyrics (beat-pulsing album aura, volume-reactive squiggly wave, beat-hopping interlude notes, subtle vocal glow), adds bespoke Indian Classical Concentric Resonance Ripples with Raga prahar mood tinting and Western Classical Concert Hall Flowing Silk Ribbons, plus one-tap Live Beat Reactivity permission control in Settings."
+          files: "**/app/build/outputs/apk/release/BeatWall-v20.7.apk"
           fail_on_unmatched_files: false

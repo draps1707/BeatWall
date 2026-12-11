@@ -1,0 +1,163 @@
+package com.beatwall.lyrics
+
+import java.util.Locale
+
+enum class InstrumentalStyle {
+    GENERAL,
+    INDIAN_CLASSICAL,
+    WESTERN_CLASSICAL
+}
+
+data class ClassicalMood(
+    val style: InstrumentalStyle,
+    val badgeLabel: String = "",
+    val moodTintColor: Int = 0
+)
+
+/**
+ * BeatWall v20.7 — Zero-allocation Indian & Western Classical Music Classifier
+ *
+ * Detects Hindustani / Carnatic ragas & instruments (switching to Concentric Resonance Ripples +
+ * subtle Raga prahar mood tint) and Western Classical concertos/symphonies/piano works
+ * (switching to Concert Hall Flowing Silk Ribbons).
+ */
+object ClassicalMoodDetector {
+
+    private data class RagaInfo(val key: String, val label: String, val tintColor: Int)
+
+    private val RAGAS = listOf(
+        // Morning / Dawn (warm saffron & sunrise gold)
+        RagaInfo("bhairav", "Raag Bhairav · Dawn", 0xFFF59E0B.toInt()),
+        RagaInfo("bhairavi", "Raag Bhairavi · Morning", 0xFFFBBF24.toInt()),
+        RagaInfo("ahir bhairav", "Raag Ahir Bhairav · Dawn", 0xFFF59E0B.toInt()),
+        RagaInfo("todi", "Raag Todi · Morning", 0xFFFB923C.toInt()),
+        RagaInfo("asavari", "Raag Asavari · Morning", 0xFFFBBF24.toInt()),
+        RagaInfo("lalit", "Raag Lalit · Pre-Dawn", 0xFFC084FC.toInt()),
+        // Afternoon (golden amber & serene ochre)
+        RagaInfo("bhimpalasi", "Raag Bhimpalasi · Afternoon", 0xFFFACC15.toInt()),
+        RagaInfo("multani", "Raag Multani · Afternoon", 0xFFEAB308.toInt()),
+        RagaInfo("sarang", "Raag Sarang · Midday", 0xFFFDE047.toInt()),
+        RagaInfo("shree", "Raag Shree · Dusk", 0xFFF97316.toInt()),
+        RagaInfo("marwa", "Raag Marwa · Sunset", 0xFFEA580C.toInt()),
+        RagaInfo("puriya", "Raag Puriya · Twilight", 0xFFFB7185.toInt()),
+        // Evening (deep royal indigo & warm gold)
+        RagaInfo("yaman", "Raag Yaman · Evening", 0xFF818CF8.toInt()),
+        RagaInfo("kalyan", "Raag Kalyan · Evening", 0xFF818CF8.toInt()),
+        RagaInfo("bhoopali", "Raag Bhoopali · Evening", 0xFFA78BFA.toInt()),
+        RagaInfo("bhupali", "Raag Bhupali · Evening", 0xFFA78BFA.toInt()),
+        RagaInfo("hamsadhwani", "Raag Hamsadhwani · Evening", 0xFFF59E0B.toInt()),
+        RagaInfo("desh", "Raag Desh · Evening", 0xFF38BDF8.toInt()),
+        RagaInfo("pahadi", "Raag Pahadi · Dusk", 0xFF60A5FA.toInt()),
+        RagaInfo("shivranjani", "Raag Shivranjani · Evening", 0xFFC084FC.toInt()),
+        RagaInfo("charukeshi", "Raag Charukeshi · Evening", 0xFFA78BFA.toInt()),
+        RagaInfo("khamaj", "Raag Khamaj · Night", 0xFFF472B6.toInt()),
+        RagaInfo("tilak kamod", "Raag Tilak Kamod · Night", 0xFF818CF8.toInt()),
+        // Late Night (cool moonlit silver-blue & sapphire)
+        RagaInfo("darbari", "Raag Darbari · Midnight", 0xFF6366F1.toInt()),
+        RagaInfo("malkauns", "Raag Malkauns · Midnight", 0xFF7C3AED.toInt()),
+        RagaInfo("bageshri", "Raag Bageshri · Midnight", 0xFF60A5FA.toInt()),
+        RagaInfo("bihag", "Raag Bihag · Late Night", 0xFF93C5FD.toInt()),
+        RagaInfo("jog", "Raag Jog · Late Night", 0xFF818CF8.toInt()),
+        RagaInfo("kafi", "Raag Kafi · Night", 0xFF38BDF8.toInt()),
+        RagaInfo("chandrakauns", "Raag Chandrakauns · Moonlit", 0xFFBAE6FD.toInt()),
+        // Monsoon (emerald teal & rain silver)
+        RagaInfo("malhar", "Raag Malhar · Monsoon", 0xFF34D399.toInt()),
+        RagaInfo("megh", "Raag Megh · Monsoon", 0xFF2DD4BF.toInt())
+    )
+
+    private val INDIAN_KEYWORDS = listOf(
+        "raag", "raga", "ragam", "sitar", "bansuri", "tabla", "sarod", "santoor",
+        "veena", "shehnai", "sarangi", "mridangam", "tanpura", "pakhawaj", "flute",
+        "carnatic", "hindustani", "alaap", "alap", "jhala", "thumri", "dhrupad",
+        "khayal", "jugalbandi", "teentaal", "ektaal", "jhaptaal", "tarana",
+        "ravi shankar", "hariprasad chaurasia", "zakir hussain", "shivkumar sharma",
+        "vilayat khan", "bismillah khan", "nikhil banerjee", "bhimsen joshi",
+        "kishori amonkar", "kaushiki chakraborty", "anoushka shankar", "amjad ali khan",
+        "rashid khan", "jasraj", "balamuralikrishna", "l. subramaniam", "shashank subramanyam",
+        "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad "
+    )
+
+    private val WESTERN_FORMS = listOf(
+        "nocturne" to "Nocturne",
+        "symphony" to "Symphony",
+        "concerto" to "Concerto",
+        "sonata" to "Sonata",
+        "prelude" to "Prelude",
+        "etude" to "Étude",
+        "étude" to "Étude",
+        "waltz" to "Waltz",
+        "adagio" to "Adagio",
+        "allegro" to "Allegro",
+        "andante" to "Andante",
+        "largo" to "Largo",
+        "requiem" to "Requiem",
+        "quartet" to "String Quartet",
+        "cello suite" to "Cello Suite",
+        "serenade" to "Serenade",
+        "rhapsody" to "Rhapsody",
+        "canon in d" to "Baroque Canon",
+        "clair de lune" to "Impressionist Piano",
+        "four seasons" to "Baroque Concerto",
+        "moonlight" to "Piano Sonata"
+    )
+
+    private val WESTERN_COMPOSERS = listOf(
+        "mozart", "beethoven", "bach", "chopin", "vivaldi", "debussy", "tchaikovsky",
+        "mahler", "brahms", "schubert", "liszt", "rachmaninoff", "rachmaninov",
+        "handel", "haydn", "satie", "paganini", "dvorak", "dvořák", "elgar",
+        "holst", "ravel", "stravinsky", "prokofiev", "shostakovich", "mendelssohn",
+        "schumann", "verdi", "puccini", "wagner", "sibelius", "grieg", "saint-saens",
+        "ludovico einaudi", "max richter", "olafur arnalds", "ólafur arnalds",
+        "yiruma", "yo-yo ma", "itzhak perlman", "lang lang", "hilary hahn",
+        "philharmonic", "symphony orchestra", "chamber orchestra", "bwv ", "op. ", "k. "
+    )
+
+    fun detect(title: String, artist: String): ClassicalMood {
+        val hay = "$title $artist".lowercase(Locale.US)
+
+        // 1. Check specific Indian Ragas first
+        for (r in RAGAS) {
+            if (hay.contains(r.key)) {
+                return ClassicalMood(
+                    style = InstrumentalStyle.INDIAN_CLASSICAL,
+                    badgeLabel = r.label,
+                    moodTintColor = r.tintColor
+                )
+            }
+        }
+
+        // 2. General Indian Classical instruments & maestros
+        if (INDIAN_KEYWORDS.any { hay.contains(it) }) {
+            val instBadge = when {
+                hay.contains("sitar") -> "Indian Classical · Sitar"
+                hay.contains("bansuri") || hay.contains("flute") -> "Indian Classical · Bansuri"
+                hay.contains("tabla") -> "Indian Classical · Tabla"
+                hay.contains("santoor") -> "Indian Classical · Santoor"
+                hay.contains("sarod") -> "Indian Classical · Sarod"
+                hay.contains("veena") -> "Indian Classical · Veena"
+                hay.contains("shehnai") -> "Indian Classical · Shehnai"
+                hay.contains("carnatic") -> "Carnatic Classical"
+                else -> "Indian Classical"
+            }
+            return ClassicalMood(
+                style = InstrumentalStyle.INDIAN_CLASSICAL,
+                badgeLabel = instBadge,
+                moodTintColor = 0xFFF59E0B.toInt()
+            )
+        }
+
+        // 3. Western Classical forms & composers
+        val matchedForm = WESTERN_FORMS.firstOrNull { hay.contains(it.first) }
+        val isWesternComposer = WESTERN_COMPOSERS.any { hay.contains(it) }
+        if (matchedForm != null || isWesternComposer) {
+            val badge = matchedForm?.second ?: "Western Classical"
+            return ClassicalMood(
+                style = InstrumentalStyle.WESTERN_CLASSICAL,
+                badgeLabel = badge,
+                moodTintColor = 0xFF93C5FD.toInt()
+            )
+        }
+
+        return ClassicalMood(InstrumentalStyle.GENERAL)
+    }
+}

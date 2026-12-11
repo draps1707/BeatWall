@@ -73,6 +73,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var seekLyricsOffset: SeekBar
     private lateinit var btnResetLyricsOffset: Button
     private lateinit var btnClearLyricsCache: Button
+    private lateinit var txtBeatAudioStatus: TextView
+    private lateinit var btnEnableBeatAudio: Button
     private lateinit var btnSrcBing: Button
     private lateinit var btnSrcSpotlight: Button
     private lateinit var btnSrcWikimedia: Button
@@ -117,6 +119,17 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             detectCoarseLocation()
         } else {
             Toast.makeText(this, "Location permission denied; using saved city", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val audioPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        updateBeatAudioUi()
+        if (granted) {
+            Toast.makeText(this, "Live Beat Reactivity enabled!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Using smooth organic mode instead", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -165,6 +178,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         seekLyricsOffset = findViewById(R.id.seekLyricsOffset)
         btnResetLyricsOffset = findViewById(R.id.btnResetLyricsOffset)
         btnClearLyricsCache = findViewById(R.id.btnClearLyricsCache)
+        txtBeatAudioStatus = findViewById(R.id.txtBeatAudioStatus)
+        btnEnableBeatAudio = findViewById(R.id.btnEnableBeatAudio)
         VaultSyncWorker.schedulePeriodicSync(this)
         btnSrcBing = findViewById(R.id.btnSrcBing)
         btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
@@ -405,6 +420,15 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             MediaSessionTracker.getInstance(applicationContext).clearLyricsCacheAndRefetch()
             Toast.makeText(this, "Lyrics cache cleared", Toast.LENGTH_SHORT).show()
         }
+        btnEnableBeatAudio.setOnClickListener {
+            val perm = Manifest.permission.RECORD_AUDIO
+            if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, "Live Beat Reactivity is already active", Toast.LENGTH_SHORT).show()
+            } else {
+                audioPermLauncher.launch(perm)
+            }
+        }
+        updateBeatAudioUi()
 
         // Living Biomes & Sky controls
         findViewById<Button>(R.id.btnDetectCity).setOnClickListener {
@@ -485,6 +509,23 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         refreshUi()
         refreshSkyCard()
         refreshGalleryCard()
+        updateBeatAudioUi()
+    }
+
+    private fun updateBeatAudioUi() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            txtBeatAudioStatus.text = "Active on Phone & Headphones · Auto-Alexa fallback"
+            btnEnableBeatAudio.text = "Active"
+            btnEnableBeatAudio.alpha = 0.65f
+        } else {
+            txtBeatAudioStatus.text = "Organic mode · Tap Enable for real-time beat sync"
+            btnEnableBeatAudio.text = "Enable"
+            btnEnableBeatAudio.alpha = 1.0f
+        }
     }
 
     override fun onPause() {
