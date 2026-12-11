@@ -480,7 +480,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             val accent = st.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
             if (ListeningPulseStore.saveLyricLine(this, line, st.title, st.artist, accent)) {
                 updateWeeklyPulseUi()
-                Toast.makeText(this, "Saved: "${line.take(48)}"", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Saved: “${line.take(48)}”", Toast.LENGTH_SHORT).show()
             }
         }
         btnShareLyricCard.setOnClickListener {
@@ -502,7 +502,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_TEXT, ""$cardLine" — $cardTitle")
+                    putExtra(Intent.EXTRA_TEXT, "“$cardLine” — $cardTitle")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(share, "Share BeatWall Lyric Card"))
@@ -626,7 +626,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnToggleSmartSense.text = if (on) "On" else "Off"
         stylePill(btnToggleSmartSense, on)
         txtSmartSenseStatus.text = if (on) {
-            "Room-light Velvet · 3D Tilt · Zen DND · S Pen"
+            "Edge Charge · Thermal Guard · OLED Safe · Velvet"
         } else {
             "Paused · Tap On to restore Smart Sense"
         }

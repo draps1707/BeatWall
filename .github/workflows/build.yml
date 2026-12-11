@@ -1,4 +1,4 @@
-name: Build BeatWall v21.0 APK
+name: Build BeatWall v21.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.0)
+      - name: Build Signed Release APK (v21.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.1.apk
 
-      - name: Upload BeatWall v21.0 Release APK Artifact
+      - name: Upload BeatWall v21.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.0.apk"
+          name: BeatWall-v21.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.1.apk"
 
-      - name: Publish GitHub Release v21.0
+      - name: Publish GitHub Release v21.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.0
-          name: BeatWall v21.0
-          body: "BeatWall v21.0 — S23 Ultra Sense & Studio Edition: Adds ambient-light Midnight Velvet night dimming, zero-bloat 3D Floating-Glass Tilt parallax, Do Not Disturb Zen Mode, liquid-light Charging Shimmer, ultrasonic Fingerprint Unlock Ripple, Touch & S Pen Living Canvas (mist/starlight trail, triple-tap Photo Vault cycle, double-tap mini cover Play/Pause), Graceful 12s Pause Melt, End-of-Song Stage Lights fade, Living-Day Mood Blend, Genre-Aware visual personality, NotebookLM Live Studio Voice ribbons, and 100% offline Weekly Music Pulse + Shareable Lyric Cards."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.0.apk"
+          tag_name: v21.1
+          name: BeatWall v21.1
+          body: "BeatWall v21.1 — Edge Charge, Thermal Guard & OLED Care Edition: Adds Continuous Bottom-to-Edges Charging Progress Glow (runs around both edges from the USB-C port up to your exact battery percentage until full charge across Lock Screen, Home Screen, Music, Photos, and Living Sky at a cool 30 FPS), Automatic S23 Ultra Thermal Throttling Protection (PowerManager ThermalStatus), and invisible OLED Burn-In Pixel Shift."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.1.apk"
           fail_on_unmatched_files: false

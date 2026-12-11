@@ -6,9 +6,12 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.PowerManager
 import android.os.SystemClock
 import java.util.Calendar
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * BeatWall v21.0 — S23 Ultra Smart Sense Engine
@@ -28,8 +31,24 @@ class DeviceSenseEngine(private val appContext: Context) {
         appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val notificationManager: NotificationManager? =
         appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    private val powerManager: PowerManager? =
+        appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
     private var lightRegistered = false
+    private var thermalRegistered = false
+    @Volatile private var thermalStatus = PowerManager.THERMAL_STATUS_NONE
+
+    /** True when S23 Ultra is moderately warm — BeatWall automatically dials down FPS & tilt to help cool down. */
+    val isWarm: Boolean
+        get() = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+
+    /** True when S23 Ultra is hot — BeatWall pauses non-essential visual effects until temperature drops. */
+    val isHot: Boolean
+        get() = thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        thermalStatus = status
+    }
     @Volatile private var lastLux = -1f
 
     /** 0 = bright room/outdoors, 1 = pitch-dark room (< 5 lux). */
@@ -84,6 +103,14 @@ class DeviceSenseEngine(private val appContext: Context) {
                 }
             }
             refreshDndState()
+            if (!thermalRegistered && powerManager != null) {
+                try {
+                    thermalStatus = powerManager.currentThermalStatus
+                    powerManager.addThermalStatusListener(thermalListener)
+                    thermalRegistered = true
+                } catch (_: Throwable) {
+                }
+            }
         } else if (!active && lightRegistered) {
             try {
                 sm.unregisterListener(lightListener)
@@ -197,7 +224,25 @@ class DeviceSenseEngine(private val appContext: Context) {
     /** Returns 0..1 progress of charging shimmer (0 at start, 1 at end). */
     fun chargingProgress(): Float = (chargingShimmerAge / 2.2f).coerceIn(0f, 1f)
 
+    /** Subtle OLED burn-in protection micro-shift in dp (-2.4..+2.4dp over a ~6 minute invisible Lissajous drift). */
+    fun burnInShiftDpX(): Float {
+        val t = (SystemClock.elapsedRealtime() % 360_000L) / 360_000.0 * Math.PI * 2.0
+        return (sin(t) * 2.4).toFloat()
+    }
+
+    fun burnInShiftDpY(): Float {
+        val t = (SystemClock.elapsedRealtime() % 470_000L) / 470_000.0 * Math.PI * 2.0
+        return (cos(t) * 2.2).toFloat()
+    }
+
     fun release() {
         setSensorsActive(false)
+        if (thermalRegistered && powerManager != null) {
+            try {
+                powerManager.removeThermalStatusListener(thermalListener)
+            } catch (_: Throwable) {
+            }
+            thermalRegistered = false
+        }
     }
 }

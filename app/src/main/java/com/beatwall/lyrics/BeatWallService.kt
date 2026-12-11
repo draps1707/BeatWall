@@ -118,6 +118,32 @@ class BeatWallService : WallpaperService() {
         private val senseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
+        // Zero-allocation Continuous Bottom-to-Edges Charging Progress Glow (v21.1)
+        private var batteryPct = 100
+        private var isFullCharge = false
+        private var smoothChargeFrac = 1f
+        private var chargeFlowPhase = 0f
+        private var chargePathW = 0
+        private var chargePathH = 0
+        private val chargeLeftPath = Path()
+        private val chargeRightPath = Path()
+        private val chargeSegPath = Path()
+        private val chargeMeasure = PathMeasure()
+        private val chargeGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val chargeCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val chargeBeadPos = FloatArray(2)
+
+        private fun isChargingEdgeActive(): Boolean {
+            return isCharging && smartSenseEnabled && !deviceSense.isHot && !deviceSense.isZenDnd
+        }
 
         private val tiltListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -142,7 +168,7 @@ class BeatWallService : WallpaperService() {
             deviceSense.setSensorsActive(senseActive)
             val sm = sensorManager ?: return
             // Ultra-cool 3D Floating-Glass Tilt: SENSOR_DELAY_NORMAL only while visible, awake, not low-battery, not Zen DND
-            val shouldListen = senseActive && !deviceSense.isZenDnd
+            val shouldListen = senseActive && !deviceSense.isZenDnd && !deviceSense.isWarm
             if (shouldListen && !tiltRegistered) {
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
                     ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -717,11 +743,15 @@ class BeatWallService : WallpaperService() {
                     status == BatteryManager.BATTERY_STATUS_FULL
                 val level = battIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                 val scale = battIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-                val pct = (level * 100) / scale
+                val pct = ((level * 100) / scale).coerceIn(0, 100)
+                batteryPct = pct
+                isFullCharge = status == BatteryManager.BATTERY_STATUS_FULL || pct >= 100
                 isLowBattery = (!isCharging && pct in 0..14) || powerManager.isPowerSaveMode
             } else {
-                val pct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                val pct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
+                batteryPct = pct
                 isCharging = batteryManager.isCharging
+                isFullCharge = isCharging && pct >= 100
                 isLowBattery = (!isCharging && pct in 0..14) || powerManager.isPowerSaveMode
             }
             val wasCharging = prevChargingState
@@ -1060,7 +1090,7 @@ class BeatWallService : WallpaperService() {
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (isCrossfading) return true
-            if (deviceSense.hasActivePulse() || hasActiveTouchSparks()) return true
+            if (deviceSense.hasActivePulse() || hasActiveTouchSparks() || isChargingEdgeActive()) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
@@ -1083,7 +1113,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun isHighRateNeeded(): Boolean {
-            if (isLowBattery) return false
+            if (isLowBattery || deviceSense.isWarm) return false
             if (isCrossfading || deviceSense.hasActivePulse() || hasActiveTouchSparks()) return true
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
@@ -1266,6 +1296,11 @@ class BeatWallService : WallpaperService() {
 
                 // Step S23 Ultra Smart Sense, damped 3D glass tilt, touch sparks, and Graceful Pause Melt
                 deviceSense.step(dtSec, smartSenseEnabled)
+                if (isChargingEdgeActive()) {
+                    val targetFrac = (batteryPct / 100f).coerceIn(0.06f, 1f)
+                    smoothChargeFrac += (targetFrac - smoothChargeFrac) * (dtSec * 3.0f).coerceAtMost(1f)
+                    chargeFlowPhase = (chargeFlowPhase + dtSec * (if (isFullCharge) 0.25f else 0.42f)) % 1f
+                }
                 val tiltK = (dtSec * 5.0f).coerceAtMost(1f)
                 smoothTiltX += (rawTiltX - smoothTiltX) * tiltK
                 smoothTiltY += (rawTiltY - smoothTiltY) * tiltK
@@ -1331,7 +1366,9 @@ class BeatWallService : WallpaperService() {
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
                 // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
                 val idleGapMs = when {
+                    deviceSense.isWarm -> 50L // Proactive Thermal Guard (~20 fps to cool S23 Ultra fast)
                     activeState?.isPlaying == true -> 16L // Cool ~60 fps for steady music playback (bursts to 120Hz on scroll)
+                    isChargingEdgeActive() -> 33L // Silky ~30 fps continuous edge charging glow (ultra-cool)
                     activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
                     else -> 41L
                 }
@@ -1448,6 +1485,11 @@ class BeatWallService : WallpaperService() {
                 }
             }
 
+            // 3B. Continuous Bottom-to-Edges Charging Progress Glow (Lock Screen, Home Screen, Music, Photos, Sky)
+            if (isChargingEdgeActive()) {
+                drawContinuousChargingEdge(canvas)
+            }
+
             // 4. Touch & S Pen Living Canvas subtle mist/starlight sparks
             if (hasActiveTouchSparks()) {
                 for (i in 0 until touchMaxSparks) {
@@ -1465,6 +1507,89 @@ class BeatWallService : WallpaperService() {
                     } finally {
                         senseOverlayPaint.shader = null
                         canvas.restore()
+                    }
+                }
+            }
+        }
+
+        private fun ensureChargingEdgePaths() {
+            if (chargePathW == width && chargePathH == height && width > 0 && height > 0) return
+            chargePathW = width
+            chargePathH = height
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val inset = density * 2.2f
+            val cornerR = density * 28f
+
+            // Left half-perimeter: bottom-center USB-C port -> bottom-left -> up left edge -> top-left -> top-center
+            chargeLeftPath.reset()
+            chargeLeftPath.moveTo(w * 0.5f, h - inset)
+            chargeLeftPath.lineTo(inset + cornerR, h - inset)
+            chargeLeftPath.quadTo(inset, h - inset, inset, h - inset - cornerR)
+            chargeLeftPath.lineTo(inset, inset + cornerR)
+            chargeLeftPath.quadTo(inset, inset, inset + cornerR, inset)
+            chargeLeftPath.lineTo(w * 0.5f, inset)
+
+            // Right half-perimeter: bottom-center USB-C port -> bottom-right -> up right edge -> top-right -> top-center
+            chargeRightPath.reset()
+            chargeRightPath.moveTo(w * 0.5f, h - inset)
+            chargeRightPath.lineTo(w - inset - cornerR, h - inset)
+            chargeRightPath.quadTo(w - inset, h - inset, w - inset, h - inset - cornerR)
+            chargeRightPath.lineTo(w - inset, inset + cornerR)
+            chargeRightPath.quadTo(w - inset, inset, w - inset - cornerR, inset)
+            chargeRightPath.lineTo(w * 0.5f, inset)
+        }
+
+        private fun drawContinuousChargingEdge(canvas: Canvas) {
+            if (width <= 0 || height <= 0) return
+            ensureChargingEdgePaths()
+
+            val nightDim = 1f - deviceSense.nightVelvet * 0.42f
+            val frac = smoothChargeFrac.coerceIn(0.06f, 1f)
+            // Subtle OLED burn-in edge-width breathing so no single pixel sits statically lit
+            val breath = 0.78f + 0.22f * sin(chargeFlowPhase * Math.PI * 2.0).toFloat()
+            val edgeCol = when {
+                isFullCharge -> 0xFF34D399.toInt() // Serene full-charge emerald
+                batteryPct < 20 -> 0xFFF59E0B.toInt() // Warm amber-gold below 20%
+                else -> 0xFF2DD4BF.toInt() // Electric liquid teal-emerald
+            }
+            val coreCol = ColorUtils.blendARGB(edgeCol, Color.WHITE, 0.52f)
+            val glowAlpha = ((if (isFullCharge) 78f else 92f) * breath * nightDim).toInt().coerceIn(22, 130)
+            val coreAlpha = ((if (isFullCharge) 145f else 175f) * breath * nightDim).toInt().coerceIn(45, 215)
+
+            chargeGlowPaint.color = (edgeCol and 0x00FFFFFF) or (glowAlpha shl 24)
+            chargeGlowPaint.strokeWidth = density * (8.5f + 1.4f * breath)
+            chargeCorePaint.color = (coreCol and 0x00FFFFFF) or (coreAlpha shl 24)
+            chargeCorePaint.strokeWidth = density * 2.3f
+
+            for (side in 0..1) {
+                val p = if (side == 0) chargeLeftPath else chargeRightPath
+                chargeMeasure.setPath(p, false)
+                val totalLen = chargeMeasure.length
+                val activeLen = totalLen * frac
+                if (activeLen <= 1f) continue
+
+                chargeSegPath.reset()
+                chargeMeasure.getSegment(0f, activeLen, chargeSegPath, true)
+                canvas.drawPath(chargeSegPath, chargeGlowPaint)
+                canvas.drawPath(chargeSegPath, chargeCorePaint)
+
+                // Traveling liquid-light energy bead flowing from bottom USB-C port up to current charge tip
+                if (!isFullCharge) {
+                    val beadDist = activeLen * chargeFlowPhase
+                    if (chargeMeasure.getPosTan(beadDist, chargeBeadPos, null)) {
+                        val beadAlpha = (165f * nightDim).toInt().coerceIn(50, 200)
+                        senseOverlayPaint.shader = getCachedSoftRadialShader((coreCol and 0x00FFFFFF) or (beadAlpha shl 24))
+                        val br = density * 14f
+                        canvas.save()
+                        try {
+                            canvas.translate(chargeBeadPos[0], chargeBeadPos[1])
+                            canvas.scale(br, br)
+                            canvas.drawCircle(0f, 0f, 1f, senseOverlayPaint)
+                        } finally {
+                            senseOverlayPaint.shader = null
+                            canvas.restore()
+                        }
                     }
                 }
             }
@@ -2559,12 +2684,15 @@ class BeatWallService : WallpaperService() {
             primary: Int,
             headerAlpha: Int
         ) {
-            val leftMargin = width * 0.06f
-            val rightEdge = width * 0.94f
+            val burnX = if (smartSenseEnabled) deviceSense.burnInShiftDpX() * density else 0f
+            val burnY = if (smartSenseEnabled) deviceSense.burnInShiftDpY() * density else 0f
+            val leftMargin = width * 0.06f + burnX
+            val rightEdge = width * 0.94f + burnX
             val thumbSize = width * 0.19f
+            val headerTopShifted = headerTop + burnY
 
             if (art != null) {
-                miniArtRect.set(leftMargin, headerTop, leftMargin + thumbSize, headerTop + thumbSize)
+                miniArtRect.set(leftMargin, headerTopShifted, leftMargin + thumbSize, headerTopShifted + thumbSize)
                 val backColor = (primary and 0x00FFFFFF) or (((headerAlpha * 0.36f).toInt()) shl 24)
                 val backR = thumbSize * 1.15f
                 backlightPaint.shader = getCachedSoftRadialShader(backColor)

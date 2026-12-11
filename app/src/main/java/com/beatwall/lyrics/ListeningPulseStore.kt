@@ -75,7 +75,7 @@ object ListeningPulseStore {
         lastLoggedAtMs = now
 
         val mood = ClassicalMoodDetector.detect(cleanTitle, cleanArtist)
-        val isClassical = mood.style != InstrumentalStyle.STANDARD
+        val isClassical = mood.style != InstrumentalStyle.GENERAL
         val estMin = ((durationMs.coerceIn(60_000L, 45L * 60_000L)) / 60_000L).toInt().coerceAtLeast(1)
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
