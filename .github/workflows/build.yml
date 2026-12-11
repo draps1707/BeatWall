@@ -1,4 +1,4 @@
-name: Build BeatWall v21.5 APK
+name: Build BeatWall v21.6 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.5)
+      - name: Build Signed Release APK (v21.6)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.5.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.6.apk
 
-      - name: Upload BeatWall v21.5 Release APK Artifact
+      - name: Upload BeatWall v21.6 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.5-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.5.apk"
+          name: BeatWall-v21.6-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.6.apk"
 
-      - name: Publish GitHub Release v21.5
+      - name: Publish GitHub Release v21.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.5
-          name: BeatWall v21.5
-          body: "BeatWall v21.5 — Parallel Racing Word-by-Word Lyrics Engine: Adds multi-mirror LyricsPlus (KPOE backend aggregating Apple Music, Musixmatch Word-by-Word, LyricsPlus, and Spotify) and races LyricsPlus, Unison (TTML), NetEase Native YRC, and LRCLIB in parallel via Kotlin coroutines. Automatically selects the highest-quality verified word/syllable-synced result with zero extra delay on regional/niche tracks and v4 cache auto-upgrade."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.5.apk"
+          tag_name: v21.6
+          name: BeatWall v21.6
+          body: "BeatWall v21.6 — 9-Axis Circadian & Weather Spotify MoodDial Edition: Adds full 9-Axis Anti-Bubble Spotify discovery engine fused with BeatWall's circadian clock, live weather (Monsoon Ragas/temperature), Do Not Disturb sleep sanctuary guard, and 7-day listening pulse. Includes one-time PKCE Spotify Client ID paste & test card in Settings, 4x2 Home-Screen Widget (Auto-Pilot + 6 Moods), and a Quick Settings Pull-Down MoodDial Tile with zero background drain."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.6.apk"
           fail_on_unmatched_files: false

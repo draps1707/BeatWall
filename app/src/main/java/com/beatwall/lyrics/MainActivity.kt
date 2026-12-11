@@ -4,7 +4,18 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.app.WallpaperManager
 import android.app.job.JobScheduler
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import com.beatwall.lyrics.spotify.MoodDialWidgetProvider
+import com.beatwall.lyrics.spotify.MoodPreset
+import com.beatwall.lyrics.spotify.SpotifyAuthManager
+import com.beatwall.lyrics.spotify.SpotifyMoodEngine
+import com.beatwall.lyrics.spotify.SpotifyPrefsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -110,6 +121,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnSaveKeys: Button
     private lateinit var btnTestKeys: Button
     private lateinit var txtKeyTestResult: TextView
+    private lateinit var txtSpotifyStatus: TextView
+    private lateinit var btnCopySpotifyUri: Button
+    private lateinit var edtSpotifyClientId: EditText
+    private lateinit var btnDiscoveryPure: Button
+    private lateinit var btnDiscoveryBalanced: Button
+    private lateinit var btnSpotifyConnect: Button
+    private lateinit var btnSpotifyAutoPilot: Button
+    private val moodUiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -224,6 +243,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSaveKeys = findViewById(R.id.btnSaveKeys)
         btnTestKeys = findViewById(R.id.btnTestKeys)
         txtKeyTestResult = findViewById(R.id.txtKeyTestResult)
+        txtSpotifyStatus = findViewById(R.id.txtSpotifyStatus)
+        btnCopySpotifyUri = findViewById(R.id.btnCopySpotifyUri)
+        edtSpotifyClientId = findViewById(R.id.edtSpotifyClientId)
+        btnDiscoveryPure = findViewById(R.id.btnDiscoveryPure)
+        btnDiscoveryBalanced = findViewById(R.id.btnDiscoveryBalanced)
+        btnSpotifyConnect = findViewById(R.id.btnSpotifyConnect)
+        btnSpotifyAutoPilot = findViewById(R.id.btnSpotifyAutoPilot)
 
         // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
         cleanupLegacyCosmicData()
@@ -480,6 +506,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             val accent = st.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
             if (ListeningPulseStore.saveLyricLine(this, line, st.title, st.artist, accent)) {
                 updateWeeklyPulseUi()
+        updateSpotifyMoodDialUi()
                 Toast.makeText(this, "Saved: “${line.take(48)}”", Toast.LENGTH_SHORT).show()
             }
         }
@@ -576,6 +603,124 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 )
             }
             startActivity(intent)
+        }
+
+        setupSpotifyMoodDialCard()
+        handleSpotifyIntentIfPresent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSpotifyIntentIfPresent(intent)
+    }
+
+    private fun setupSpotifyMoodDialCard() {
+        edtSpotifyClientId.setText(SpotifyPrefsStore.getClientId(this))
+        updateSpotifyMoodDialUi()
+
+        btnCopySpotifyUri.setOnClickListener {
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("Spotify Redirect URI", SpotifyAuthManager.REDIRECT_URI))
+            Toast.makeText(this, "Copied: ${SpotifyAuthManager.REDIRECT_URI}", Toast.LENGTH_SHORT).show()
+        }
+
+        btnDiscoveryPure.setOnClickListener {
+            SpotifyPrefsStore.setPureExplorer(this, true)
+            updateSpotifyMoodDialUi()
+            Toast.makeText(this, "Discovery Mode: 100% Unheard", Toast.LENGTH_SHORT).show()
+        }
+
+        btnDiscoveryBalanced.setOnClickListener {
+            SpotifyPrefsStore.setPureExplorer(this, false)
+            updateSpotifyMoodDialUi()
+            Toast.makeText(this, "Discovery Mode: Balanced (80% New / 20% Forgotten)", Toast.LENGTH_SHORT).show()
+        }
+
+        btnSpotifyConnect.setOnClickListener {
+            val enteredId = edtSpotifyClientId.text.toString().trim()
+            if (enteredId.isBlank()) {
+                Toast.makeText(this, "Paste your Spotify Client ID first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val prevId = SpotifyPrefsStore.getClientId(this)
+            if (enteredId != prevId) {
+                SpotifyPrefsStore.clearAuth(this)
+                SpotifyPrefsStore.setClientId(this, enteredId)
+            }
+            if (SpotifyPrefsStore.isConnected(this)) {
+                txtSpotifyStatus.text = "Testing Spotify connection..."
+                moodUiScope.launch {
+                    val res = SpotifyAuthManager.testConnection(applicationContext)
+                    res.onSuccess { name ->
+                        txtSpotifyStatus.text = "Connected as $name · Ready for Widget & Quick Tile"
+                        Toast.makeText(this@MainActivity, "Spotify OK: $name", Toast.LENGTH_SHORT).show()
+                        MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
+                    }.onFailure {
+                        val uri = SpotifyAuthManager.buildAuthorizeUri(this@MainActivity)
+                        if (uri != null) startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    }
+                }
+            } else {
+                val uri = SpotifyAuthManager.buildAuthorizeUri(this)
+                if (uri != null) {
+                    txtSpotifyStatus.text = "Opening Spotify sign-in..."
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                }
+            }
+        }
+
+        btnSpotifyAutoPilot.setOnClickListener {
+            if (!SpotifyPrefsStore.isConnected(this)) {
+                Toast.makeText(this, "Tap Connect & Test once first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            txtSpotifyStatus.text = "Rolling 9-Axis Circadian Auto-Pilot..."
+            moodUiScope.launch {
+                val res = SpotifyMoodEngine.triggerMood(applicationContext, MoodPreset.AUTO_PILOT)
+                txtSpotifyStatus.text = res.message
+                Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
+            }
+        }
+    }
+
+    private fun updateSpotifyMoodDialUi() {
+        val pure = SpotifyPrefsStore.isPureExplorer(this)
+        stylePill(btnDiscoveryPure, pure)
+        stylePill(btnDiscoveryBalanced, !pure)
+        val connected = SpotifyPrefsStore.isConnected(this)
+        val name = SpotifyPrefsStore.getDisplayName(this)
+        val lastDna = SpotifyPrefsStore.getLastDnaLabel(this)
+        if (connected) {
+            val base = if (name.isNotBlank()) "Connected as $name" else "Connected"
+            txtSpotifyStatus.text = if (lastDna.isNotBlank()) {
+                "$base · Last roll: $lastDna"
+            } else {
+                "$base · Ready for Home-Screen Widget & Quick Tile"
+            }
+            btnSpotifyConnect.text = "Test Connection"
+        } else {
+            txtSpotifyStatus.text = "Paste your Spotify Client ID, add beatwall://spotify-callback in Spotify Dashboard, and tap Connect & Test."
+            btnSpotifyConnect.text = "Connect & Test"
+        }
+    }
+
+    private fun handleSpotifyIntentIfPresent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "beatwall" && data.host == "spotify-callback") {
+            txtSpotifyStatus.text = "Completing Spotify PKCE sign-in..."
+            moodUiScope.launch {
+                val res = SpotifyAuthManager.handleCallbackUri(applicationContext, data)
+                res.onSuccess { name ->
+                    Toast.makeText(this@MainActivity, "Spotify connected: $name", Toast.LENGTH_LONG).show()
+                    updateSpotifyMoodDialUi()
+                    MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
+                }.onFailure { err ->
+                    txtSpotifyStatus.text = "Sign-in failed: ${err.message}"
+                    Toast.makeText(this@MainActivity, "Spotify login failed: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 

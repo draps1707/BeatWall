@@ -1,0 +1,173 @@
+package com.beatwall.lyrics.spotify
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+object SpotifyAuthManager {
+    const val REDIRECT_URI = "beatwall://spotify-callback"
+    private const val AUTH_URL = "https://accounts.spotify.com/authorize"
+    private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
+    private const val SCOPES =
+        "user-read-private user-library-read user-read-recently-played " +
+            "playlist-read-private playlist-modify-private playlist-modify-public " +
+            "user-modify-playback-state user-read-playback-state"
+
+    fun buildAuthorizeUri(context: Context): Uri? {
+        val clientId = SpotifyPrefsStore.getClientId(context)
+        if (clientId.isBlank()) return null
+
+        val verifierBytes = ByteArray(64)
+        SecureRandom().nextBytes(verifierBytes)
+        val verifier = Base64.encodeToString(
+            verifierBytes,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        SpotifyPrefsStore.setCodeVerifier(context, verifier)
+
+        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = Base64.encodeToString(
+            digest,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+
+        return Uri.parse(AUTH_URL).buildUpon()
+            .appendQueryParameter("client_id", clientId)
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("redirect_uri", REDIRECT_URI)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .appendQueryParameter("code_challenge", challenge)
+            .appendQueryParameter("scope", SCOPES)
+            .build()
+    }
+
+    suspend fun handleCallbackUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalStateException("Spotify login cancelled ($error)"))
+        }
+        val code = uri.getQueryParameter("code")
+        if (code.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalStateException("Missing authorization code"))
+        }
+        val clientId = SpotifyPrefsStore.getClientId(context)
+        val verifier = SpotifyPrefsStore.getCodeVerifier(context)
+        if (clientId.isBlank() || verifier.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Missing Client ID or PKCE verifier"))
+        }
+
+        val form = "grant_type=authorization_code" +
+            "&code=${enc(code)}" +
+            "&redirect_uri=${enc(REDIRECT_URI)}" +
+            "&client_id=${enc(clientId)}" +
+            "&code_verifier=${enc(verifier)}"
+
+        val (httpCode, body) = postForm(TOKEN_URL, form)
+        if (httpCode != 200 || body.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalStateException("Token exchange failed (HTTP $httpCode)"))
+        }
+        val json = JSONObject(body)
+        val access = json.optString("access_token", "")
+        val refresh = json.optString("refresh_token", "")
+        val expiresIn = json.optLong("expires_in", 3600L)
+        if (access.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Empty access token"))
+        }
+        SpotifyPrefsStore.saveTokens(context, access, refresh, expiresIn)
+        val profile = fetchAndSaveProfile(context, access)
+        Result.success(profile ?: "Spotify Connected")
+    }
+
+    suspend fun getValidAccessToken(context: Context): String? = withContext(Dispatchers.IO) {
+        val current = SpotifyPrefsStore.getAccessToken(context)
+        val expiresAt = SpotifyPrefsStore.getExpiresAtMs(context)
+        if (current.isNotBlank() && System.currentTimeMillis() < expiresAt - 60_000L) {
+            return@withContext current
+        }
+        val refresh = SpotifyPrefsStore.getRefreshToken(context)
+        val clientId = SpotifyPrefsStore.getClientId(context)
+        if (refresh.isBlank() || clientId.isBlank()) return@withContext null
+
+        val form = "grant_type=refresh_token" +
+            "&refresh_token=${enc(refresh)}" +
+            "&client_id=${enc(clientId)}"
+        val (httpCode, body) = postForm(TOKEN_URL, form)
+        if (httpCode != 200 || body.isNullOrBlank()) return@withContext null
+
+        val json = JSONObject(body)
+        val newAccess = json.optString("access_token", "")
+        val newRefresh = json.optString("refresh_token", "")
+        val expiresIn = json.optLong("expires_in", 3600L)
+        if (newAccess.isBlank()) return@withContext null
+
+        SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
+        newAccess
+    }
+
+    suspend fun testConnection(context: Context): Result<String> = withContext(Dispatchers.IO) {
+        val token = getValidAccessToken(context)
+            ?: return@withContext Result.failure(IllegalStateException("Not connected yet"))
+        val name = fetchAndSaveProfile(context, token)
+            ?: return@withContext Result.failure(IllegalStateException("Spotify rejected token (check Premium & Dashboard Redirect URI)"))
+        Result.success(name)
+    }
+
+    private fun fetchAndSaveProfile(context: Context, accessToken: String): String? {
+        val conn = (URL("https://api.spotify.com/v1/me").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 4000
+            readTimeout = 4000
+            setRequestProperty("Authorization", "Bearer $accessToken")
+        }
+        return try {
+            if (conn.responseCode == 200) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val id = json.optString("id", "")
+                val name = json.optString("display_name", "").ifBlank { id }
+                val product = json.optString("product", "")
+                if (id.isNotBlank()) {
+                    SpotifyPrefsStore.saveUserProfile(context, id, name)
+                }
+                if (product.isNotBlank()) "$name ($product)" else name
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun postForm(urlStr: String, formBody: String): Pair<Int, String?> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        }
+        return try {
+            conn.outputStream.use { it.write(formBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }
+            Pair(code, body)
+        } catch (_: Throwable) {
+            Pair(-1, null)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+}

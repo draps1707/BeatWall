@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">BeatWall</string>
     <string name="wallpaper_desc">120 Hz Live Album Art &amp; Synced Lyrics Wallpaper</string>
+    <string name="mood_dial_widget_desc">BeatWall 9-Axis Circadian Spotify MoodDial</string>
 </resources>

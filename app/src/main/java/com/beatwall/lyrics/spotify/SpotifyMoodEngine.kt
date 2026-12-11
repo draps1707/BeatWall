@@ -1,0 +1,384 @@
+package com.beatwall.lyrics.spotify
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class SpotifyTrackCandidate(
+    val id: String,
+    val uri: String,
+    val name: String,
+    val primaryArtistId: String,
+    val primaryArtistName: String,
+    val popularity: Int,
+    val durationMs: Long
+)
+
+data class MoodLaunchResult(
+    val success: Boolean,
+    val message: String,
+    val dnaSummary: String = "",
+    val trackCount: Int = 0
+)
+
+object SpotifyMoodEngine {
+
+    private const val PLAYLIST_NAME = "BeatWall MoodDial"
+    private const val TARGET_TRACKS = 24
+
+    suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
+        if (!SpotifyPrefsStore.isConnected(context)) {
+            return@withContext MoodLaunchResult(
+                false,
+                "Open BeatWall Settings → Spotify MoodDial to connect once"
+            )
+        }
+        val token = SpotifyAuthManager.getValidAccessToken(context)
+            ?: return@withContext MoodLaunchResult(
+                false,
+                "Spotify session expired — reconnect once in BeatWall Settings"
+            )
+
+        val plan = MoodDialMatrix.buildRollPlan(context, preset)
+        val pureExplorer = SpotifyPrefsStore.isPureExplorer(context)
+        val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
+
+        // Step 1: Fetch exclusion lists + 6 parallel 9-Axis Search queries simultaneously
+        val (recentIds, likedTracks, rawCandidates) = coroutineScope {
+            val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
+            val likedDef = async(Dispatchers.IO) { fetchLikedTracks(token) }
+            val searchDefs = plan.queries.map { spec ->
+                async(Dispatchers.IO) {
+                    val primary = searchTracks(token, spec.query, spec.offset)
+                    // Fallback to offset 0 if deep offset overshot niche regional catalog
+                    if (primary.size < 3 && spec.offset > 0) {
+                        primary + searchTracks(token, spec.query, 0)
+                    } else {
+                        primary
+                    }
+                }
+            }
+            val rec = recentDef.await()
+            val liked = likedDef.await()
+            val found = searchDefs.awaitAll().flatten()
+            Triple(rec, liked, found)
+        }
+
+        val likedIds = likedTracks.map { it.id }.toSet()
+        val hardExclude = HashSet<String>(recentIds.size + localVaultIds.size + likedIds.size)
+        hardExclude.addAll(recentIds)
+        hardExclude.addAll(localVaultIds)
+        if (pureExplorer || preset == MoodPreset.BLIND_EXPLORER) {
+            hardExclude.addAll(likedIds)
+        }
+
+        // Step 2: Strict Anti-Repetition + Popularity Sweet-Spot + Max 1 Track Per Artist + Zero-Junk
+        val chosen = ArrayList<SpotifyTrackCandidate>(TARGET_TRACKS)
+        val usedTrackIds = HashSet<String>()
+        val usedArtistIds = HashSet<String>()
+
+        val minPop = plan.queries.firstOrNull()?.minPop ?: 15
+        val maxPop = plan.queries.firstOrNull()?.maxPop ?: 68
+
+        fun tryAdd(list: List<SpotifyTrackCandidate>, enforcePop: Boolean, enforceLocalVault: Boolean) {
+            for (t in list.shuffled()) {
+                if (chosen.size >= TARGET_TRACKS) break
+                if (t.id in usedTrackIds) continue
+                if (t.primaryArtistId in usedArtistIds) continue
+                if (t.id in recentIds) continue
+                if (enforceLocalVault && t.id in hardExclude) continue
+                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces)) continue
+                if (enforcePop && (t.popularity < minPop || t.popularity > maxPop)) continue
+                chosen.add(t)
+                usedTrackIds.add(t.id)
+                usedArtistIds.add(t.primaryArtistId)
+            }
+        }
+
+        // Pass 1: Strict sweet-spot + strict unheard vault
+        tryAdd(rawCandidates, enforcePop = true, enforceLocalVault = true)
+        // Pass 2: Widen popularity band if niche regional/Sanskrit queries were tight
+        if (chosen.size < 16) {
+            tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = true)
+        }
+        // Pass 3: Balanced mode sprinkles 2-4 forgotten library gems (not in recent plays)
+        if (!pureExplorer && preset != MoodPreset.BLIND_EXPLORER && likedTracks.isNotEmpty()) {
+            val forgotten = likedTracks.filter { it.id !in recentIds && it.id !in usedTrackIds }.shuffled().take(4)
+            for (fg in forgotten) {
+                if (chosen.size >= TARGET_TRACKS) break
+                if (fg.primaryArtistId !in usedArtistIds) {
+                    chosen.add(fg)
+                    usedTrackIds.add(fg.id)
+                    usedArtistIds.add(fg.primaryArtistId)
+                }
+            }
+        }
+        // Pass 4: Last-resort widen local vault if still under 10 tracks
+        if (chosen.size < 10) {
+            tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = false)
+        }
+
+        if (chosen.isEmpty()) {
+            return@withContext MoodLaunchResult(
+                false,
+                "No fresh tracks returned right now — tap again to roll a new orbit",
+                plan.dnaSummary
+            )
+        }
+
+        // Step 3: Shape track order by Axis 8 (Pacing Arc)
+        val ordered = when (plan.pacingArc) {
+            PacingArc.SUNRISE_BUILD -> chosen.sortedBy { it.popularity }
+            PacingArc.SUNSET_WINDDOWN -> chosen.sortedByDescending { it.popularity }
+            PacingArc.STEADY_FLOW -> chosen.sortedBy { it.durationMs }
+            PacingArc.CONTRAST_WAVES -> {
+                val sorted = chosen.sortedBy { it.popularity }
+                val wave = ArrayList<SpotifyTrackCandidate>(sorted.size)
+                var lo = 0
+                var hi = sorted.lastIndex
+                while (lo <= hi) {
+                    wave.add(sorted[lo++])
+                    if (lo <= hi) wave.add(sorted[hi--])
+                }
+                wave
+            }
+            PacingArc.PURE_CHAOS -> chosen.shuffled()
+        }
+
+        // Step 4: Reuse or create single private "BeatWall MoodDial" playlist & replace tracks
+        val playlistId = ensureMoodDialPlaylist(context, token, plan.dnaSummary)
+            ?: return@withContext MoodLaunchResult(false, "Could not update Spotify playlist — check connection")
+
+        val replaced = replacePlaylistTracks(token, playlistId, ordered.map { it.uri })
+        if (!replaced) {
+            return@withContext MoodLaunchResult(false, "Could not load tracks into Spotify playlist")
+        }
+
+        SpotifyPrefsStore.recordServedTrackIds(context, ordered.map { it.id })
+        SpotifyPrefsStore.setLastDnaLabel(context, plan.dnaSummary)
+
+        // Step 5: Smart Auto-Play — try silent background playback first, fallback to launching Spotify URI
+        val startedSilently = tryStartPlayback(token, "spotify:playlist:$playlistId")
+        if (!startedSilently) {
+            launchSpotifyPlaylist(context, playlistId)
+        }
+
+        MoodLaunchResult(
+            success = true,
+            message = "${ordered.size} fresh tracks · ${plan.dnaSummary}",
+            dnaSummary = plan.dnaSummary,
+            trackCount = ordered.size
+        )
+    }
+
+    private fun fetchRecentlyPlayedIds(token: String): Set<String> {
+        val out = HashSet<String>()
+        val body = apiGet(token, "https://api.spotify.com/v1/me/player/recently-played?limit=50") ?: return out
+        try {
+            val items = JSONObject(body).optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val id = items.optJSONObject(i)?.optJSONObject("track")?.optString("id", "").orEmpty()
+                if (id.isNotBlank()) out.add(id)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun fetchLikedTracks(token: String): List<SpotifyTrackCandidate> {
+        val out = ArrayList<SpotifyTrackCandidate>()
+        val body = apiGet(token, "https://api.spotify.com/v1/me/tracks?limit=50") ?: return out
+        try {
+            val items = JSONObject(body).optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val track = items.optJSONObject(i)?.optJSONObject("track") ?: continue
+                parseTrack(track)?.let { out.add(it) }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun searchTracks(token: String, query: String, offset: Int): List<SpotifyTrackCandidate> {
+        val out = ArrayList<SpotifyTrackCandidate>()
+        val qEnc = try { URLEncoder.encode(query, "UTF-8") } catch (_: Exception) { return out }
+        // 2026 Development Mode compliant: limit=10
+        val url = "https://api.spotify.com/v1/search?q=$qEnc&type=track&limit=10&offset=${offset.coerceIn(0, 500)}"
+        val body = apiGet(token, url) ?: return out
+        try {
+            val items = JSONObject(body).optJSONObject("tracks")?.optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val t = items.optJSONObject(i) ?: continue
+                parseTrack(t)?.let { out.add(it) }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun parseTrack(obj: JSONObject): SpotifyTrackCandidate? {
+        val id = obj.optString("id", "")
+        val uri = obj.optString("uri", "")
+        val name = obj.optString("name", "")
+        if (id.isBlank() || uri.isBlank() || name.isBlank()) return null
+        val artists = obj.optJSONArray("artists")
+        val firstArtist = artists?.optJSONObject(0)
+        val artistId = firstArtist?.optString("id", "").orEmpty().ifBlank { name }
+        val artistName = firstArtist?.optString("name", "").orEmpty()
+        val pop = obj.optInt("popularity", 40)
+        val dur = obj.optLong("duration_ms", 0L)
+        return SpotifyTrackCandidate(id, uri, name, artistId, artistName, pop, dur)
+    }
+
+    private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): String? {
+        val savedId = SpotifyPrefsStore.getPlaylistId(context)
+        if (savedId.isNotBlank()) {
+            // Update description silently; if playlist was deleted, fall through and recreate
+            val descBody = JSONObject()
+                .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
+                .toString()
+            val code = apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody).first
+            if (code in 200..299) return savedId
+        }
+
+        // Check existing user playlists for "BeatWall MoodDial"
+        val existingBody = apiGet(token, "https://api.spotify.com/v1/me/playlists?limit=30")
+        if (!existingBody.isNullOrBlank()) {
+            try {
+                val items = JSONObject(existingBody).optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val pl = items.optJSONObject(i) ?: continue
+                        if (pl.optString("name", "").equals(PLAYLIST_NAME, ignoreCase = true)) {
+                            val foundId = pl.optString("id", "")
+                            if (foundId.isNotBlank()) {
+                                SpotifyPrefsStore.setPlaylistId(context, foundId)
+                                return foundId
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Create a single private reusable playlist
+        val userId = SpotifyPrefsStore.getUserId(context).ifBlank {
+            val me = apiGet(token, "https://api.spotify.com/v1/me")
+            val id = if (!me.isNullOrBlank()) JSONObject(me).optString("id", "") else ""
+            if (id.isNotBlank()) SpotifyPrefsStore.saveUserProfile(context, id, id)
+            id
+        }
+        if (userId.isBlank()) return null
+
+        val createPayload = JSONObject()
+            .put("name", PLAYLIST_NAME)
+            .put("public", false)
+            .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
+            .toString()
+        val (code, resp) = apiSend(
+            token,
+            "POST",
+            "https://api.spotify.com/v1/users/${URLEncoder.encode(userId, "UTF-8")}/playlists",
+            createPayload
+        )
+        if (code in 200..299 && !resp.isNullOrBlank()) {
+            val newId = JSONObject(resp).optString("id", "")
+            if (newId.isNotBlank()) {
+                SpotifyPrefsStore.setPlaylistId(context, newId)
+                return newId
+            }
+        }
+        return null
+    }
+
+    private fun replacePlaylistTracks(token: String, playlistId: String, uris: List<String>): Boolean {
+        val arr = JSONArray()
+        for (u in uris) arr.put(u)
+        val payload = JSONObject().put("uris", arr).toString()
+        val (code, _) = apiSend(
+            token,
+            "PUT",
+            "https://api.spotify.com/v1/playlists/$playlistId/tracks",
+            payload
+        )
+        return code in 200..299
+    }
+
+    private fun tryStartPlayback(token: String, contextUri: String): Boolean {
+        val payload = JSONObject().put("context_uri", contextUri).toString()
+        val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play", payload)
+        return code in 200..299
+    }
+
+    private fun launchSpotifyPlaylist(context: Context, playlistId: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:playlist:$playlistId")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage("com.spotify.music")
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            try {
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://open.spotify.com/playlist/$playlistId")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(webIntent)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun apiGet(token: String, urlStr: String): String? {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 4000
+            readTimeout = 4000
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        return try {
+            if (conn.responseCode == 200) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun apiSend(token: String, method: String, urlStr: String, jsonBody: String): Pair<Int, String?> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            doOutput = true
+            connectTimeout = 4500
+            readTimeout = 4500
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        return try {
+            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }
+            Pair(code, body)
+        } catch (_: Throwable) {
+            Pair(-1, null)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
