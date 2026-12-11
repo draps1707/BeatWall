@@ -837,7 +837,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
     private fun notifyListeners(state: ActiveTrackState?) {
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
-            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, pkg)
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, state.packageName)
             ListeningPulseStore.recordTrackPlay(
                 appContext,
                 state.title,
