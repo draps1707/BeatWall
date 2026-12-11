@@ -422,8 +422,16 @@ class BeatWallService : WallpaperService() {
         private var stringPluckAmp = 0f
         private var tablaRippleRadius = 0f
         private var tablaRippleAlpha = 0f
-        private val swaraDevanagari = arrayOf("सा", "रे\u0952", "रे", "ग\u0952", "ग", "म", "म\u0951", "प", "ध\u0952", "ध", "नि\u0952", "नि")
-        private val swaraRoman = arrayOf("Sa", "re", "Re", "ga", "Ga", "Ma", "ma", "Pa", "dha", "Dha", "ni", "Ni")
+        // Stationary 8-Swara Illuminated Scale (Sa Re Ga Ma Pa Dha Ni Sa') — calm, instantly legible
+        private val scaleDevanagari = arrayOf("सा", "रे", "ग", "म", "प", "ध", "नि", "सां")
+        private val scaleRoman = arrayOf("Sa", "Re", "Ga", "Ma", "Pa", "Dha", "Ni", "Sa'")
+        private val chromaticToScale = intArrayOf(0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6)
+        private val swaraGlow = FloatArray(8)
+        private var activeScaleIdx = 0
+        private var calmFallbackTimer = 0f
+        private var calmFallbackStep = 0
+        private val rayPos = FloatArray(2)
+        private val rayTan = FloatArray(2)
         private val swaraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -2538,56 +2546,76 @@ class BeatWallService : WallpaperService() {
 
         private fun stepLiveNotation(dtSec: Float, isPlaying: Boolean) {
             if (!isPlaying) {
-                stringPluckAmp *= kotlin.math.exp(-dtSec * 6f)
-                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 4f)
+                stringPluckAmp *= kotlin.math.exp(-dtSec * 4.0f)
+                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 2.5f)
+                val decay = kotlin.math.exp(-dtSec * 3.0f)
+                for (i in 0 until 8) swaraGlow[i] *= decay
                 return
             }
-            val speed = 0.16f + beatReactor.overall * beatReactor.liveMix * 0.06f
-            for (i in 0 until notationSlotCount) {
-                if (noteSlotX[i] >= 0f) {
-                    noteSlotX[i] -= speed * dtSec
-                    if (noteSlotX[i] < -0.08f) noteSlotX[i] = -1f
-                }
-            }
-            stringPluckAmp = maxOf(
-                stringPluckAmp * kotlin.math.exp(-dtSec * 5.2f),
-                (beatReactor.noteOnset * 0.85f + beatReactor.mid * 0.45f) * beatReactor.liveMix
-            ).coerceIn(0f, 1f)
 
-            if (beatReactor.beatHit * beatReactor.liveMix > 0.36f && tablaRippleAlpha < 0.35f) {
+            // 1. Stationary 8-Swara Illuminated Scale (serene, liquid spotlight glide)
+            val targetIdx = if (beatReactor.liveMix > 0.20f) {
+                val base = chromaticToScale[beatReactor.dominantSwaraIndex.coerceIn(0, 11)]
+                if (base == 0 && beatReactor.dominantOctave >= 2) 7 else base
+            } else {
+                calmFallbackTimer += dtSec
+                if (calmFallbackTimer >= 2.2f) {
+                    calmFallbackTimer = 0f
+                    calmFallbackStep = (calmFallbackStep + 1) % 10
+                }
+                val serenePath = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 4, 2)
+                serenePath[calmFallbackStep]
+            }
+            activeScaleIdx = targetIdx
+            val riseK = 1f - kotlin.math.exp(-dtSec * 4.2f)
+            val fallK = 1f - kotlin.math.exp(-dtSec * 1.9f)
+            for (i in 0 until 8) {
+                val tgt = if (i == activeScaleIdx) 1f else 0f
+                val k = if (tgt > swaraGlow[i]) riseK else fallK
+                swaraGlow[i] += (tgt - swaraGlow[i]) * k
+            }
+
+            // Gentle plucked tanpura string & unhurried tabla resonance ripple
+            stringPluckAmp = maxOf(
+                stringPluckAmp * kotlin.math.exp(-dtSec * 2.6f),
+                (beatReactor.noteOnset * 0.48f + beatReactor.mid * 0.34f) * beatReactor.liveMix
+            ).coerceIn(0f, 0.85f)
+
+            if (beatReactor.beatHit * beatReactor.liveMix > 0.42f && tablaRippleAlpha < 0.25f) {
                 tablaRippleRadius = 0.01f
-                tablaRippleAlpha = (0.55f + beatReactor.beatHit * 0.45f).coerceIn(0f, 1f)
+                tablaRippleAlpha = (0.45f + beatReactor.beatHit * 0.40f).coerceIn(0f, 0.85f)
             }
             if (tablaRippleAlpha > 0.01f) {
-                tablaRippleRadius += dtSec * 0.72f
-                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 2.4f)
+                tablaRippleRadius += dtSec * 0.34f
+                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 1.4f)
                 if (tablaRippleRadius > 1.0f) tablaRippleAlpha = 0f
             }
 
+            // 2. Serene, unhurried Western 5-Line Staff note glide (2.6x calmer than v22.2!)
+            val staffSpeed = 0.062f + beatReactor.overall * beatReactor.liveMix * 0.018f
+            for (i in 0 until notationSlotCount) {
+                if (noteSlotX[i] >= 0f) {
+                    noteSlotX[i] -= staffSpeed * dtSec
+                    if (noteSlotX[i] < -0.08f) noteSlotX[i] = -1f
+                }
+            }
             noteSpawnTimer += dtSec
-            val spawnInterval = if (beatReactor.liveMix > 0.2f && beatReactor.noteOnset > 0.32f) 0.46f else 0.92f
+            val spawnInterval = if (beatReactor.liveMix > 0.2f && beatReactor.noteOnset > 0.45f) 1.05f else 1.55f
             if (noteSpawnTimer >= spawnInterval) {
                 noteSpawnTimer = 0f
                 val slot = noteNextSlot % notationSlotCount
                 noteNextSlot++
                 noteSlotX[slot] = 1.04f
                 if (beatReactor.liveMix > 0.25f) {
-                    noteSlotPitch[slot] = beatReactor.dominantPitchNorm.coerceIn(0.08f, 0.92f)
-                    noteSlotSwara[slot] = beatReactor.dominantSwaraIndex.coerceIn(0, 11)
-                    noteSlotOctave[slot] = beatReactor.dominantOctave.coerceIn(0, 2)
+                    noteSlotPitch[slot] = beatReactor.dominantPitchNorm.coerceIn(0.10f, 0.90f)
                     noteSlotKind[slot] = when {
-                        beatReactor.beatHit > 0.42f -> 2
-                        beatReactor.treble > 0.42f -> 1
+                        beatReactor.beatHit > 0.48f -> 2
+                        beatReactor.treble > 0.48f -> 1
                         else -> 0
                     }
                 } else {
-                    // Graceful raga/melodic fallback when casting to Alexa or no local audio
-                    val ragaPattern = intArrayOf(0, 2, 4, 5, 7, 9, 11, 7, 4, 2)
-                    val idx = noteNextSlot % ragaPattern.size
-                    val sw = ragaPattern[idx]
-                    noteSlotSwara[slot] = sw
-                    noteSlotPitch[slot] = (0.18f + (sw / 11f) * 0.64f)
-                    noteSlotOctave[slot] = if (idx == 6) 2 else 1
+                    val sereneStaff = floatArrayOf(0.24f, 0.36f, 0.48f, 0.62f, 0.74f, 0.58f, 0.42f, 0.30f)
+                    noteSlotPitch[slot] = sereneStaff[noteNextSlot % sereneStaff.size]
                     noteSlotKind[slot] = if (noteNextSlot % 4 == 0) 2 else (noteNextSlot % 2)
                 }
             }
@@ -2666,7 +2694,9 @@ class BeatWallService : WallpaperService() {
             val isIndian = !isFocusMode && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
             val isWestern = !isFocusMode && genreMood.style == InstrumentalStyle.WESTERN_CLASSICAL
             if (!isIndian && !isWestern) {
-                drawCircularSpectrumAroundHero(canvas, cx, heroCy, heroSize * 0.54f, vibrant, brightTip, masterAlpha)
+                val hHalf = heroSize * 0.5f
+                miniArtRect.set(cx - hHalf, heroCy - hHalf, cx + hHalf, heroCy + hHalf)
+                drawCircularSpectrumAroundHero(canvas, miniArtRect, heroSize * 0.11f, vibrant, brightTip, masterAlpha)
             } else if (isIndian && tablaRippleAlpha > 0.02f) {
                 // Expanding golden Tabla resonance ripple ring behind Hero Album Art
                 baselinePaint.style = Paint.Style.STROKE
@@ -2772,31 +2802,44 @@ class BeatWallService : WallpaperService() {
 
         private fun drawCircularSpectrumAroundHero(
             canvas: Canvas,
-            cx: Float,
-            cy: Float,
-            baseR: Float,
+            heroRect: RectF,
+            cornerR: Float,
             vibrant: Int,
             brightTip: Int,
             masterAlpha: Int
         ) {
+            // Trace exact rounded-square border so every ray starts at an equal 6dp gap around all sides & corners!
+            coverRimPath.reset()
+            coverRimPath.addRoundRect(heroRect, cornerR, cornerR, Path.Direction.CW)
+            pathMeasure.setPath(coverRimPath, false)
+            val totalLen = pathMeasure.length
+            if (totalLen <= 0f) return
+
             val rayCount = 48
-            val maxRayLen = width * 0.088f * (0.35f + 0.65f * eqAmp)
+            val gap = density * 6.5f
+            val maxRayLen = width * 0.082f * (0.35f + 0.65f * eqAmp)
             eqBarPaint.strokeCap = Paint.Cap.ROUND
-            eqBarPaint.strokeWidth = density * 2.6f
+            eqBarPaint.strokeWidth = density * 2.5f
+
             for (i in 0 until rayCount) {
-                val ang = (i.toDouble() / rayCount) * (2.0 * PI) - PI * 0.5
-                val binIdx = (i % 24)
-                val org = 0.16f + 0.50f * (0.5f + 0.5f * sin(studioPhase * 3.0 + i * 0.42).toFloat())
-                val live = (0.08f + 0.92f * beatReactor.bins24[binIdx] * (1f + beatReactor.beatHit * 0.55f))
-                val energy = (org + (live - org) * beatReactor.liveMix).coerceIn(0.06f, 1.35f)
+                val dist = (i.toFloat() / rayCount) * totalLen
+                if (!pathMeasure.getPosTan(dist, rayPos, rayTan)) continue
+                // Outward normal for CW rounded-rect path is (tanY, -tanX)
+                val nx = rayTan[1]
+                val ny = -rayTan[0]
+                val binIdx = i % 24
+                val org = 0.14f + 0.46f * (0.5f + 0.5f * sin(studioPhase * 2.6 + i * 0.42).toFloat())
+                val live = (0.08f + 0.92f * beatReactor.bins24[binIdx] * (1f + beatReactor.beatHit * 0.52f))
+                val energy = (org + (live - org) * beatReactor.liveMix).coerceIn(0.06f, 1.32f)
                 val len = density * 3f + maxRayLen * energy
-                val cosA = cos(ang).toFloat()
-                val sinA = sin(ang).toFloat()
-                val r0 = baseR + density * 6f
-                val r1 = r0 + len
+
+                val x0 = rayPos[0] + nx * gap
+                val y0 = rayPos[1] + ny * gap
+                val x1 = x0 + nx * len
+                val y1 = y0 + ny * len
                 eqBarPaint.color = ColorUtils.blendARGB(vibrant, brightTip, (energy * 0.85f).coerceIn(0f, 1f))
                 eqBarPaint.alpha = (masterAlpha * (0.32f + 0.62f * energy)).toInt().coerceIn(0, 255)
-                canvas.drawLine(cx + cosA * r0, cy + sinA * r0, cx + cosA * r1, cy + sinA * r1, eqBarPaint)
+                canvas.drawLine(x0, y0, x1, y1, eqBarPaint)
             }
         }
 
@@ -2809,71 +2852,71 @@ class BeatWallService : WallpaperService() {
             badgeLabel: String,
             masterAlpha: Int
         ) {
-            val spanW = width * 0.88f
+            // Stationary Illuminated 8-Swara Scale: सा रे ग म प ध नि सां
+            // Calm, zero scrolling chaos — active swara glows bright white-gold & gently lifts!
+            val spanW = width * 0.86f
             val startX = cx - spanW * 0.5f
-            val ribbonH = width * 0.13f
+            val stepX = spanW / 7f
+            val useRoman = GalleryPreferences.getLyricScriptPref(applicationContext) == LyricScriptPref.ROMANIZED
+            val labels = if (useRoman) scaleRoman else scaleDevanagari
+            val stringY = cy + width * 0.056f
 
-            // 1. Subtle 3-line pitch guide + Vibrating Sitar / Tanpura String baseline
-            baselinePaint.style = Paint.Style.STROKE
-            baselinePaint.color = vibrant
-            baselinePaint.strokeWidth = density * 0.9f
-            baselinePaint.alpha = (masterAlpha * 0.22f).toInt().coerceIn(0, 255)
-            canvas.drawLine(startX, cy - ribbonH * 0.48f, startX + spanW, cy - ribbonH * 0.48f, baselinePaint)
-            canvas.drawLine(startX, cy + ribbonH * 0.48f, startX + spanW, cy + ribbonH * 0.48f, baselinePaint)
-
-            // Plucked vibrating golden string along center
+            // 1. Calm, slow-breathing Tanpura/Sitar string positioned cleanly BELOW the swaras
             ribbonPath.reset()
-            val pluck = (stringPluckAmp * width * 0.022f + width * 0.004f * eqAmp)
+            val pluck = (stringPluckAmp * width * 0.011f + width * 0.0025f * eqAmp)
+            val activeU = activeScaleIdx / 7f
             val steps = 36
             for (s in 0..steps) {
                 val u = s / steps.toFloat()
                 val x = startX + u * spanW
+                val distFocus = kotlin.math.exp(-((u - activeU) * (u - activeU)) / 0.045f)
                 val env = sin(u * PI).toFloat()
-                val vib = sin(u * PI * 3.0 + studioPhase * 18.0).toFloat() * pluck * env
-                if (s == 0) ribbonPath.moveTo(x, cy + vib) else ribbonPath.lineTo(x, cy + vib)
+                val vib = sin(u * PI * 2.5 + studioPhase * 5.2).toFloat() * pluck * (0.28f + 0.72f * distFocus) * env
+                if (s == 0) ribbonPath.moveTo(x, stringY + vib) else ribbonPath.lineTo(x, stringY + vib)
             }
-            ribbonPaint.color = ColorUtils.blendARGB(vibrant, brightTip, 0.55f)
-            ribbonPaint.strokeWidth = density * (1.5f + stringPluckAmp * 1.2f)
-            ribbonPaint.alpha = (masterAlpha * (0.45f + 0.45f * stringPluckAmp)).toInt().coerceIn(0, 255)
+            ribbonPaint.color = ColorUtils.blendARGB(vibrant, brightTip, 0.45f)
+            ribbonPaint.strokeWidth = density * (1.35f + stringPluckAmp * 0.75f)
+            ribbonPaint.alpha = (masterAlpha * (0.34f + 0.36f * stringPluckAmp)).toInt().coerceIn(0, 255)
             canvas.drawPath(ribbonPath, ribbonPaint)
 
-            // 2. Flowing Living Swaralipi (Devanagari in Auto/Native, Romanized in Hinglish)
-            val useRoman = GalleryPreferences.getLyricScriptPref(applicationContext) == LyricScriptPref.ROMANIZED
-            val labels = if (useRoman) swaraRoman else swaraDevanagari
-            for (i in 0 until notationSlotCount) {
-                val u = noteSlotX[i]
-                if (u < 0f || u > 1.05f) continue
-                val fade = sin(u.coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
-                val x = startX + u * spanW
-                val y = cy + (0.5f - noteSlotPitch[i]) * ribbonH
-                val isTaalSam = noteSlotKind[i] == 2
-                val swLabel = labels[noteSlotSwara[i].coerceIn(0, 11)]
-                val textSize = width * (if (isTaalSam) 0.056f else 0.046f)
-                swaraPaint.textSize = textSize
-                swaraPaint.color = if (isTaalSam) Color.WHITE else brightTip
-                swaraPaint.alpha = (masterAlpha * fade * (if (isTaalSam) 0.96f else 0.82f)).toInt().coerceIn(0, 255)
-                canvas.drawText(swLabel, x, y + textSize * 0.34f, swaraPaint)
+            // 2. Stationary 8-Swara Row with liquid spotlight bloom on the currently playing swara
+            for (i in 0 until 8) {
+                val glow = swaraGlow[i].coerceIn(0f, 1f)
+                val sx = startX + i * stepX
+                val liftY = -density * 6.5f * glow
+                val sy = cy + liftY
 
-                // Upper/lower octave dot (Taar / Mandra saptak)
-                val oct = noteSlotOctave[i]
-                if (oct == 2 || oct == 0) {
-                    dotPaint.color = brightTip
-                    dotPaint.alpha = swaraPaint.alpha
-                    val dotY = if (oct == 2) (y - textSize * 0.62f) else (y + textSize * 0.56f)
-                    canvas.drawCircle(x, dotY, density * 1.8f, dotPaint)
+                if (glow > 0.04f) {
+                    val haloR = width * (0.048f + 0.022f * glow)
+                    val haloA = (masterAlpha * 0.36f * glow).toInt().coerceIn(0, 255)
+                    orbPaint.shader = getCachedSoftRadialShader((vibrant and 0x00FFFFFF) or (haloA shl 24))
+                    canvas.save()
+                    try {
+                        canvas.translate(sx, sy)
+                        canvas.scale(haloR, haloR)
+                        canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                    } finally {
+                        orbPaint.shader = null
+                        canvas.restore()
+                    }
                 }
 
-                // Subtle golden Taal pulse marker (× / ।) underneath strong tabla beats
-                if (isTaalSam) {
-                    studioTimerPaint.textSize = width * 0.028f
-                    studioTimerPaint.color = vibrant
-                    studioTimerPaint.alpha = (masterAlpha * fade * 0.72f).toInt().coerceIn(0, 255)
-                    canvas.drawText("×", x, cy + ribbonH * 0.74f, studioTimerPaint)
+                val textSize = width * (0.046f + 0.014f * glow)
+                swaraPaint.textSize = textSize
+                swaraPaint.color = ColorUtils.blendARGB(brightTip, Color.WHITE, glow * 0.92f)
+                swaraPaint.alpha = (masterAlpha * (0.32f + 0.68f * glow)).toInt().coerceIn(0, 255)
+                canvas.drawText(labels[i], sx, sy + textSize * 0.34f, swaraPaint)
+
+                // Tiny calm pearl dot on the tanpura string directly beneath the active swara
+                if (glow > 0.15f) {
+                    dotPaint.color = Color.WHITE
+                    dotPaint.alpha = (masterAlpha * 0.75f * glow).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(sx, stringY, density * (1.6f + 1.4f * glow), dotPaint)
                 }
             }
 
             if (badgeLabel.isNotBlank()) {
-                drawClassicalBadge(canvas, cx, cy + ribbonH * 1.02f, badgeLabel, vibrant, masterAlpha)
+                drawClassicalBadge(canvas, cx, stringY + width * 0.072f, badgeLabel, vibrant, masterAlpha)
             }
         }
 
@@ -3410,12 +3453,25 @@ class BeatWallService : WallpaperService() {
                 val lineAlpha = (masterAlpha * distFade * mistFactor * pausedScale).toInt().coerceIn(0, 255)
                 if (lineAlpha <= 2) continue
 
-                // Cleanly centered lyrics with subtle active-line vocal pulse (zero awkward edge drift!)
+                // Signature Corner-to-Corner Diagonal Lyrics (Bottom-Left -> Dead Center -> Top-Right)
+                // Proportional smooth spine keeps BOTH short and long lines aligned cleanly on the diagonal!
                 val vocalPulse = if (i == approxIdx) (beatReactor.mid * beatReactor.liveMix * 0.035f) else 0f
-                val scale = (1.06f + vocalPulse - 0.44f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.60f, 1.11f)
+                val scale = (1.06f + vocalPulse - 0.50f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.52f, 1.11f)
+                val relY = (lineOffset / (clipH * 0.44f)).coerceIn(-1f, 1f)
+                val maxLw = if (i in maxLineWidths.indices) maxLineWidths[i] else 0f
+                val halfScaledW = (maxLw * scale) * 0.5f
+                val layoutCenterX = centerX + layout.width * 0.5f
+                val minDx = (width * 0.05f + halfScaledW) - layoutCenterX
+                val maxDx = (width * 0.95f - halfScaledW) - layoutCenterX
+                val targetDiagDx = when {
+                    relY > 0f -> -width * 0.28f * smoothstep(relY)
+                    relY < 0f -> width * 0.28f * smoothstep(-relY)
+                    else -> 0f
+                }
+                val dx = if (minDx <= maxDx) targetDiagDx.coerceIn(minDx, maxDx) else 0f
 
                 canvas.save()
-                canvas.translate(centerX, yPos)
+                canvas.translate(centerX + dx, yPos)
                 canvas.scale(scale, scale, layout.width / 2f, layout.height / 2f)
 
                 if (state.lyrics[i].isInterlude) {

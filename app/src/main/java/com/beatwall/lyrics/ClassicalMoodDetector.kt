@@ -74,7 +74,9 @@ object ClassicalMoodDetector {
         "vilayat khan", "bismillah khan", "nikhil banerjee", "bhimsen joshi",
         "kishori amonkar", "kaushiki chakraborty", "anoushka shankar", "amjad ali khan",
         "rashid khan", "jasraj", "balamuralikrishna", "l. subramaniam", "shashank subramanyam",
-        "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad "
+        "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad ",
+        "odissi", "mardala", "himalaya", "himalayas", "peaceful indian", "om-official", "buddha",
+        "meditation", "shanti", "calming", "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam"
     )
 
     private val WESTERN_FORMS = listOf(
@@ -115,7 +117,7 @@ object ClassicalMoodDetector {
     private val NON_CLASSICAL_EXCLUSIONS = listOf(
         "dj", "clubbing", "trance", "remix", "mashup", "speed up", "sped up", "slowed",
         "lofi", "lo-fi", "edm", "bass boosted", "trap", "rap", "hip hop", "hip-hop",
-        "ashtakam", "stotram", "stotra", "chalisa", "aarti", "arti", "mantra", "bhajan club"
+        "bhajan club"
     )
 
     private val CLASSICAL_CONTEXT_HINTS = listOf(

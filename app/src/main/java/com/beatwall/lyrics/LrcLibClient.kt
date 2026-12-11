@@ -49,7 +49,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v4 cache key auto-upgrades cached line-only songs to the parallel Word-by-Word racing engine
-        val cacheKey = sha256("v5|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v6|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -201,9 +201,31 @@ class LrcLibClient(context: Context) {
         return res
     }
 
+    /** Allows ONLY English/Hinglish (Latin), Hindi & Sanskrit (Devanagari), and Odia scripts. Rejects Urdu/Arabic/etc. */
+    private fun isAllowedScript(lines: List<LyricLine>): Boolean {
+        var allowedLetters = 0
+        var disallowedLetters = 0
+        for (line in lines) {
+            if (line.isInterlude) continue
+            for (ch in line.text) {
+                if (!ch.isLetter()) continue
+                val code = ch.code
+                val ok = (ch in 'A'..'Z') || (ch in 'a'..'z') ||
+                    (code in 0x00C0..0x024F) || // Latin extended
+                    (code in 0x0900..0x097F) || // Devanagari (Hindi & Sanskrit)
+                    (code in 0x0B00..0x0B7F)    // Odia
+                if (ok) allowedLetters++ else disallowedLetters++
+            }
+        }
+        val total = allowedLetters + disallowedLetters
+        if (total == 0) return false
+        return disallowedLetters * 100 <= total * 15
+    }
+
     private fun isSanityValid(parsed: List<LyricLine>, durationMs: Long): Boolean {
         val realLines = parsed.filter { !it.isInterlude }
         if (realLines.size < 3) return false
+        if (!isAllowedScript(realLines)) return false
         if (durationMs > 15_000L && realLines.last().timeMs > durationMs + 18_000L) return false
         // Reject original 2:30 lyrics accidentally matched to a 5:18 remix/extended cut
         if (durationMs >= 120_000L && realLines.last().timeMs < (durationMs * 45L) / 100L) return false
