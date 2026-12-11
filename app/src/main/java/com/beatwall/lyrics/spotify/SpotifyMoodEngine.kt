@@ -150,6 +150,7 @@ object SpotifyMoodEngine {
         }
         val pureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
+        val mutedArtists = SpotifyPrefsStore.getMutedArtists(context)
 
         // Step 1: Fetch exclusion lists + 6 parallel 9-Axis Search queries simultaneously
         val (recentIds, likedTracks, rawCandidates) = coroutineScope {
@@ -192,6 +193,7 @@ object SpotifyMoodEngine {
                 if (chosen.size >= targetCount) break
                 if (t.id in usedTrackIds) continue
                 if (t.primaryArtistId in usedArtistIds) continue
+                if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                 if (t.id in recentIds) continue
                 if (enforceLocalVault && t.id in hardExclude) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
@@ -433,12 +435,10 @@ object SpotifyMoodEngine {
     }
 
     private fun tryStartPlaybackWithDeviceDiscovery(token: String, contextUri: String): Boolean {
+        // Strictly target this Smartphone ONLY — never call bare /me/player/play which can hijack Echo/Alexa!
+        val phoneId = findSmartphoneDeviceId(token) ?: return false
+        val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
         val payload = JSONObject().put("context_uri", contextUri).toString()
-        val (directCode, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play", payload)
-        if (directCode in 200..299) return true
-
-        val deviceId = findSmartphoneDeviceId(token) ?: return false
-        val encId = try { URLEncoder.encode(deviceId, "UTF-8") } catch (_: Exception) { deviceId }
         val (devCode, _) = apiSend(
             token,
             "PUT",
@@ -452,19 +452,31 @@ object SpotifyMoodEngine {
         val body = apiGet(token, "https://api.spotify.com/v1/me/player/devices") ?: return null
         return try {
             val devices = JSONObject(body).optJSONArray("devices") ?: return null
-            var phoneId: String? = null
-            var fallbackId: String? = null
+            var activePhoneId: String? = null
+            var anyPhoneId: String? = null
             for (i in 0 until devices.length()) {
                 val d = devices.optJSONObject(i) ?: continue
                 if (d.optBoolean("is_restricted", false)) continue
                 val id = d.optString("id", "")
                 if (id.isBlank()) continue
-                if (d.optBoolean("is_active", false)) return id
                 val type = d.optString("type", "")
-                if (type.equals("Smartphone", ignoreCase = true) && phoneId == null) phoneId = id
-                if (fallbackId == null) fallbackId = id
+                val name = d.optString("name", "").lowercase(Locale.US)
+                // Explicitly reject Echo / Alexa / smart speakers / TVs / computers
+                if (name.contains("echo") || name.contains("alexa") ||
+                    type.equals("Speaker", ignoreCase = true) ||
+                    type.equals("CastAudio", ignoreCase = true) ||
+                    type.equals("TV", ignoreCase = true) ||
+                    type.equals("Computer", ignoreCase = true)
+                ) continue
+
+                val isPhone = type.equals("Smartphone", ignoreCase = true) ||
+                    name.contains("galaxy") || name.contains("samsung") || name.contains("s23")
+                if (isPhone) {
+                    if (d.optBoolean("is_active", false)) activePhoneId = id
+                    if (anyPhoneId == null) anyPhoneId = id
+                }
             }
-            phoneId ?: fallbackId
+            activePhoneId ?: anyPhoneId
         } catch (_: Throwable) {
             null
         }

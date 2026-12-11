@@ -1,6 +1,9 @@
 package com.beatwall.lyrics
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.os.Build
 import android.app.TimePickerDialog
 import android.app.WallpaperManager
 import android.app.job.JobScheduler
@@ -132,6 +135,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnPlayerYtMusic: Button
     private lateinit var btnSpotifyConnect: Button
     private lateinit var btnSpotifyAutoPilot: Button
+    private lateinit var btnBtAutoPlayDevices: Button
+    private lateinit var btnMuteCurrentArtist: Button
+    private val btPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showBluetoothDevicePicker()
+        else Toast.makeText(this, "Nearby devices permission needed to pick Buds/Car", Toast.LENGTH_SHORT).show()
+    }
     private val moodUiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // Living Biomes & Sky controls
@@ -257,6 +268,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnPlayerYtMusic = findViewById(R.id.btnPlayerYtMusic)
         btnSpotifyConnect = findViewById(R.id.btnSpotifyConnect)
         btnSpotifyAutoPilot = findViewById(R.id.btnSpotifyAutoPilot)
+        btnBtAutoPlayDevices = findViewById(R.id.btnBtAutoPlayDevices)
+        btnMuteCurrentArtist = findViewById(R.id.btnMuteCurrentArtist)
 
         // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
         cleanupLegacyCosmicData()
@@ -613,6 +626,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             startActivity(intent)
         }
 
+        setupSettingsAccordions()
         setupSpotifyMoodDialCard()
         handleSpotifyIntentIfPresent(intent)
     }
@@ -621,6 +635,36 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         super.onNewIntent(intent)
         setIntent(intent)
         handleSpotifyIntentIfPresent(intent)
+    }
+
+    private fun setupSettingsAccordions() {
+        fun wireAccordion(headerId: Int, bodyId: Int, collapsedLabel: String, expandedLabel: String) {
+            val header = findViewById<TextView>(headerId)
+            val body = findViewById<View>(bodyId)
+            header.setOnClickListener {
+                val show = body.visibility != View.VISIBLE
+                body.visibility = if (show) View.VISIBLE else View.GONE
+                header.text = if (show) expandedLabel else collapsedLabel
+            }
+        }
+        wireAccordion(
+            R.id.headerSourcesAccordion,
+            R.id.bodySourcesAccordion,
+            "Wallpaper Sources (11 Curated) ▾",
+            "Wallpaper Sources (11 Curated) ▴"
+        )
+        wireAccordion(
+            R.id.headerApiKeysAccordion,
+            R.id.bodyApiKeysAccordion,
+            "Wallpaper API Keys (Saved) ▾",
+            "Wallpaper API Keys (Saved) ▴"
+        )
+        wireAccordion(
+            R.id.headerLyricsOffsetAccordion,
+            R.id.bodyLyricsOffsetAccordion,
+            "Advanced Lyrics Timing & Cache ▾",
+            "Advanced Lyrics Timing & Cache ▴"
+        )
     }
 
     private fun setupSpotifyMoodDialCard() {
@@ -659,6 +703,27 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             SpotifyPrefsStore.setPlayerPref(this, MoodPlayerPref.YT_MUSIC)
             updateSpotifyMoodDialUi()
             Toast.makeText(this, "MoodDial Player: YouTube Music (Zero-Key)", Toast.LENGTH_SHORT).show()
+        }
+
+        btnBtAutoPlayDevices.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+            ) {
+                btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                showBluetoothDevicePicker()
+            }
+        }
+
+        btnMuteCurrentArtist.setOnClickListener {
+            val cur = MediaSessionTracker.getInstance(applicationContext).getCurrentState()
+            val artist = cur?.artist?.trim().orEmpty()
+            if (artist.isBlank()) {
+                Toast.makeText(this, "Play a track first to mute its artist in MoodDial", Toast.LENGTH_SHORT).show()
+            } else {
+                SpotifyPrefsStore.muteArtist(this, artist)
+                Toast.makeText(this, "Muted $artist from future MoodDial rolls", Toast.LENGTH_LONG).show()
+            }
         }
 
         btnSpotifyConnect.setOnClickListener {
@@ -716,18 +781,63 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         val connected = SpotifyPrefsStore.isConnected(this)
         val name = SpotifyPrefsStore.getDisplayName(this)
         val lastDna = SpotifyPrefsStore.getLastDnaLabel(this)
+        val gems = SpotifyPrefsStore.getDiscoveredGemsCount(this)
+        val btCount = SpotifyPrefsStore.getAutoPlayBtDevices(this).size
+        btnBtAutoPlayDevices.text = if (btCount > 0) "Buds/Car ($btCount)" else "Buds / Car Auto"
+        val gemsTag = if (gems > 0) " · $gems gems discovered" else ""
         if (connected) {
             val base = if (name.isNotBlank()) "Connected as $name" else "Connected"
             txtSpotifyStatus.text = if (lastDna.isNotBlank()) {
-                "$base · Last roll: $lastDna"
+                "$base$gemsTag · $lastDna"
             } else {
-                "$base · Ready for Home-Screen Widget & Quick Tile"
+                "$base$gemsTag · Ready for Widget & Quick Tile"
             }
             btnSpotifyConnect.text = "Test Spotify"
         } else {
             txtSpotifyStatus.text = "Paste your Spotify Client ID, add beatwall://spotify-callback in Spotify Dashboard, and tap Connect & Test."
             btnSpotifyConnect.text = "Connect"
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun showBluetoothDevicePicker() {
+        val btMgr = getSystemService(BluetoothManager::class.java)
+        val bonded = try {
+            btMgr?.adapter?.bondedDevices?.mapNotNull { it.name?.trim()?.takeIf { n -> n.isNotBlank() } }
+                ?.distinct()
+                ?.sorted()
+                ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (bonded.isEmpty()) {
+            Toast.makeText(this, "No paired Bluetooth devices found (pair Buds/Car first)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val saved = SpotifyPrefsStore.getAutoPlayBtDevices(this)
+        val namesArr = bonded.toTypedArray()
+        val checked = BooleanArray(namesArr.size) { i -> saved.contains(namesArr[i]) }
+        AlertDialog.Builder(this)
+            .setTitle("Auto-Pilot on Connect (Buds / Car)")
+            .setMultiChoiceItems(namesArr, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Save") { _, _ ->
+                val picked = HashSet<String>()
+                for (i in namesArr.indices) {
+                    if (checked[i]) picked.add(namesArr[i])
+                }
+                SpotifyPrefsStore.setAutoPlayBtDevices(this, picked)
+                updateSpotifyMoodDialUi()
+                val msg = if (picked.isEmpty()) {
+                    "Bluetooth Auto-Pilot turned off"
+                } else {
+                    "Auto-Pilot armed for ${picked.joinToString(", ")}"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun handleSpotifyIntentIfPresent(intent: Intent?) {

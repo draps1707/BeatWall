@@ -642,6 +642,269 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- Spotify 9-Axis MoodDial Setup Card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    app:cardBackgroundColor="#1C1C1E"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="#2C2C2E"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="20dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Spotify 9-Axis MoodDial"
+                            android:textColor="#86EFAC"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtSpotifyStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:lineSpacingExtra="3dp"
+                            android:text="One-time setup · Paste your Spotify Client ID, tap Connect &amp; Test, then use the Home-Screen Widget or Quick Tile."
+                            android:textColor="#AEAEB2"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Redirect URI: beatwall://spotify-callback"
+                                android:textColor="#8E8E93"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnCopySpotifyUri"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Copy URI"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="12dp" />
+                        </LinearLayout>
+
+                        <EditText
+                            android:id="@+id/edtSpotifyClientId"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:backgroundTint="#3A3A3C"
+                            android:hint="Paste Spotify Client ID"
+                            android:inputType="textNoSuggestions"
+                            android:singleLine="true"
+                            android:textColor="#F5F5F7"
+                            android:textColorHint="#636366"
+                            android:textSize="13sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnDiscoveryPure"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="100% Unheard"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnDiscoveryBalanced"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Balanced 80/20"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnPlayerAuto"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="Auto"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnPlayerSpotify"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="Spotify"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnPlayerYtMusic"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:paddingHorizontal="4dp"
+                                android:text="YT Music"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnBtAutoPlayDevices"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="Buds / Car Auto"
+                                android:textAllCaps="false"
+                                android:textColor="#93C5FD"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnMuteCurrentArtist"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="Mute Current Artist"
+                                android:textAllCaps="false"
+                                android:textColor="#FCA5A5"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnSpotifyConnect"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="46dp"
+                                android:text="Connect"
+                                android:textAllCaps="false"
+                                android:textColor="#000000"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="#86EFAC"
+                                app:cornerRadius="16dp" />
+
+                            <Button
+                                android:id="@+id/btnSpotifyAutoPilot"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="46dp"
+                                android:text="Auto-Pilot"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="16dp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+
                 <!-- Lyrics Sync & Cache Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
@@ -658,12 +921,21 @@
                         android:padding="18dp">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:id="@+id/headerLyricsOffsetAccordion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Lyrics Sync &amp; Cache"
-                            android:textColor="#F5F5F7"
-                            android:textSize="15sp"
+                            android:paddingVertical="4dp"
+                            android:text="Advanced Lyrics Timing &amp; Cache ▾"
+                            android:textColor="#AEAEB2"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/bodyLyricsOffsetAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
                         <TextView
                             android:id="@+id/txtLyricsOffsetValue"
@@ -715,11 +987,12 @@
                                 android:textColor="#8E8E93"
                                 android:textSize="11sp" />
                         </LinearLayout>
+                        </LinearLayout>
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="14dp"
+                            android:layout_marginTop="10dp"
                             android:text="Lyrics Script Preference"
                             android:textColor="#F5F5F7"
                             android:textSize="13sp"
@@ -986,9 +1259,11 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:text="Lock &amp; Home"
+                                android:maxLines="1"
+                                android:paddingHorizontal="4dp"
+                                android:text="Lock + Home"
                                 android:textAllCaps="false"
-                                android:textSize="12sp"
+                                android:textSize="11sp"
                                 app:cornerRadius="14dp" />
 
                             <Button
@@ -1000,9 +1275,11 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:text="Lock Only"
+                                android:maxLines="1"
+                                android:paddingHorizontal="4dp"
+                                android:text="Lock"
                                 android:textAllCaps="false"
-                                android:textSize="12sp"
+                                android:textSize="11sp"
                                 app:cornerRadius="14dp" />
 
                             <Button
@@ -1099,21 +1376,22 @@
                         android:padding="18dp">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:id="@+id/headerSourcesAccordion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Sources"
+                            android:paddingVertical="2dp"
+                            android:text="Wallpaper Sources (11 Curated) ▾"
                             android:textColor="#F5F5F7"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:id="@+id/bodySourcesAccordion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:layout_marginBottom="14dp"
-                            android:text="Curated photography only. Changes on every unlock."
-                            android:textColor="#8E8E93"
-                            android:textSize="12sp" />
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -1309,6 +1587,7 @@
                             android:textAllCaps="false"
                             android:textSize="13sp"
                             app:cornerRadius="14dp" />
+                        </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
@@ -1328,21 +1607,22 @@
                         android:padding="18dp">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:id="@+id/headerApiKeysAccordion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="API Keys"
+                            android:paddingVertical="2dp"
+                            android:text="Wallpaper API Keys (Saved) ▾"
                             android:textColor="#F5F5F7"
                             android:textSize="15sp"
                             android:textStyle="bold" />
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:id="@+id/bodyApiKeysAccordion"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:layout_marginBottom="12dp"
-                            android:text="Saved locally on this device only."
-                            android:textColor="#8E8E93"
-                            android:textSize="12sp" />
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
                         <EditText
                             android:id="@+id/edtUnsplashKey"
@@ -1427,227 +1707,10 @@
                             android:lineSpacingExtra="4dp"
                             android:textColor="#AEAEB2"
                             android:textSize="12sp" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Spotify 9-Axis MoodDial Setup Card -->
-                <com.google.android.material.card.MaterialCardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
-                    app:cardBackgroundColor="#1C1C1E"
-                    app:cardCornerRadius="24dp"
-                    app:cardElevation="0dp"
-                    app:strokeColor="#2C2C2E"
-                    app:strokeWidth="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="20dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Spotify 9-Axis MoodDial"
-                            android:textColor="#86EFAC"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/txtSpotifyStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:lineSpacingExtra="3dp"
-                            android:text="One-time setup · Paste your Spotify Client ID, tap Connect &amp; Test, then use the Home-Screen Widget or Quick Tile."
-                            android:textColor="#AEAEB2"
-                            android:textSize="12sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="Redirect URI: beatwall://spotify-callback"
-                                android:textColor="#8E8E93"
-                                android:textSize="11sp" />
-
-                            <Button
-                                android:id="@+id/btnCopySpotifyUri"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="32dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:text="Copy URI"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="12dp" />
-                        </LinearLayout>
-
-                        <EditText
-                            android:id="@+id/edtSpotifyClientId"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:backgroundTint="#3A3A3C"
-                            android:hint="Paste Spotify Client ID"
-                            android:inputType="textNoSuggestions"
-                            android:singleLine="true"
-                            android:textColor="#F5F5F7"
-                            android:textColorHint="#636366"
-                            android:textSize="13sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnDiscoveryPure"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:text="100% Unheard"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
-
-                            <Button
-                                android:id="@+id/btnDiscoveryBalanced"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:text="Balanced 80/20"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnPlayerAuto"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:text="Auto"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
-
-                            <Button
-                                android:id="@+id/btnPlayerSpotify"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:text="Spotify"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
-
-                            <Button
-                                android:id="@+id/btnPlayerYtMusic"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:text="YT Music"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="11sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnSpotifyConnect"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginEnd="8dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:minHeight="46dp"
-                                android:text="Connect"
-                                android:textAllCaps="false"
-                                android:textColor="#000000"
-                                android:textSize="13sp"
-                                android:textStyle="bold"
-                                app:backgroundTint="#86EFAC"
-                                app:cornerRadius="16dp" />
-
-                            <Button
-                                android:id="@+id/btnSpotifyAutoPilot"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:minHeight="46dp"
-                                android:text="Auto-Pilot"
-                                android:textAllCaps="false"
-                                android:textColor="#F5F5F7"
-                                android:textSize="13sp"
-                                android:textStyle="bold"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="16dp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+
             </LinearLayout>
 
         </LinearLayout>

@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <queries>
         <package android:name="com.spotify.music" />
@@ -103,6 +104,15 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/mood_dial_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".spotify.BluetoothMoodReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
         </receiver>
 
         <provider

@@ -29,6 +29,9 @@ object SpotifyPrefsStore {
     private const val KEY_LAST_PLAYER_PKG = "last_player_pkg"
     private const val KEY_LAST_DNA = "last_dna_label"
     private const val KEY_ACTIVE_MOOD_ID = "active_mood_id"
+    private const val KEY_BT_DEVICES = "bt_autoplay_devices"
+    private const val KEY_BT_LAST_TRIGGER = "bt_last_trigger_ms"
+    private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
     private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
@@ -217,4 +220,31 @@ object SpotifyPrefsStore {
         for ((k, v) in trimmed) outObj.put(k, v)
         prefs(context).edit().putString(KEY_SERVED_VAULT, outObj.toString()).apply()
     }
+
+    fun getAutoPlayBtDevices(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_BT_DEVICES, emptySet())?.toSet() ?: emptySet()
+
+    fun setAutoPlayBtDevices(context: Context, names: Set<String>) {
+        prefs(context).edit().putStringSet(KEY_BT_DEVICES, names.toSet()).apply()
+    }
+
+    fun getLastBtAutoTriggerMs(context: Context): Long =
+        prefs(context).getLong(KEY_BT_LAST_TRIGGER, 0L)
+
+    fun setLastBtAutoTriggerMs(context: Context, ts: Long) {
+        prefs(context).edit().putLong(KEY_BT_LAST_TRIGGER, ts).apply()
+    }
+
+    fun getMutedArtists(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_MUTED_ARTISTS, emptySet())?.toSet() ?: emptySet()
+
+    fun muteArtist(context: Context, artistName: String) {
+        val clean = artistName.trim().lowercase(java.util.Locale.US)
+        if (clean.isBlank()) return
+        val next = getMutedArtists(context).toMutableSet()
+        next.add(clean)
+        prefs(context).edit().putStringSet(KEY_MUTED_ARTISTS, next).apply()
+    }
+
+    fun getDiscoveredGemsCount(context: Context): Int = getServedTrackIds(context).size
 }
