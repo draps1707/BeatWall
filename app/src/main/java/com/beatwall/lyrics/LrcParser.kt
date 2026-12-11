@@ -156,9 +156,12 @@ object LrcParser {
         val result = ArrayList<LyricLine>(parsed.size + 32)
         var coveredUntilMs = -1L
         fun addDiagonalInterludeRows(startMs: Long, endMs: Long) {
-            // Strictly 1 clean interlude row so long intros never stack 3-4+ messy rows of musical notes
-            if (result.isEmpty() || !result.last().isInterlude) {
-                result.add(LyricLine(startMs, "• • •", isInterlude = true))
+            val span = (endMs - startMs).coerceAtLeast(1000L)
+            // Intentional scrolling diagonal ♪ ♫ rows during long intros/breaks, cleanly capped at 2..12
+            val rows = ((span + 1600L) / 3600L).toInt().coerceIn(2, 12)
+            val step = span / rows
+            for (r in 0 until rows) {
+                result.add(LyricLine(startMs + r * step, "• • •", isInterlude = true))
             }
             if (endMs > coveredUntilMs) coveredUntilMs = endMs
         }

@@ -24,6 +24,8 @@ class AudioBeatReactor(private val appContext: Context) {
     private var visualizer: Visualizer? = null
     private var attached = false
     private val fftBuf = ByteArray(256)
+    private val waveBuf = ByteArray(256)
+    private var rollingPeak = 28f
 
     @Volatile private var targetBass = 0f
     @Volatile private var targetMid = 0f
@@ -78,7 +80,7 @@ class AudioBeatReactor(private val appContext: Context) {
             val range = Visualizer.getCaptureSizeRange()
             val desiredSize = 256.coerceIn(range[0], range[1])
             v.captureSize = desiredSize
-            v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+            v.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
             v.enabled = true
             visualizer = v
             attached = true
@@ -169,24 +171,50 @@ class AudioBeatReactor(private val appContext: Context) {
             val status = v.getFft(fftBuf)
             if (status != Visualizer.SUCCESS) return
 
+            // Backup waveform RMS check so low-volume earphones & Bluetooth codecs stay responsive
+            var wavePeak = 0f
+            if (v.getWaveForm(waveBuf) == Visualizer.SUCCESS) {
+                var sumSq = 0f
+                for (i in waveBuf.indices) {
+                    val s = ((waveBuf[i].toInt() and 0xFF) - 128) / 128f
+                    sumSq += s * s
+                }
+                wavePeak = kotlin.math.sqrt(sumSq / waveBuf.size).coerceIn(0f, 1f)
+            }
+
             val maxPairs = (fftBuf.size / 2).coerceAtLeast(32)
+            var framePeak = 0f
+            var rawEnergy = 0f
+            for (k in 1 until minOf(maxPairs, 64)) {
+                val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
+                rawEnergy += mag
+                if (mag > framePeak) framePeak = mag
+            }
+
+            if (rawEnergy > 2.5f || wavePeak > 0.015f) {
+                lastNonZeroAudioMs = nowMs
+            }
+
+            // Automatic 4-second rolling gain calibration: works cleanly at 25% night earphone volume OR 80% speaker!
+            val peakTarget = framePeak.coerceIn(6f, 120f)
+            rollingPeak = if (peakTarget > rollingPeak) {
+                rollingPeak + (peakTarget - rollingPeak) * 0.25f
+            } else {
+                rollingPeak + (peakTarget - rollingPeak) * 0.025f
+            }
+            val refGain = rollingPeak.coerceAtLeast(7f)
+
             var bSum = 0f
             var bCnt = 0
             var mSum = 0f
             var mCnt = 0
             var tSum = 0f
             var tCnt = 0
-            var rawEnergy = 0f
 
             for (k in 1 until minOf(maxPairs, 96)) {
-                val re = fftBuf[2 * k].toFloat()
-                val im = fftBuf[2 * k + 1].toFloat()
-                val mag = hypot(re, im)
-                rawEnergy += mag
-                // Power-curved dynamic range so kicks & drops pop sharply instead of flattening under log()
-                val lin = (mag / 48f).coerceIn(0f, 1.35f)
-                val norm = (lin * 0.65f + (ln(1f + mag * 0.35f) / 4.2f) * 0.35f).coerceIn(0f, 1f)
-                val punch = (norm * norm * 1.25f).coerceIn(0f, 1f)
+                val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
+                val norm = (mag / refGain).coerceIn(0f, 1.25f)
+                val punch = (norm * norm * 1.12f).coerceIn(0f, 1f)
                 when {
                     k in 1..4 -> { bSum += punch; bCnt++ }
                     k in 5..24 -> { mSum += punch; mCnt++ }
@@ -194,14 +222,13 @@ class AudioBeatReactor(private val appContext: Context) {
                 }
             }
 
-            if (rawEnergy > 4f) {
-                lastNonZeroAudioMs = nowMs
-            }
-
-            val bVal = if (bCnt > 0) (bSum / bCnt).coerceIn(0f, 1f) else 0f
+            val bVal = maxOf(
+                if (bCnt > 0) (bSum / bCnt).coerceIn(0f, 1f) else 0f,
+                (wavePeak * 1.35f).coerceIn(0f, 0.85f)
+            )
             val mVal = if (mCnt > 0) (mSum / mCnt).coerceIn(0f, 1f) else 0f
             val tVal = if (tCnt > 0) (tSum / tCnt).coerceIn(0f, 1f) else 0f
-            val fastKick = ((bVal - prevSampleBass - 0.05f).coerceAtLeast(0f) * 4.5f).coerceIn(0f, 1f)
+            val fastKick = ((bVal - prevSampleBass - 0.045f).coerceAtLeast(0f) * 4.8f).coerceIn(0f, 1f)
             if (fastKick > beatHit) beatHit = fastKick
             prevSampleBass = bVal
 
@@ -216,8 +243,8 @@ class AudioBeatReactor(private val appContext: Context) {
                 var peak = 0f
                 for (k in kStart until kEnd) {
                     val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
-                    val lin = (mag / 44f).coerceIn(0f, 1.25f)
-                    val shaped = (lin * lin * 1.15f).coerceIn(0f, 1f)
+                    val norm = (mag / refGain).coerceIn(0f, 1.25f)
+                    val shaped = (norm * norm * 1.15f).coerceIn(0f, 1f)
                     if (shaped > peak) peak = shaped
                 }
                 targetBins24[11 - i] = peak

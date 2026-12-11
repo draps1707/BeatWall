@@ -5,7 +5,7 @@ import java.util.Locale
 object TitleSanitizer {
     // Only strip true upload/video noise — preserve version modifiers (Live, Acoustic, Unplugged, Reprise, Slowed, Remix, Lofi)
     private val BRACKET_NOISE = Regex(
-        """[\(\[\{][^\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|from\s*["'].*?["'])[^\)\]\}]*?[\)\]\}]""",
+        """[\(\[\{][^\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|odia\s*song|telugu\s*song|tamil\s*song|bengali\s*song|sanskrit|full\s*bhajan|from\s*["'].*?["'])[^\)\]\}]*?[\)\]\}]""",
         RegexOption.IGNORE_CASE
     )
     private val ALBUM_NOISE = Regex(
@@ -26,7 +26,9 @@ object TitleSanitizer {
     private val GENERIC_CHANNEL_KEYWORDS = listOf(
         "t-series", "sony", "zee", "records", "saregama", "yrf", "yash raj",
         "tips", "dharma", "speed", "coke studio", "vevo", "official",
-        "films", "entertainment", "studios", "jukebox", "vibes", "lyrics", "music"
+        "films", "entertainment", "studios", "jukebox", "vibes", "lyrics", "music",
+        "tarang", "amara muzik", "sarthak", "svf", "eskay", "surinder",
+        "aditya", "lahari", "mango", "think music", "junglee", "shemaroo", "rajshri"
     )
 
     data class CleanTrack(
