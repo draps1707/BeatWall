@@ -156,6 +156,34 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         mainHandler.post { resyncPositionFromController(onlyIfDrifted = false) }
     }
 
+    fun refetchCurrentTrackLyrics() {
+        scope.launch {
+            val tk = currentTrackKey ?: return@launch
+            val cur = currentState?.takeIf { it.trackKey == tk && !it.isNotebookLm } ?: return@launch
+            val title = currentRawTitle.ifBlank { cur.title }
+            val artist = currentRawArtist.ifBlank { cur.artist }
+            val album = currentRawAlbum
+            val dur = cur.durationMs
+            lyricsJob?.cancel()
+            lyricsFetchedDurationMs = dur
+            lyricsJob = scope.launch {
+                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, dur, album)
+                if (tk != currentTrackKey) return@launch
+                val latest = currentState?.takeIf { it.trackKey == tk } ?: return@launch
+                val livePb = activeController?.playbackState
+                currentState = latest.copy(
+                    lyrics = lyrics,
+                    showLyrics = lyrics.isNotEmpty(),
+                    isFetchingLyrics = false,
+                    basePositionMs = (livePb?.position ?: latest.basePositionMs).coerceAtLeast(0L),
+                    lastUpdateElapsedMs = livePb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: latest.lastUpdateElapsedMs,
+                    playbackSpeed = livePb?.playbackSpeed?.takeIf { it > 0f } ?: latest.playbackSpeed
+                )
+                notifyListeners(currentState)
+            }
+        }
+    }
+
     fun clearLyricsCacheAndRefetch() {
         scope.launch {
             withContext(Dispatchers.IO) { lrcClient.clearCache() }

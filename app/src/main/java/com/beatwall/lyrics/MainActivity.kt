@@ -75,6 +75,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnClearLyricsCache: Button
     private lateinit var txtBeatAudioStatus: TextView
     private lateinit var btnEnableBeatAudio: Button
+    private lateinit var btnScriptAuto: Button
+    private lateinit var btnScriptRomanized: Button
+    private lateinit var btnScriptNative: Button
     private lateinit var btnSrcBing: Button
     private lateinit var btnSrcSpotlight: Button
     private lateinit var btnSrcWikimedia: Button
@@ -180,6 +183,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnClearLyricsCache = findViewById(R.id.btnClearLyricsCache)
         txtBeatAudioStatus = findViewById(R.id.txtBeatAudioStatus)
         btnEnableBeatAudio = findViewById(R.id.btnEnableBeatAudio)
+        btnScriptAuto = findViewById(R.id.btnScriptAuto)
+        btnScriptRomanized = findViewById(R.id.btnScriptRomanized)
+        btnScriptNative = findViewById(R.id.btnScriptNative)
         VaultSyncWorker.schedulePeriodicSync(this)
         btnSrcBing = findViewById(R.id.btnSrcBing)
         btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
@@ -430,6 +436,18 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         }
         updateBeatAudioUi()
 
+        fun selectLyricScript(pref: LyricScriptPref, label: String) {
+            if (GalleryPreferences.getLyricScriptPref(this) == pref) return
+            GalleryPreferences.setLyricScriptPref(this, pref)
+            updateScriptPills()
+            MediaSessionTracker.getInstance(applicationContext).refetchCurrentTrackLyrics()
+            Toast.makeText(this, "Lyrics script: $label", Toast.LENGTH_SHORT).show()
+        }
+        btnScriptAuto.setOnClickListener { selectLyricScript(LyricScriptPref.AUTO, "Auto") }
+        btnScriptRomanized.setOnClickListener { selectLyricScript(LyricScriptPref.ROMANIZED, "Hinglish") }
+        btnScriptNative.setOnClickListener { selectLyricScript(LyricScriptPref.NATIVE, "Hindi / Native") }
+        updateScriptPills()
+
         // Living Biomes & Sky controls
         findViewById<Button>(R.id.btnDetectCity).setOnClickListener {
             val perm = Manifest.permission.ACCESS_COARSE_LOCATION
@@ -510,6 +528,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         refreshSkyCard()
         refreshGalleryCard()
         updateBeatAudioUi()
+        updateScriptPills()
     }
 
     private fun updateBeatAudioUi() {
@@ -526,6 +545,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             btnEnableBeatAudio.text = "Enable"
             btnEnableBeatAudio.alpha = 1.0f
         }
+    }
+
+    private fun updateScriptPills() {
+        val pref = GalleryPreferences.getLyricScriptPref(this)
+        stylePill(btnScriptAuto, pref == LyricScriptPref.AUTO)
+        stylePill(btnScriptRomanized, pref == LyricScriptPref.ROMANIZED)
+        stylePill(btnScriptNative, pref == LyricScriptPref.NATIVE)
     }
 
     override fun onPause() {

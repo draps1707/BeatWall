@@ -1,4 +1,4 @@
-name: Build BeatWall v20.7 APK
+name: Build BeatWall v20.8 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v20.7)
+      - name: Build Signed Release APK (v20.8)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.7.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.8.apk
 
-      - name: Upload BeatWall v20.7 Release APK Artifact
+      - name: Upload BeatWall v20.8 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v20.7-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v20.7.apk"
+          name: BeatWall-v20.8-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v20.8.apk"
 
-      - name: Publish GitHub Release v20.7
+      - name: Publish GitHub Release v20.8
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v20.7
-          name: BeatWall v20.7
-          body: "BeatWall v20.7 — Live Beat-Reactive Lyrics & Classical Resonance Edition: Adds lightweight AudioBeatReactor (Visualizer(0) internal audio output with automatic Alexa/Cast organic fallback), upgrades Live Lyrics (beat-pulsing album aura, volume-reactive squiggly wave, beat-hopping interlude notes, subtle vocal glow), adds bespoke Indian Classical Concentric Resonance Ripples with Raga prahar mood tinting and Western Classical Concert Hall Flowing Silk Ribbons, plus one-tap Live Beat Reactivity permission control in Settings."
-          files: "**/app/build/outputs/apk/release/BeatWall-v20.7.apk"
+          tag_name: v20.8
+          name: BeatWall v20.8
+          body: "BeatWall v20.8 — Live Beat & Lyrics Pro Edition: Adds Chorus & Drop Glow (adaptive loudness-baseline aura bloom), Live Tempo-Matched Cover Rim Heartbeat (mini album rim pulses on real drum/tabla hits), True Word-by-Word Karaoke for Enhanced LRC (<mm:ss.xx>) tracks with seamless line fallback, and Smart Script Choice (Auto / Hinglish / Hindi) in Settings with instant track refresh."
+          files: "**/app/build/outputs/apk/release/BeatWall-v20.8.apk"
           fail_on_unmatched_files: false

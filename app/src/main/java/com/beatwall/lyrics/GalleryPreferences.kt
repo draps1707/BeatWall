@@ -22,6 +22,16 @@ enum class WeatherIntensity(val id: Int, val label: String, val scale: Float) {
     }
 }
 
+enum class LyricScriptPref(val id: Int, val label: String) {
+    AUTO(0, "Auto"),
+    ROMANIZED(1, "Hinglish"),
+    NATIVE(2, "Hindi / Native");
+
+    companion object {
+        fun fromId(id: Int): LyricScriptPref = values().firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 enum class AmbientAtmosphere(val id: Int, val label: String) {
     LIVE(0, "Live (Auto)"),
     MORNING_SUN(1, "Morning Sun"),
@@ -88,13 +98,14 @@ object GalleryPreferences {
     const val KEY_WEATHER_INTENSITY = "gallery_weather_intensity"
     const val KEY_WEATHER_PREVIEW = "gallery_weather_preview"
     const val KEY_LYRICS_OFFSET_MS = "lyrics_sync_offset_ms"
+    const val KEY_LYRIC_SCRIPT = "lyrics_script_pref"
 
     fun isGalleryWeatherKey(key: String?): Boolean {
         return key == KEY_WEATHER_PLACEMENT || key == KEY_WEATHER_INTENSITY || key == KEY_WEATHER_PREVIEW
     }
 
     fun isLyricsKey(key: String?): Boolean {
-        return key == KEY_LYRICS_OFFSET_MS
+        return key == KEY_LYRICS_OFFSET_MS || key == KEY_LYRIC_SCRIPT
     }
 
     fun getLyricsOffsetMs(context: Context): Int {
@@ -106,6 +117,18 @@ object GalleryPreferences {
     fun setLyricsOffsetMs(context: Context, offsetMs: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_LYRICS_OFFSET_MS, offsetMs.coerceIn(-2000, 2000))
+            .apply()
+    }
+
+    fun getLyricScriptPref(context: Context): LyricScriptPref {
+        val id = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LYRIC_SCRIPT, LyricScriptPref.AUTO.id)
+        return LyricScriptPref.fromId(id)
+    }
+
+    fun setLyricScriptPref(context: Context, pref: LyricScriptPref) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_LYRIC_SCRIPT, pref.id)
             .apply()
     }
 

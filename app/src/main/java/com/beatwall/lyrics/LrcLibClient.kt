@@ -16,7 +16,8 @@ import java.util.Locale
 import kotlin.math.abs
 
 class LrcLibClient(context: Context) {
-    private val cacheDir = File(context.cacheDir, "lrc_cache").apply { mkdirs() }
+    private val appContext = context.applicationContext
+    private val cacheDir = File(appContext.cacheDir, "lrc_cache").apply { mkdirs() }
     private val maxCacheFiles = 500
     private val memCache = LruCache<String, List<LyricLine>>(40)
     private val anyParensRegex = Regex("""\s*[\(\[\{].*?[\)\]\}]""")
@@ -40,10 +41,11 @@ class LrcLibClient(context: Context) {
         if (clean.title.isBlank()) return@withContext emptyList()
 
         val cleanAlbum = TitleSanitizer.cleanAlbum(rawAlbum)
+        val scriptPref = GalleryPreferences.getLyricScriptPref(appContext)
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
-        // v2 cache key includes version tag and 4-second duration bucket so bad/wrong-version files never collide
-        val cacheKey = sha256("v2|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket")
+        // v2 cache key includes version tag, 4-second duration bucket & script preference
+        val cacheKey = sha256("v2|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -58,7 +60,7 @@ class LrcLibClient(context: Context) {
                 }
             } else if (raw.isNotBlank()) {
                 cachedFile.setLastModified(System.currentTimeMillis())
-                val parsed = LrcParser.parse(raw, durationMs)
+                val parsed = LrcParser.parse(raw, durationMs, scriptPref)
                 if (isSanityValid(parsed, durationMs)) {
                     memCache.put(memKey, parsed)
                     return@withContext parsed
@@ -92,17 +94,17 @@ class LrcLibClient(context: Context) {
             syncedLrc = queryGetEndpoint(strippedTitle, primaryArtist, "", durationSec, clean, netReachable)
         }
 
-        // Tier 1B: LRCLIB /api/search with STRICT title + artist + duration + version scoring
+        // Tier 1B: LRCLIB /api/search with STRICT title + artist + duration + version + script scoring
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, netReachable)
+            syncedLrc = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
         }
         if (syncedLrc.isNullOrBlank() && clean.allArtists.size >= 2) {
-            syncedLrc = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, netReachable)
+            syncedLrc = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, scriptPref, netReachable)
         }
 
-        // Tier 2: SimpMusic Lyrics API with STRICT title + artist + duration + version scoring
+        // Tier 2: SimpMusic Lyrics API with STRICT title + artist + duration + version + script scoring
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, netReachable)
+            syncedLrc = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
         }
 
         // Tier 3: NetEase Cloud Music Public LRC Search with STRICT title + artist + duration scoring
@@ -114,7 +116,7 @@ class LrcLibClient(context: Context) {
         // Only genuine, verified time-synced LRCs are shown (no more 10-40s out-of-sync guessed words!).
         trimCacheIfNeeded()
 
-        val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs) else emptyList()
+        val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs, scriptPref) else emptyList()
         if (syncedLrc.isNullOrBlank() || !isSanityValid(parsed, durationMs)) {
             // Only cache negative result if an API actually responded AND durationMs was known
             if (netReachable[0] && durationSec > 0) {
@@ -261,11 +263,24 @@ class LrcLibClient(context: Context) {
         }
     }
 
+    private fun scriptBonus(syncedLrc: String, pref: LyricScriptPref): Float {
+        if (pref == LyricScriptPref.AUTO) return 0f
+        val sample = syncedLrc.take(600)
+        val isLatin = LrcParser.isMostlyLatin(sample)
+        val hasNative = LrcParser.hasNonLatinLetters(sample)
+        return when (pref) {
+            LyricScriptPref.ROMANIZED -> if (isLatin) 14f else -6f
+            LyricScriptPref.NATIVE -> if (hasNative) 14f else -6f
+            LyricScriptPref.AUTO -> 0f
+        }
+    }
+
     private fun querySearchEndpoint(
         title: String,
         artist: String,
         durationSec: Int,
         clean: TitleSanitizer.CleanTrack,
+        scriptPref: LyricScriptPref,
         netReachable: BooleanArray
     ): String? {
         return try {
@@ -281,7 +296,9 @@ class LrcLibClient(context: Context) {
                 val candTitle = obj.optString("trackName", obj.optString("name", ""))
                 val candArtist = obj.optString("artistName", "")
                 val candDur = obj.optInt("duration", 0)
-                val sc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                val baseSc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                if (baseSc < 0f) continue
+                val sc = baseSc + scriptBonus(synced, scriptPref)
                 if (sc > bestScore) {
                     bestScore = sc
                     bestSynced = synced
@@ -298,6 +315,7 @@ class LrcLibClient(context: Context) {
         artist: String,
         durationSec: Int,
         clean: TitleSanitizer.CleanTrack,
+        scriptPref: LyricScriptPref,
         netReachable: BooleanArray
     ): String? {
         return try {
@@ -316,7 +334,9 @@ class LrcLibClient(context: Context) {
                 val candTitle = obj.optString("title", obj.optString("trackName", obj.optString("songTitle", "")))
                 val candArtist = obj.optString("artist", obj.optString("artistName", ""))
                 val candDur = obj.optInt("duration", 0)
-                val sc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                val baseSc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                if (baseSc < 0f) continue
+                val sc = baseSc + scriptBonus(synced, scriptPref)
                 if (sc > bestScore) {
                     bestScore = sc
                     bestSynced = synced
@@ -387,7 +407,7 @@ class LrcLibClient(context: Context) {
             requestMethod = "GET"
             connectTimeout = 3500
             readTimeout = 3500
-            setRequestProperty("User-Agent", "BeatWall/20.6.0 (https://github.com/beatwall)")
+            setRequestProperty("User-Agent", "BeatWall/20.8.0 (https://github.com/beatwall)")
         }
         return try {
             val code = conn.responseCode

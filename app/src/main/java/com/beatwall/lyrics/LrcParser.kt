@@ -1,14 +1,21 @@
 package com.beatwall.lyrics
 
+data class LyricWord(
+    val timeMs: Long,
+    val startChar: Int,
+    val endChar: Int
+)
+
 data class LyricLine(
     val timeMs: Long,
     val text: String,
-    val isInterlude: Boolean = false
+    val isInterlude: Boolean = false,
+    val words: List<LyricWord> = emptyList()
 )
 
 object LrcParser {
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?]""")
-    private val WORD_TIMESTAMP_REGEX = Regex("""<\d{1,3}:\d{2}(?:\.\d{1,3})?>""")
+    private val WORD_TIMESTAMP_REGEX = Regex("""<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>""")
     private val META_TAG_REGEX = Regex("""^\[(?:ti|ar|al|au|length|by|offset|re|ve):.*]$""", RegexOption.IGNORE_CASE)
     private val OFFSET_TAG_REGEX = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val SYMBOL_ONLY_REGEX = Regex("""^[\s♪♫•·.\-_*~]+$""")
@@ -16,11 +23,95 @@ object LrcParser {
     private const val INTRO_GAP_MS = 3500L
     private const val INTERLUDE_GAP_MS = 10000L
 
-    fun parse(rawLrc: String?, durationMs: Long = 0L): List<LyricLine> {
+    private fun parseFracMs(fracStr: String): Long = when (fracStr.length) {
+        0 -> 0L
+        1 -> fracStr.toLong() * 100L
+        2 -> fracStr.toLong() * 10L
+        else -> fracStr.substring(0, 3).toLong()
+    }
+
+    fun isMostlyLatin(text: String): Boolean {
+        var latin = 0
+        var nonLatin = 0
+        for (ch in text) {
+            if (!ch.isLetter()) continue
+            if (ch in 'A'..'Z' || ch in 'a'..'z' || ch.code in 0x00C0..0x024F) {
+                latin++
+            } else {
+                nonLatin++
+            }
+        }
+        return latin > 0 && latin >= nonLatin
+    }
+
+    fun hasNonLatinLetters(text: String): Boolean {
+        for (ch in text) {
+            if (!ch.isLetter()) continue
+            if (ch !in 'A'..'Z' && ch !in 'a'..'z' && ch.code !in 0x00C0..0x024F) return true
+        }
+        return false
+    }
+
+    /**
+     * Parses Enhanced LRC inline word timestamps (<mm:ss.xx>) into clean display text + per-word timing spans.
+     */
+    private fun extractEnhancedWords(rawBody: String, offsetMs: Long): Pair<String, List<LyricWord>> {
+        val wordMatches = WORD_TIMESTAMP_REGEX.findAll(rawBody).toList()
+        if (wordMatches.isEmpty()) {
+            val clean = rawBody.replace(MULTI_SPACE_REGEX, " ").trim()
+            return clean to emptyList()
+        }
+
+        val sb = StringBuilder(rawBody.length)
+        val words = ArrayList<LyricWord>(wordMatches.size)
+        var cursor = 0
+
+        // Preserve any leading text before the first <mm:ss.xx>
+        val firstStart = wordMatches.first().range.first
+        if (firstStart > 0) {
+            val prefix = rawBody.substring(0, firstStart).replace(MULTI_SPACE_REGEX, " ").trimStart()
+            sb.append(prefix)
+        }
+
+        for (i in wordMatches.indices) {
+            val m = wordMatches[i]
+            val min = m.groupValues[1].toLongOrNull() ?: 0L
+            val sec = m.groupValues[2].toLongOrNull() ?: 0L
+            val ms = parseFracMs(m.groupValues[3])
+            val tMs = (min * 60_000L + sec * 1_000L + ms - offsetMs).coerceAtLeast(0L)
+
+            val segStart = m.range.last + 1
+            val segEnd = if (i + 1 < wordMatches.size) wordMatches[i + 1].range.first else rawBody.length
+            val seg = rawBody.substring(segStart, segEnd).replace(MULTI_SPACE_REGEX, " ")
+            val charStart = sb.length
+            sb.append(seg)
+            val charEnd = sb.length
+            if (charEnd > charStart) {
+                words.add(LyricWord(tMs, charStart, charEnd))
+            }
+            cursor = segEnd
+        }
+
+        val cleanText = sb.toString().trim()
+        val trimmedWords = words.map {
+            LyricWord(
+                timeMs = it.timeMs,
+                startChar = it.startChar.coerceIn(0, cleanText.length),
+                endChar = it.endChar.coerceIn(0, cleanText.length)
+            )
+        }.filter { it.endChar > it.startChar }
+
+        return cleanText to trimmedWords
+    }
+
+    fun parse(
+        rawLrc: String?,
+        durationMs: Long = 0L,
+        scriptPref: LyricScriptPref = LyricScriptPref.AUTO
+    ): List<LyricLine> {
         if (rawLrc.isNullOrBlank()) return emptyList()
 
         val rawLines = rawLrc.lines()
-        // Pass 1: Read [offset:±ms] anywhere in the file before parsing timestamps
         var offsetMs = 0L
         for (rawLine in rawLines) {
             val offsetMatch = OFFSET_TAG_REGEX.matchEntire(rawLine.trim())
@@ -39,29 +130,21 @@ object LrcParser {
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) continue
 
-            // Strip both line timestamps [mm:ss.xx] and Enhanced LRC inline word timestamps <mm:ss.xx>
-            val text = TIMESTAMP_REGEX.replace(trimmed, "")
-                .replace(WORD_TIMESTAMP_REGEX, "")
-                .replace(MULTI_SPACE_REGEX, " ")
-                .trim()
+            val rawBody = TIMESTAMP_REGEX.replace(trimmed, "")
+            val (text, words) = extractEnhancedWords(rawBody, offsetMs)
             val isBlankOrSymbol = text.isEmpty() || SYMBOL_ONLY_REGEX.matches(text)
 
             for (m in matches) {
                 val min = m.groupValues[1].toLongOrNull() ?: continue
                 val sec = m.groupValues[2].toLongOrNull() ?: continue
-                val fracStr = m.groupValues[3]
-                val ms = when (fracStr.length) {
-                    0 -> 0L
-                    1 -> fracStr.toLong() * 100L
-                    2 -> fracStr.toLong() * 10L
-                    else -> fracStr.substring(0, 3).toLong()
-                }
+                val ms = parseFracMs(m.groupValues[3])
                 val timeMs = (min * 60_000L + sec * 1_000L + ms - offsetMs).coerceAtLeast(0L)
                 parsed.add(
                     LyricLine(
                         timeMs = timeMs,
                         text = if (isBlankOrSymbol) "• • •" else text,
-                        isInterlude = isBlankOrSymbol
+                        isInterlude = isBlankOrSymbol,
+                        words = if (isBlankOrSymbol || matches.size > 1) emptyList() else words
                     )
                 )
             }
@@ -70,8 +153,6 @@ object LrcParser {
         if (parsed.isEmpty() || parsed.none { !it.isInterlude }) return emptyList()
         parsed.sortBy { it.timeMs }
 
-        // Split ANY instrumental span (intro, mid-song drop/solo, explicit LRC blank/symbol line, or long outro)
-        // into lively ~3s diagonal rows so long EDM drops & outros flow continuously instead of freezing!
         val result = ArrayList<LyricLine>(parsed.size + 32)
         var coveredUntilMs = -1L
         fun addDiagonalInterludeRows(startMs: Long, endMs: Long) {
@@ -84,7 +165,6 @@ object LrcParser {
             if (endMs > coveredUntilMs) coveredUntilMs = endMs
         }
 
-        // Restore intro instrumentals for any song whose first vocal starts after 3.5s
         if (!parsed.first().isInterlude && parsed.first().timeMs > INTRO_GAP_MS) {
             addDiagonalInterludeRows(0L, parsed.first().timeMs)
         }
@@ -92,17 +172,25 @@ object LrcParser {
         for (i in parsed.indices) {
             val curr = parsed[i]
             if (result.isNotEmpty() && kotlin.math.abs(result.last().timeMs - curr.timeMs) <= 40L) {
-                // Keep the primary sung line when dual-language translations share a timestamp;
-                // only replace an interlude placeholder with an actual vocal lyric.
-                if (result.last().isInterlude && !curr.isInterlude) {
+                val prev = result.last()
+                if (prev.isInterlude && !curr.isInterlude) {
                     result[result.lastIndex] = curr
+                } else if (!prev.isInterlude && !curr.isInterlude) {
+                    // Smart Script Selection when dual-language lines share a timestamp (e.g., Devanagari + Hinglish)
+                    val replaceWithCurr = when (scriptPref) {
+                        LyricScriptPref.ROMANIZED -> isMostlyLatin(curr.text) && !isMostlyLatin(prev.text)
+                        LyricScriptPref.NATIVE -> hasNonLatinLetters(curr.text) && !hasNonLatinLetters(prev.text)
+                        LyricScriptPref.AUTO -> false
+                    }
+                    if (replaceWithCurr) {
+                        result[result.lastIndex] = curr
+                    }
                 }
                 continue
             }
 
             if (curr.isInterlude) {
                 if (curr.timeMs < coveredUntilMs) continue
-                // Expand explicit LRC interlude/blank lines (mid-song drops AND long outros) across their full span!
                 val nextReal = parsed.drop(i + 1).firstOrNull { !it.isInterlude }
                 if (nextReal != null) {
                     val span = nextReal.timeMs - curr.timeMs
@@ -128,7 +216,6 @@ object LrcParser {
             result.add(curr)
         }
 
-        // Expand long instrumental outros after the final vocal lyric (e.g., 80s EDM outro with no trailing LRC tag)
         if (durationMs > 0L && result.isNotEmpty() && !result.last().isInterlude) {
             val outroStart = result.last().timeMs + 3500L
             if (durationMs - outroStart >= 5500L) {
@@ -140,9 +227,29 @@ object LrcParser {
     }
 
     /**
-     * Binary search for the active lyric line index at [positionMs].
-     * Returns -1 if before the first line.
+     * Exact word-by-word karaoke sweep fraction (0..1) when Enhanced LRC word timestamps are present,
+     * falling back cleanly to smooth line-level interpolation otherwise.
      */
+    fun computeSweepFraction(line: LyricLine, posMs: Long, lineDurMs: Long): Float {
+        val words = line.words
+        val totalChars = line.text.length.coerceAtLeast(1).toFloat()
+        if (words.size >= 2) {
+            if (posMs <= words.first().timeMs) return 0f
+            for (i in words.indices) {
+                val w = words[i]
+                val nextTime = if (i + 1 < words.size) words[i + 1].timeMs else (line.timeMs + lineDurMs)
+                if (posMs < nextTime || i == words.lastIndex) {
+                    val span = (nextTime - w.timeMs).coerceAtLeast(80L)
+                    val localFrac = ((posMs - w.timeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                    val charPos = w.startChar + (w.endChar - w.startChar) * localFrac
+                    return (charPos / totalChars).coerceIn(0f, 1f)
+                }
+            }
+            return 1f
+        }
+        return ((posMs - line.timeMs).toFloat() / (lineDurMs * 0.96f)).coerceIn(0f, 1f)
+    }
+
     fun findLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
         if (lines.isEmpty()) return -1
         if (positionMs < lines[0].timeMs) return -1

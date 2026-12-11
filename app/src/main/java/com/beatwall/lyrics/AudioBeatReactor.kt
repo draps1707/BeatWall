@@ -10,13 +10,14 @@ import kotlin.math.hypot
 import kotlin.math.ln
 
 /**
- * BeatWall v20.7 — Lightweight Real-Time Internal Audio Beat Reactor
+ * BeatWall v20.8 — Lightweight Real-Time Internal Audio Beat Reactor
  *
  * Reads Android's internal audio output mix via Visualizer(0) (never records microphone!).
  * - Zero background battery drain: only active while screen is awake, wallpaper is visible, and music is playing.
- * - Automatic Alexa / Cast fallback: if Visualizer sees silence for >1.5s while playing (e.g., Spotify Connect on Alexa)
+ * - Automatic Alexa / Cast fallback: if Visualizer sees silence for >1.6s while playing (e.g., Spotify Connect on Alexa)
  *   or if permission isn't granted, [liveMix] glides smoothly from 1.0 -> 0.0 into organic motion, and snaps smoothly
  *   back to 1.0 the instant local audio (phone speaker, earphones, Bluetooth headphones) resumes.
+ * - v20.8: Adds [chorusIntensity] (smooth chorus/drop energy detector) and [beatHit] (snappy drum/tabla transient pulse).
  */
 class AudioBeatReactor(private val appContext: Context) {
 
@@ -24,14 +25,12 @@ class AudioBeatReactor(private val appContext: Context) {
     private var attached = false
     private val fftBuf = ByteArray(256)
 
-    // Raw target bands updated from Visualizer FFT
     @Volatile private var targetBass = 0f
     @Volatile private var targetMid = 0f
     @Volatile private var targetTreble = 0f
     @Volatile private var targetOverall = 0f
     private val targetBins24 = FloatArray(24)
 
-    // Smoothed Bluetooth-friendly bands (read on render thread)
     var bass = 0f
         private set
     var mid = 0f
@@ -41,6 +40,17 @@ class AudioBeatReactor(private val appContext: Context) {
     var overall = 0f
         private set
     val bins24 = FloatArray(24)
+
+    /** 0..1 smooth chorus/drop bloom detector (high during loud choruses/drops, low during intimate verses). */
+    var chorusIntensity = 0f
+        private set
+
+    /** 0..1 crisp drum / tabla hit transient (peaks sharply on kick/tabla strikes, decays over ~170ms). */
+    var beatHit = 0f
+        private set
+
+    private var baselineOverall = 0.25f
+    private var baselineBass = 0.22f
 
     /** 1.0 when real local audio is flowing (phone / earphones / Bluetooth), 0.0 when casting to Alexa or no permission. */
     var liveMix = 0f
@@ -91,16 +101,11 @@ class AudioBeatReactor(private val appContext: Context) {
         for (i in targetBins24.indices) targetBins24[i] = 0f
     }
 
-    /**
-     * Samples the internal FFT at ~30 Hz (lightweight, zero allocations) and smoothly interpolates
-     * bands on every render frame for silky 60/120 Hz visuals.
-     */
     fun step(dtSec: Float, isPlaying: Boolean) {
         val dt = dtSec.coerceIn(0.001f, 0.05f)
         val nowMs = SystemClock.elapsedRealtime()
 
         if (isPlaying && attached && visualizer != null) {
-            // Poll FFT at most ~32 times/sec (~31 ms gap) to keep CPU usage near zero
             if (nowMs - lastSampleAtMs >= 30L) {
                 lastSampleAtMs = nowMs
                 sampleFftLocked(nowMs)
@@ -113,14 +118,12 @@ class AudioBeatReactor(private val appContext: Context) {
             for (i in targetBins24.indices) targetBins24[i] = 0f
         }
 
-        // Auto-Alexa / Cast detector: if silence persists > 1.6s while playing, glide smoothly to organic mode
         val audioAlive = isPlaying && attached && (nowMs - lastNonZeroAudioMs) < 1600L
         val targetLive = if (audioAlive) 1f else 0f
         val liveRate = if (targetLive > liveMix) 5.5f else 1.8f
         liveMix += (targetLive - liveMix) * (1f - kotlin.math.exp(-dt * liveRate))
         if (liveMix < 0.005f && targetLive == 0f) liveMix = 0f
 
-        // Fast-attack, lush-decay smoothing (Bluetooth-friendly: feels organic, never jittery)
         fun smoothBand(cur: Float, tgt: Float): Float {
             val rate = if (tgt > cur) 14f else 6.5f
             return cur + (tgt - cur) * (1f - kotlin.math.exp(-dt * rate))
@@ -131,6 +134,25 @@ class AudioBeatReactor(private val appContext: Context) {
         treble = smoothBand(treble, targetTreble)
         overall = smoothBand(overall, targetOverall)
 
+        // Slow adaptive baselines (~3.5s for chorus detection, ~0.8s for drum/tabla transient detection)
+        baselineOverall += (overall - baselineOverall) * (1f - kotlin.math.exp(-dt * 0.30f))
+        baselineBass += (bass - baselineBass) * (1f - kotlin.math.exp(-dt * 1.35f))
+
+        // Chorus / drop bloom: rises smoothly when loudness jumps above song's rolling average
+        val deltaLoud = (overall - baselineOverall).coerceAtLeast(0f)
+        val targetChorus = ((deltaLoud * 4.5f) + ((overall - 0.48f).coerceAtLeast(0f) * 1.4f)).coerceIn(0f, 1f)
+        val chorusRate = if (targetChorus > chorusIntensity) 2.2f else 0.85f
+        chorusIntensity += (targetChorus - chorusIntensity) * (1f - kotlin.math.exp(-dt * chorusRate))
+
+        // Crisp drum / tabla hit transient for cover-rim heartbeat
+        val bassJump = (bass - baselineBass - 0.06f).coerceAtLeast(0f) * 3.6f
+        if (bassJump > beatHit) {
+            beatHit = bassJump.coerceIn(0f, 1f)
+        } else {
+            beatHit *= kotlin.math.exp(-dt * 7.5f)
+            if (beatHit < 0.01f) beatHit = 0f
+        }
+
         val binBlendUp = 1f - kotlin.math.exp(-dt * 15f)
         val binBlendDown = 1f - kotlin.math.exp(-dt * 7.5f)
         for (i in 0 until 24) {
@@ -140,15 +162,12 @@ class AudioBeatReactor(private val appContext: Context) {
         }
     }
 
-
     private fun sampleFftLocked(nowMs: Long) {
         val v = visualizer ?: return
         try {
             val status = v.getFft(fftBuf)
             if (status != Visualizer.SUCCESS) return
 
-            // fftBuf has N/2 complex pairs (128 bins for 256-point FFT).
-            // Pair 0 = DC, pair k = (real=fftBuf[2k], imag=fftBuf[2k+1])
             val maxPairs = (fftBuf.size / 2).coerceAtLeast(32)
             var bSum = 0f
             var bCnt = 0
@@ -163,12 +182,11 @@ class AudioBeatReactor(private val appContext: Context) {
                 val im = fftBuf[2 * k + 1].toFloat()
                 val mag = hypot(re, im)
                 rawEnergy += mag
-                // Log-compressed perceptual amplitude (0..1)
                 val norm = (ln(1f + mag * 0.45f) / 3.9f).coerceIn(0f, 1f)
                 when {
-                    k in 1..4 -> { bSum += norm; bCnt++ }      // ~40-260 Hz (Tabla bayan, bass, cello)
-                    k in 5..24 -> { mSum += norm; mCnt++ }     // ~260-2000 Hz (Vocals, piano, bansuri, strings)
-                    else -> { tSum += norm; tCnt++ }           // ~2000-8000 Hz (Sitar shimmer, violin, cymbals)
+                    k in 1..4 -> { bSum += norm; bCnt++ }
+                    k in 5..24 -> { mSum += norm; mCnt++ }
+                    else -> { tSum += norm; tCnt++ }
                 }
             }
 
@@ -184,7 +202,6 @@ class AudioBeatReactor(private val appContext: Context) {
             targetTreble = tVal
             targetOverall = (bVal * 0.42f + mVal * 0.38f + tVal * 0.20f).coerceIn(0f, 1f)
 
-            // Map 24 symmetric log-spaced spectrum bins (mirroring center out for lush balanced visualizer)
             for (i in 0 until 12) {
                 val kStart = (1 + (i * i) / 2).coerceIn(1, maxPairs - 2)
                 val kEnd = (kStart + 1 + i / 3).coerceIn(kStart + 1, maxPairs - 1)
@@ -196,7 +213,6 @@ class AudioBeatReactor(private val appContext: Context) {
                     cnt++
                 }
                 val vBin = if (cnt > 0) (sum / cnt).coerceIn(0f, 1f) else 0f
-                // Mirror around center so bass sits in the rich middle and highs shimmer toward the edges
                 targetBins24[11 - i] = vBin
                 targetBins24[12 + i] = vBin
             }

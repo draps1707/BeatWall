@@ -1394,8 +1394,9 @@ class BeatWallService : WallpaperService() {
             val homeAnimFade = if (state.isNotebookLm) (1f - lockBlend * 0.45f).coerceIn(0.55f, 1f) else (1f - lockBlend).coerceIn(0f, 1f)
             if (homeAnimFade > 0.02f && (state.isPlaying || proceduralAnimator.isCoasting() || state.isNotebookLm) && !isLowBattery) {
                 val lyricCalm = if (state.showLyrics && state.lyrics.isNotEmpty()) 0.80f else 1.00f
-                val beatAuraBoost = 1f + beatReactor.bass * beatReactor.liveMix * 0.28f
-                val animScale = (moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f) * beatAuraBoost).coerceIn(0f, 1.25f)
+                // Chorus & Drop Glow: gently widens/brightens aura during loud choruses/drops and dims softly on quiet verses
+                val chorusScale = 1f + ((beatReactor.chorusIntensity - 0.30f) * 0.34f + beatReactor.bass * 0.22f) * beatReactor.liveMix
+                val animScale = (moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f) * chorusScale).coerceIn(0f, 1.32f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
                 proceduralAnimator.draw(
                     canvas = canvas,
@@ -2599,8 +2600,11 @@ class BeatWallService : WallpaperService() {
             pathMeasure.getSegment(0f, totalLen * frac, coverProgressPath, true)
 
             if (isPlaying) {
-                coverProgressGlowPaint.color = accent
-                coverProgressGlowPaint.alpha = (alpha * 0.34f).toInt()
+                // Live Tempo-Matched Cover Rim Heartbeat (pulses softly on real drum/tabla hits)
+                val pulse = (beatReactor.beatHit * beatReactor.liveMix).coerceIn(0f, 1f)
+                coverProgressGlowPaint.strokeWidth = density * (4.0f + 2.8f * pulse)
+                coverProgressGlowPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, pulse * 0.35f)
+                coverProgressGlowPaint.alpha = (alpha * (0.34f + 0.38f * pulse)).toInt().coerceIn(0, 255)
                 canvas.drawPath(coverProgressPath, coverProgressGlowPaint)
             }
 
@@ -2756,7 +2760,7 @@ class BeatWallService : WallpaperService() {
                     val lineDur = minOf(nextStart - lineStart, maxVocalMs).coerceAtLeast(700L)
                     val totalSweepFrac = when {
                         i < approxIdx -> 1.0f
-                        i == approxIdx -> ((posMs - lineStart).toFloat() / (lineDur * 0.96f)).coerceIn(0.0f, 1.0f)
+                        i == approxIdx -> LrcParser.computeSweepFraction(state.lyrics[i], posMs, lineDur)
                         else -> 0.0f
                     }
 
