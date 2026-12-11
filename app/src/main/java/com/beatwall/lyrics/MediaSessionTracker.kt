@@ -196,7 +196,10 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             lyricsJob?.cancel()
             lyricsFetchedDurationMs = dur
             lyricsJob = scope.launch {
-                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, dur, album)
+                val boostedMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(title)
+                val finalAlbum = album.ifBlank { boostedMeta?.albumName.orEmpty() }
+                val finalDur = if (dur > 0L) dur else (boostedMeta?.durationMs ?: 0L)
+                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, finalDur, finalAlbum)
                 if (tk != currentTrackKey) return@launch
                 val latest = currentState?.takeIf { it.trackKey == tk } ?: return@launch
                 val livePb = activeController?.playbackState
@@ -225,7 +228,10 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             lyricsJob?.cancel()
             lyricsFetchedDurationMs = dur
             lyricsJob = scope.launch {
-                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, dur, album)
+                val boostedMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(title)
+                val finalAlbum = album.ifBlank { boostedMeta?.albumName.orEmpty() }
+                val finalDur = if (dur > 0L) dur else (boostedMeta?.durationMs ?: 0L)
+                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, finalDur, finalAlbum)
                 if (tk != currentTrackKey) return@launch
                 val latest = currentState?.takeIf { it.trackKey == tk } ?: return@launch
                 val livePb = activeController?.playbackState
@@ -831,6 +837,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
     private fun notifyListeners(state: ActiveTrackState?) {
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, pkg)
             ListeningPulseStore.recordTrackPlay(
                 appContext,
                 state.title,

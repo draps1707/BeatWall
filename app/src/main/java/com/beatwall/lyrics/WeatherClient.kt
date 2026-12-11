@@ -118,6 +118,7 @@ object WeatherClient {
                         )
                         cachedState = st
                         lastCheckMs = System.currentTimeMillis()
+                        try { com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(context.applicationContext) } catch (_: Throwable) {}
                         prefs.edit()
                             .putInt(KEY_CODE, code)
                             .putFloat(KEY_WIND, wind)

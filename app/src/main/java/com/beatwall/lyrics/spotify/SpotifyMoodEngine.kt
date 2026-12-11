@@ -1,8 +1,10 @@
 package com.beatwall.lyrics.spotify
 
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,14 +15,22 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class SpotifyTrackCandidate(
     val id: String,
     val uri: String,
     val name: String,
+    val albumName: String,
     val primaryArtistId: String,
     val primaryArtistName: String,
     val popularity: Int,
+    val durationMs: Long
+)
+
+data class CachedTrackMeta(
+    val albumName: String,
     val durationMs: Long
 )
 
@@ -34,22 +44,109 @@ data class MoodLaunchResult(
 object SpotifyMoodEngine {
 
     private const val PLAYLIST_NAME = "BeatWall MoodDial"
-    private const val TARGET_TRACKS = 24
+    private const val TARGET_TRACKS_NORMAL = 24
+    private const val TARGET_TRACKS_SLEEP = 8
+    private const val PKG_SPOTIFY = "com.spotify.music"
+    private const val PKG_YT_MUSIC = "com.google.android.apps.youtube.music"
+
+    /** Lightweight in-memory metadata boost for v21.5 word-by-word lyrics lookup. */
+    private val metaCache = ConcurrentHashMap<String, CachedTrackMeta>()
+
+    fun lookupCachedTrackMeta(title: String): CachedTrackMeta? {
+        if (title.isBlank()) return null
+        return metaCache[title.trim().lowercase(Locale.US)]
+    }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
+        val pref = SpotifyPrefsStore.getPlayerPref(context)
+        val useYouTubeMusic = when (pref) {
+            MoodPlayerPref.YT_MUSIC -> true
+            MoodPlayerPref.SPOTIFY -> false
+            MoodPlayerPref.AUTO -> {
+                val lastPkg = SpotifyPrefsStore.getLastPlayerPackage(context)
+                if (!SpotifyPrefsStore.isConnected(context)) {
+                    true
+                } else {
+                    lastPkg == PKG_YT_MUSIC
+                }
+            }
+        }
+
+        if (useYouTubeMusic) {
+            return@withContext triggerYouTubeMusicMood(context, preset)
+        }
+        return@withContext triggerSpotifyMood(context, preset)
+    }
+
+    private fun triggerYouTubeMusicMood(context: Context, preset: MoodPreset): MoodLaunchResult {
+        val plan = MoodDialMatrix.buildRollPlan(context, preset)
+        val recentSeeds = SpotifyPrefsStore.getRecentYtSeeds(context)
+            .map { it.lowercase(Locale.US) }
+            .toSet()
+
+        val freshCandidate = plan.queries
+            .map { it.orbitLabel }
+            .firstOrNull { it.lowercase(Locale.US) !in recentSeeds }
+            ?: plan.queries.firstOrNull()?.orbitLabel
+            ?: "Raag Yaman instrumental"
+
+        SpotifyPrefsStore.recordYtSeed(context, freshCandidate)
+        val dna = "YT Music · ${plan.dnaSummary}"
+        SpotifyPrefsStore.setLastDnaLabel(context, dna)
+
+        val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            setPackage(PKG_YT_MUSIC)
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            putExtra(SearchManager.QUERY, freshCandidate)
+            putExtra(Intent.EXTRA_TEXT, freshCandidate)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        val launched = try {
+            context.startActivity(playIntent)
+            true
+        } catch (_: Throwable) {
+            try {
+                val enc = URLEncoder.encode(freshCandidate, "UTF-8")
+                val fallback = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://music.youtube.com/search?q=$enc")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        return if (launched) {
+            MoodLaunchResult(true, "YT Music: $freshCandidate · ${plan.window.label}", dna, 1)
+        } else {
+            MoodLaunchResult(false, "YouTube Music app not found on device")
+        }
+    }
+
+    private suspend fun triggerSpotifyMood(context: Context, preset: MoodPreset): MoodLaunchResult {
         if (!SpotifyPrefsStore.isConnected(context)) {
-            return@withContext MoodLaunchResult(
+            return MoodLaunchResult(
                 false,
                 "Open BeatWall Settings → Spotify MoodDial to connect once"
             )
         }
         val token = SpotifyAuthManager.getValidAccessToken(context)
-            ?: return@withContext MoodLaunchResult(
+            ?: return MoodLaunchResult(
                 false,
                 "Spotify session expired — reconnect once in BeatWall Settings"
             )
 
         val plan = MoodDialMatrix.buildRollPlan(context, preset)
+        val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT) {
+            TARGET_TRACKS_SLEEP
+        } else {
+            TARGET_TRACKS_NORMAL
+        }
         val pureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
 
@@ -60,7 +157,6 @@ object SpotifyMoodEngine {
             val searchDefs = plan.queries.map { spec ->
                 async(Dispatchers.IO) {
                     val primary = searchTracks(token, spec.query, spec.offset)
-                    // Fallback to offset 0 if deep offset overshot niche regional catalog
                     if (primary.size < 3 && spec.offset > 0) {
                         primary + searchTracks(token, spec.query, 0)
                     } else {
@@ -83,7 +179,7 @@ object SpotifyMoodEngine {
         }
 
         // Step 2: Strict Anti-Repetition + Popularity Sweet-Spot + Max 1 Track Per Artist + Zero-Junk
-        val chosen = ArrayList<SpotifyTrackCandidate>(TARGET_TRACKS)
+        val chosen = ArrayList<SpotifyTrackCandidate>(targetCount)
         val usedTrackIds = HashSet<String>()
         val usedArtistIds = HashSet<String>()
 
@@ -92,7 +188,7 @@ object SpotifyMoodEngine {
 
         fun tryAdd(list: List<SpotifyTrackCandidate>, enforcePop: Boolean, enforceLocalVault: Boolean) {
             for (t in list.shuffled()) {
-                if (chosen.size >= TARGET_TRACKS) break
+                if (chosen.size >= targetCount) break
                 if (t.id in usedTrackIds) continue
                 if (t.primaryArtistId in usedArtistIds) continue
                 if (t.id in recentIds) continue
@@ -105,17 +201,14 @@ object SpotifyMoodEngine {
             }
         }
 
-        // Pass 1: Strict sweet-spot + strict unheard vault
         tryAdd(rawCandidates, enforcePop = true, enforceLocalVault = true)
-        // Pass 2: Widen popularity band if niche regional/Sanskrit queries were tight
-        if (chosen.size < 16) {
+        if (chosen.size < minOf(targetCount, 16)) {
             tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = true)
         }
-        // Pass 3: Balanced mode sprinkles 2-4 forgotten library gems (not in recent plays)
         if (!pureExplorer && preset != MoodPreset.BLIND_EXPLORER && likedTracks.isNotEmpty()) {
             val forgotten = likedTracks.filter { it.id !in recentIds && it.id !in usedTrackIds }.shuffled().take(4)
             for (fg in forgotten) {
-                if (chosen.size >= TARGET_TRACKS) break
+                if (chosen.size >= targetCount) break
                 if (fg.primaryArtistId !in usedArtistIds) {
                     chosen.add(fg)
                     usedTrackIds.add(fg.id)
@@ -123,17 +216,23 @@ object SpotifyMoodEngine {
                 }
             }
         }
-        // Pass 4: Last-resort widen local vault if still under 10 tracks
-        if (chosen.size < 10) {
+        if (chosen.size < minOf(targetCount, 8)) {
             tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = false)
         }
 
         if (chosen.isEmpty()) {
-            return@withContext MoodLaunchResult(
+            return MoodLaunchResult(
                 false,
                 "No fresh tracks returned right now — tap again to roll a new orbit",
                 plan.dnaSummary
             )
+        }
+
+        // Cache exact album & duration metadata for BeatWall v21.5 word-by-word lyrics boost
+        for (t in chosen) {
+            if (t.name.isNotBlank()) {
+                metaCache[t.name.trim().lowercase(Locale.US)] = CachedTrackMeta(t.albumName, t.durationMs)
+            }
         }
 
         // Step 3: Shape track order by Axis 8 (Pacing Arc)
@@ -155,17 +254,20 @@ object SpotifyMoodEngine {
             PacingArc.PURE_CHAOS -> chosen.shuffled()
         }
 
-        // Step 4: Reuse or create single private "BeatWall MoodDial" playlist & replace tracks
-        val playlistId = ensureMoodDialPlaylist(context, token, plan.dnaSummary)
-            ?: return@withContext MoodLaunchResult(false, "Could not update Spotify playlist — check connection")
+        // Step 4: Reuse or create single private "BeatWall MoodDial" playlist using 2026 /me/playlists endpoint
+        val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, plan.dnaSummary)
+        if (playlistId.isNullOrBlank()) {
+            return MoodLaunchResult(false, "Playlist error ($plErr) — tap Test Connection once")
+        }
 
-        val replaced = replacePlaylistTracks(token, playlistId, ordered.map { it.uri })
+        val (replaced, repErr) = replacePlaylistItems(token, playlistId, ordered.map { it.uri })
         if (!replaced) {
-            return@withContext MoodLaunchResult(false, "Could not load tracks into Spotify playlist")
+            return MoodLaunchResult(false, "Could not load tracks ($repErr) — check Spotify Premium")
         }
 
         SpotifyPrefsStore.recordServedTrackIds(context, ordered.map { it.id })
-        SpotifyPrefsStore.setLastDnaLabel(context, plan.dnaSummary)
+        val sleepNote = if (targetCount == TARGET_TRACKS_SLEEP) " · ~35m Sleep Arc" else ""
+        SpotifyPrefsStore.setLastDnaLabel(context, "${plan.dnaSummary}$sleepNote")
 
         // Step 5: Smart Auto-Play — try silent background playback first, fallback to launching Spotify URI
         val startedSilently = tryStartPlayback(token, "spotify:playlist:$playlistId")
@@ -173,9 +275,9 @@ object SpotifyMoodEngine {
             launchSpotifyPlaylist(context, playlistId)
         }
 
-        MoodLaunchResult(
+        return MoodLaunchResult(
             success = true,
-            message = "${ordered.size} fresh tracks · ${plan.dnaSummary}",
+            message = "${ordered.size} fresh tracks · ${plan.dnaSummary}$sleepNote",
             dnaSummary = plan.dnaSummary,
             trackCount = ordered.size
         )
@@ -231,24 +333,24 @@ object SpotifyMoodEngine {
         val uri = obj.optString("uri", "")
         val name = obj.optString("name", "")
         if (id.isBlank() || uri.isBlank() || name.isBlank()) return null
+        val albumName = obj.optJSONObject("album")?.optString("name", "").orEmpty()
         val artists = obj.optJSONArray("artists")
         val firstArtist = artists?.optJSONObject(0)
         val artistId = firstArtist?.optString("id", "").orEmpty().ifBlank { name }
         val artistName = firstArtist?.optString("name", "").orEmpty()
         val pop = obj.optInt("popularity", 40)
         val dur = obj.optLong("duration_ms", 0L)
-        return SpotifyTrackCandidate(id, uri, name, artistId, artistName, pop, dur)
+        return SpotifyTrackCandidate(id, uri, name, albumName, artistId, artistName, pop, dur)
     }
 
-    private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): String? {
+    private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): Pair<String?, String> {
         val savedId = SpotifyPrefsStore.getPlaylistId(context)
         if (savedId.isNotBlank()) {
-            // Update description silently; if playlist was deleted, fall through and recreate
             val descBody = JSONObject()
                 .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
                 .toString()
-            val code = apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody).first
-            if (code in 200..299) return savedId
+            val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody)
+            if (code in 200..299) return Pair(savedId, "OK")
         }
 
         // Check existing user playlists for "BeatWall MoodDial"
@@ -263,7 +365,7 @@ object SpotifyMoodEngine {
                             val foundId = pl.optString("id", "")
                             if (foundId.isNotBlank()) {
                                 SpotifyPrefsStore.setPlaylistId(context, foundId)
-                                return foundId
+                                return Pair(foundId, "OK")
                             }
                         }
                     }
@@ -272,47 +374,49 @@ object SpotifyMoodEngine {
             }
         }
 
-        // Create a single private reusable playlist
-        val userId = SpotifyPrefsStore.getUserId(context).ifBlank {
-            val me = apiGet(token, "https://api.spotify.com/v1/me")
-            val id = if (!me.isNullOrBlank()) JSONObject(me).optString("id", "") else ""
-            if (id.isNotBlank()) SpotifyPrefsStore.saveUserProfile(context, id, id)
-            id
-        }
-        if (userId.isBlank()) return null
-
+        // Feb 2026 Spotify Web API: POST /v1/me/playlists (replaces removed /v1/users/{id}/playlists)
         val createPayload = JSONObject()
             .put("name", PLAYLIST_NAME)
             .put("public", false)
             .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
             .toString()
-        val (code, resp) = apiSend(
-            token,
-            "POST",
-            "https://api.spotify.com/v1/users/${URLEncoder.encode(userId, "UTF-8")}/playlists",
-            createPayload
-        )
+        val (code, resp) = apiSend(token, "POST", "https://api.spotify.com/v1/me/playlists", createPayload)
         if (code in 200..299 && !resp.isNullOrBlank()) {
             val newId = JSONObject(resp).optString("id", "")
             if (newId.isNotBlank()) {
                 SpotifyPrefsStore.setPlaylistId(context, newId)
-                return newId
+                return Pair(newId, "OK")
             }
         }
-        return null
+        return Pair(null, "HTTP $code")
     }
 
-    private fun replacePlaylistTracks(token: String, playlistId: String, uris: List<String>): Boolean {
+    private fun replacePlaylistItems(token: String, playlistId: String, uris: List<String>): Pair<Boolean, String> {
         val arr = JSONArray()
         for (u in uris) arr.put(u)
         val payload = JSONObject().put("uris", arr).toString()
-        val (code, _) = apiSend(
+
+        // Feb 2026 Spotify Web API: PUT /v1/playlists/{id}/items (replaces /tracks for Dev Mode apps)
+        val (itemsCode, _) = apiSend(
             token,
             "PUT",
-            "https://api.spotify.com/v1/playlists/$playlistId/tracks",
+            "https://api.spotify.com/v1/playlists/$playlistId/items",
             payload
         )
-        return code in 200..299
+        if (itemsCode in 200..299) return Pair(true, "OK")
+
+        // Fallback to legacy /tracks only if /items returned 404/405
+        if (itemsCode == 404 || itemsCode == 405) {
+            val (tracksCode, _) = apiSend(
+                token,
+                "PUT",
+                "https://api.spotify.com/v1/playlists/$playlistId/tracks",
+                payload
+            )
+            if (tracksCode in 200..299) return Pair(true, "OK")
+            return Pair(false, "HTTP $tracksCode")
+        }
+        return Pair(false, "HTTP $itemsCode")
     }
 
     private fun tryStartPlayback(token: String, contextUri: String): Boolean {
@@ -324,7 +428,7 @@ object SpotifyMoodEngine {
     private fun launchSpotifyPlaylist(context: Context, playlistId: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:playlist:$playlistId")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            setPackage("com.spotify.music")
+            setPackage(PKG_SPOTIFY)
         }
         try {
             context.startActivity(intent)

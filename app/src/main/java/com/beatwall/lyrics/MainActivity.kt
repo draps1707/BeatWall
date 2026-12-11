@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import com.beatwall.lyrics.spotify.MoodDialWidgetProvider
+import com.beatwall.lyrics.spotify.MoodPlayerPref
 import com.beatwall.lyrics.spotify.MoodPreset
 import com.beatwall.lyrics.spotify.SpotifyAuthManager
 import com.beatwall.lyrics.spotify.SpotifyMoodEngine
@@ -126,6 +127,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var edtSpotifyClientId: EditText
     private lateinit var btnDiscoveryPure: Button
     private lateinit var btnDiscoveryBalanced: Button
+    private lateinit var btnPlayerAuto: Button
+    private lateinit var btnPlayerSpotify: Button
+    private lateinit var btnPlayerYtMusic: Button
     private lateinit var btnSpotifyConnect: Button
     private lateinit var btnSpotifyAutoPilot: Button
     private val moodUiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -248,6 +252,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         edtSpotifyClientId = findViewById(R.id.edtSpotifyClientId)
         btnDiscoveryPure = findViewById(R.id.btnDiscoveryPure)
         btnDiscoveryBalanced = findViewById(R.id.btnDiscoveryBalanced)
+        btnPlayerAuto = findViewById(R.id.btnPlayerAuto)
+        btnPlayerSpotify = findViewById(R.id.btnPlayerSpotify)
+        btnPlayerYtMusic = findViewById(R.id.btnPlayerYtMusic)
         btnSpotifyConnect = findViewById(R.id.btnSpotifyConnect)
         btnSpotifyAutoPilot = findViewById(R.id.btnSpotifyAutoPilot)
 
@@ -507,6 +514,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             if (ListeningPulseStore.saveLyricLine(this, line, st.title, st.artist, accent)) {
                 updateWeeklyPulseUi()
         updateSpotifyMoodDialUi()
+        MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
                 Toast.makeText(this, "Saved: “${line.take(48)}”", Toast.LENGTH_SHORT).show()
             }
         }
@@ -637,6 +645,22 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             Toast.makeText(this, "Discovery Mode: Balanced (80% New / 20% Forgotten)", Toast.LENGTH_SHORT).show()
         }
 
+        btnPlayerAuto.setOnClickListener {
+            SpotifyPrefsStore.setPlayerPref(this, MoodPlayerPref.AUTO)
+            updateSpotifyMoodDialUi()
+            Toast.makeText(this, "MoodDial Player: Auto (Spotify / YT Music)", Toast.LENGTH_SHORT).show()
+        }
+        btnPlayerSpotify.setOnClickListener {
+            SpotifyPrefsStore.setPlayerPref(this, MoodPlayerPref.SPOTIFY)
+            updateSpotifyMoodDialUi()
+            Toast.makeText(this, "MoodDial Player: Spotify", Toast.LENGTH_SHORT).show()
+        }
+        btnPlayerYtMusic.setOnClickListener {
+            SpotifyPrefsStore.setPlayerPref(this, MoodPlayerPref.YT_MUSIC)
+            updateSpotifyMoodDialUi()
+            Toast.makeText(this, "MoodDial Player: YouTube Music (Zero-Key)", Toast.LENGTH_SHORT).show()
+        }
+
         btnSpotifyConnect.setOnClickListener {
             val enteredId = edtSpotifyClientId.text.toString().trim()
             if (enteredId.isBlank()) {
@@ -671,10 +695,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         }
 
         btnSpotifyAutoPilot.setOnClickListener {
-            if (!SpotifyPrefsStore.isConnected(this)) {
-                Toast.makeText(this, "Tap Connect & Test once first", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
             txtSpotifyStatus.text = "Rolling 9-Axis Circadian Auto-Pilot..."
             moodUiScope.launch {
                 val res = SpotifyMoodEngine.triggerMood(applicationContext, MoodPreset.AUTO_PILOT)
@@ -689,6 +709,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         val pure = SpotifyPrefsStore.isPureExplorer(this)
         stylePill(btnDiscoveryPure, pure)
         stylePill(btnDiscoveryBalanced, !pure)
+        val playerPref = SpotifyPrefsStore.getPlayerPref(this)
+        stylePill(btnPlayerAuto, playerPref == MoodPlayerPref.AUTO)
+        stylePill(btnPlayerSpotify, playerPref == MoodPlayerPref.SPOTIFY)
+        stylePill(btnPlayerYtMusic, playerPref == MoodPlayerPref.YT_MUSIC)
         val connected = SpotifyPrefsStore.isConnected(this)
         val name = SpotifyPrefsStore.getDisplayName(this)
         val lastDna = SpotifyPrefsStore.getLastDnaLabel(this)
@@ -699,10 +723,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             } else {
                 "$base · Ready for Home-Screen Widget & Quick Tile"
             }
-            btnSpotifyConnect.text = "Test Connection"
+            btnSpotifyConnect.text = "Test Spotify"
         } else {
             txtSpotifyStatus.text = "Paste your Spotify Client ID, add beatwall://spotify-callback in Spotify Dashboard, and tap Connect & Test."
-            btnSpotifyConnect.text = "Connect & Test"
+            btnSpotifyConnect.text = "Connect"
         }
     }
 

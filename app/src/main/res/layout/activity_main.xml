@@ -705,18 +705,15 @@
 
                             <Button
                                 android:id="@+id/btnClearLyricsCache"
-                                style="@style/Widget.Material3.Button.TonalButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
+                                style="@style/Widget.Material3.Button.TextButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="34dp"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:text="Clear Lyrics Cache"
+                                android:text="Reset cache"
                                 android:textAllCaps="false"
-                                android:textColor="#FCA5A5"
-                                android:textSize="12sp"
-                                app:backgroundTint="#2C2C2E"
-                                app:cornerRadius="14dp" />
+                                android:textColor="#8E8E93"
+                                android:textSize="11sp" />
                         </LinearLayout>
 
                         <TextView
@@ -1552,6 +1549,63 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnPlayerAuto"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="Auto"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnPlayerSpotify"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="Spotify"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnPlayerYtMusic"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:text="YT Music"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 
@@ -1559,14 +1613,17 @@
                                 android:id="@+id/btnSpotifyConnect"
                                 style="@style/Widget.Material3.Button.TonalButton"
                                 android:layout_width="0dp"
-                                android:layout_height="44dp"
+                                android:layout_height="wrap_content"
                                 android:layout_marginEnd="8dp"
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:text="Connect &amp; Test"
+                                android:maxLines="1"
+                                android:minHeight="46dp"
+                                android:text="Connect"
                                 android:textAllCaps="false"
                                 android:textColor="#000000"
+                                android:textSize="13sp"
                                 android:textStyle="bold"
                                 app:backgroundTint="#86EFAC"
                                 app:cornerRadius="16dp" />
@@ -1575,13 +1632,17 @@
                                 android:id="@+id/btnSpotifyAutoPilot"
                                 style="@style/Widget.Material3.Button.TonalButton"
                                 android:layout_width="0dp"
-                                android:layout_height="44dp"
+                                android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:text="Play Auto-Pilot"
+                                android:maxLines="1"
+                                android:minHeight="46dp"
+                                android:text="Auto-Pilot"
                                 android:textAllCaps="false"
                                 android:textColor="#F5F5F7"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
                                 app:backgroundTint="#2C2C2E"
                                 app:cornerRadius="16dp" />
                         </LinearLayout>

@@ -1,7 +1,18 @@
 package com.beatwall.lyrics.spotify
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
+
+enum class MoodPlayerPref(val id: Int) {
+    AUTO(0),
+    SPOTIFY(1),
+    YT_MUSIC(2);
+
+    companion object {
+        fun fromId(id: Int): MoodPlayerPref = values().firstOrNull { it.id == id } ?: AUTO
+    }
+}
 
 object SpotifyPrefsStore {
     private const val PREFS = "beatwall_spotify_mooddial"
@@ -14,10 +25,14 @@ object SpotifyPrefsStore {
     private const val KEY_PLAYLIST_ID = "playlist_id"
     private const val KEY_CODE_VERIFIER = "pkce_code_verifier"
     private const val KEY_PURE_EXPLORER = "pure_explorer_mode"
+    private const val KEY_PLAYER_PREF = "mood_player_pref"
+    private const val KEY_LAST_PLAYER_PKG = "last_player_pkg"
     private const val KEY_LAST_DNA = "last_dna_label"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
+    private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
     private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
     private const val MAX_VAULT_ENTRIES = 1200
+    private const val MAX_YT_SEEDS = 40
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -90,12 +105,27 @@ object SpotifyPrefsStore {
         prefs(context).edit().putString(KEY_CODE_VERIFIER, verifier).apply()
     }
 
-    /** True = 100% unheard tracks; False = Balanced (80% unheard + 20% forgotten library gems). */
     fun isPureExplorer(context: Context): Boolean =
         prefs(context).getBoolean(KEY_PURE_EXPLORER, true)
 
     fun setPureExplorer(context: Context, pure: Boolean) {
         prefs(context).edit().putBoolean(KEY_PURE_EXPLORER, pure).apply()
+    }
+
+    fun getPlayerPref(context: Context): MoodPlayerPref =
+        MoodPlayerPref.fromId(prefs(context).getInt(KEY_PLAYER_PREF, MoodPlayerPref.AUTO.id))
+
+    fun setPlayerPref(context: Context, pref: MoodPlayerPref) {
+        prefs(context).edit().putInt(KEY_PLAYER_PREF, pref.id).apply()
+    }
+
+    fun getLastPlayerPackage(context: Context): String =
+        prefs(context).getString(KEY_LAST_PLAYER_PKG, "").orEmpty()
+
+    fun setLastPlayerPackage(context: Context, pkg: String) {
+        if (pkg == "com.spotify.music" || pkg == "com.google.android.apps.youtube.music") {
+            prefs(context).edit().putString(KEY_LAST_PLAYER_PKG, pkg).apply()
+        }
     }
 
     fun getLastDnaLabel(context: Context): String =
@@ -105,7 +135,30 @@ object SpotifyPrefsStore {
         prefs(context).edit().putString(KEY_LAST_DNA, label).apply()
     }
 
-    /** Returns all track IDs served by MoodDial within the last 90 days. */
+    fun getRecentYtSeeds(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_YT_SEED_VAULT, null) ?: return emptyList()
+        val out = ArrayList<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "")
+                if (s.isNotBlank()) out.add(s)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    fun recordYtSeed(context: Context, seed: String) {
+        if (seed.isBlank()) return
+        val list = getRecentYtSeeds(context).filterNot { it.equals(seed, ignoreCase = true) }.toMutableList()
+        list.add(seed)
+        val trimmed = if (list.size > MAX_YT_SEEDS) list.takeLast(MAX_YT_SEEDS) else list
+        val arr = JSONArray()
+        for (s in trimmed) arr.put(s)
+        prefs(context).edit().putString(KEY_YT_SEED_VAULT, arr.toString()).apply()
+    }
+
     fun getServedTrackIds(context: Context): Set<String> {
         val raw = prefs(context).getString(KEY_SERVED_VAULT, null) ?: return emptySet()
         val now = System.currentTimeMillis()

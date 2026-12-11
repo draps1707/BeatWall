@@ -1,4 +1,4 @@
-name: Build BeatWall v21.6 APK
+name: Build BeatWall v21.7 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.6)
+      - name: Build Signed Release APK (v21.7)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.6.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.7.apk
 
-      - name: Upload BeatWall v21.6 Release APK Artifact
+      - name: Upload BeatWall v21.7 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.6-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.6.apk"
+          name: BeatWall-v21.7-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.7.apk"
 
-      - name: Publish GitHub Release v21.6
+      - name: Publish GitHub Release v21.7
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.6
-          name: BeatWall v21.6
-          body: "BeatWall v21.6 — 9-Axis Circadian & Weather Spotify MoodDial Edition: Adds full 9-Axis Anti-Bubble Spotify discovery engine fused with BeatWall's circadian clock, live weather (Monsoon Ragas/temperature), Do Not Disturb sleep sanctuary guard, and 7-day listening pulse. Includes one-time PKCE Spotify Client ID paste & test card in Settings, 4x2 Home-Screen Widget (Auto-Pilot + 6 Moods), and a Quick Settings Pull-Down MoodDial Tile with zero background drain."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.6.apk"
+          tag_name: v21.7
+          name: BeatWall v21.7
+          body: "BeatWall v21.7 — Spotify 2026 API Fix + YouTube Music Auto-Player + Sleep-Safe Arc: Migrates Spotify playlist creation/updates to Spotify's February 2026 endpoints (POST /v1/me/playlists and PUT /v1/playlists/{id}/items), adds zero-key YouTube Music 9-Axis instant playback with Smart Auto-Player switching (Auto/Spotify/YT Music), adds ~35-min Sleep Sanctuary auto-end arc, auto-syncs the MoodDial widget on weather/time changes, boosts word-by-word lyrics with Spotify album/duration metadata, and fixes button text clipping on One UI."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.7.apk"
           fail_on_unmatched_files: false
