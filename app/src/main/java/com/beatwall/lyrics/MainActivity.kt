@@ -20,6 +20,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -68,6 +69,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnNextPhoto: Button
     private lateinit var btnSyncGallery: Button
     private lateinit var btnDownloadMore: Button
+    private lateinit var txtLyricsOffsetValue: TextView
+    private lateinit var seekLyricsOffset: SeekBar
+    private lateinit var btnResetLyricsOffset: Button
+    private lateinit var btnClearLyricsCache: Button
     private lateinit var btnSrcBing: Button
     private lateinit var btnSrcSpotlight: Button
     private lateinit var btnSrcWikimedia: Button
@@ -156,6 +161,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnNextPhoto = findViewById(R.id.btnNextPhoto)
         btnSyncGallery = findViewById(R.id.btnSyncGallery)
         btnDownloadMore = findViewById(R.id.btnDownloadMore)
+        txtLyricsOffsetValue = findViewById(R.id.txtLyricsOffsetValue)
+        seekLyricsOffset = findViewById(R.id.seekLyricsOffset)
+        btnResetLyricsOffset = findViewById(R.id.btnResetLyricsOffset)
+        btnClearLyricsCache = findViewById(R.id.btnClearLyricsCache)
         VaultSyncWorker.schedulePeriodicSync(this)
         btnSrcBing = findViewById(R.id.btnSrcBing)
         btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
@@ -362,6 +371,39 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             Toast.makeText(this, "Downloading up to 200 fresh photos...", Toast.LENGTH_SHORT).show()
             vault.triggerSync(force = true, deepBatch = true)
             refreshGalleryCard()
+        }
+
+        fun updateLyricsOffsetLabel(offsetMs: Int) {
+            val sec = offsetMs / 1000f
+            txtLyricsOffsetValue.text = when {
+                offsetMs == 0 -> "Timing Offset: 0.0 s (Default)"
+                offsetMs < 0 -> String.format(Locale.US, "Timing Offset: %.1f s (Later — Bluetooth)", sec)
+                else -> String.format(Locale.US, "Timing Offset: +%.1f s (Earlier)", sec)
+            }
+        }
+        val savedOffset = GalleryPreferences.getLyricsOffsetMs(this)
+        seekLyricsOffset.progress = ((savedOffset + 2000) / 100).coerceIn(0, 40)
+        updateLyricsOffsetLabel(savedOffset)
+        seekLyricsOffset.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val ms = (progress - 20) * 100
+                updateLyricsOffsetLabel(ms)
+                if (fromUser) {
+                    GalleryPreferences.setLyricsOffsetMs(this@MainActivity, ms)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        btnResetLyricsOffset.setOnClickListener {
+            GalleryPreferences.setLyricsOffsetMs(this, 0)
+            seekLyricsOffset.progress = 20
+            updateLyricsOffsetLabel(0)
+            Toast.makeText(this, "Lyrics timing reset to 0.0 s", Toast.LENGTH_SHORT).show()
+        }
+        btnClearLyricsCache.setOnClickListener {
+            MediaSessionTracker.getInstance(applicationContext).clearLyricsCacheAndRefetch()
+            Toast.makeText(this, "Lyrics cache cleared", Toast.LENGTH_SHORT).show()
         }
 
         // Living Biomes & Sky controls

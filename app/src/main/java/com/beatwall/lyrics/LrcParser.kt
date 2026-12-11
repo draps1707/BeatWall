@@ -8,31 +8,42 @@ data class LyricLine(
 
 object LrcParser {
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?]""")
+    private val WORD_TIMESTAMP_REGEX = Regex("""<\d{1,3}:\d{2}(?:\.\d{1,3})?>""")
     private val META_TAG_REGEX = Regex("""^\[(?:ti|ar|al|au|length|by|offset|re|ve):.*]$""", RegexOption.IGNORE_CASE)
     private val OFFSET_TAG_REGEX = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val SYMBOL_ONLY_REGEX = Regex("""^[\s♪♫•·.\-_*~]+$""")
+    private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
     private const val INTRO_GAP_MS = 3500L
     private const val INTERLUDE_GAP_MS = 10000L
 
     fun parse(rawLrc: String?, durationMs: Long = 0L): List<LyricLine> {
         if (rawLrc.isNullOrBlank()) return emptyList()
 
+        val rawLines = rawLrc.lines()
+        // Pass 1: Read [offset:±ms] anywhere in the file before parsing timestamps
         var offsetMs = 0L
-        val parsed = mutableListOf<LyricLine>()
-        for (rawLine in rawLrc.lines()) {
-            val trimmed = rawLine.trim()
-            if (trimmed.isEmpty()) continue
-            val offsetMatch = OFFSET_TAG_REGEX.matchEntire(trimmed)
+        for (rawLine in rawLines) {
+            val offsetMatch = OFFSET_TAG_REGEX.matchEntire(rawLine.trim())
             if (offsetMatch != null) {
                 offsetMs = (offsetMatch.groupValues[1].toLongOrNull() ?: 0L).coerceIn(-10_000L, 10_000L)
-                continue
+                break
             }
-            if (META_TAG_REGEX.matches(trimmed)) continue
+        }
+
+        val parsed = mutableListOf<LyricLine>()
+        for (rawLine in rawLines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (OFFSET_TAG_REGEX.matches(trimmed) || META_TAG_REGEX.matches(trimmed)) continue
 
             val matches = TIMESTAMP_REGEX.findAll(trimmed).toList()
             if (matches.isEmpty()) continue
 
-            val text = TIMESTAMP_REGEX.replace(trimmed, "").trim()
+            // Strip both line timestamps [mm:ss.xx] and Enhanced LRC inline word timestamps <mm:ss.xx>
+            val text = TIMESTAMP_REGEX.replace(trimmed, "")
+                .replace(WORD_TIMESTAMP_REGEX, "")
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
             val isBlankOrSymbol = text.isEmpty() || SYMBOL_ONLY_REGEX.matches(text)
 
             for (m in matches) {
@@ -80,8 +91,10 @@ object LrcParser {
 
         for (i in parsed.indices) {
             val curr = parsed[i]
-            if (result.isNotEmpty() && result.last().timeMs == curr.timeMs) {
-                if (!curr.isInterlude) {
+            if (result.isNotEmpty() && kotlin.math.abs(result.last().timeMs - curr.timeMs) <= 40L) {
+                // Keep the primary sung line when dual-language translations share a timestamp;
+                // only replace an interlude placeholder with an actual vocal lyric.
+                if (result.last().isInterlude && !curr.isInterlude) {
                     result[result.lastIndex] = curr
                 }
                 continue

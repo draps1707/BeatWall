@@ -1,19 +1,58 @@
 package com.beatwall.lyrics
 
+import java.util.Locale
+
 object TitleSanitizer {
+    // Only strip true upload/video noise — preserve version modifiers (Live, Acoustic, Unplugged, Reprise, Slowed, Remix, Lofi)
     private val BRACKET_NOISE = Regex(
-        """[\(\[\{].*?(official|video|audio|lyrics?|mv|hd|4k|8k|remaster(ed)?|live|version|visualizer|full\s*song|from\s*["'].*?["']).*?[\)\]\}]""",
+        """[\(\[\{][^\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|from\s*["'].*?["'])[^\)\]\}]*?[\)\]\}]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val ALBUM_NOISE = Regex(
+        """[\(\[\{][^\)\]\}]*?(?:original\s*motion\s*picture|soundtrack|deluxe|expanded|anniversary|remaster(?:ed)?|edition|single|ep)[^\)\]\}]*?[\)\]\}]|\s*-\s*(?:single|ep)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VERSION_MODIFIER_REGEX = Regex(
+        """\b(unplugged|acoustic|reprise|slowed|sped\s*up|remix|lo-?fi|live|female\s*version|male\s*version|mashup|instrumental|karaoke|8d|cover)\b""",
         RegexOption.IGNORE_CASE
     )
     private val PIPE_SUFFIX = Regex("""\s*[\|\u2014]\s*.*$""")
     private val SMART_SHUFFLE_SUFFIX = Regex("""\s*[•·]\s*From\s+.*$""", RegexOption.IGNORE_CASE)
-    private val FEAT_SUFFIX = Regex("""\s+(feat\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE)
+    private val FEAT_SUFFIX = Regex("""\s+(?:feat\.?|ft\.?|featuring)\s+.*$""", RegexOption.IGNORE_CASE)
     private val TOPIC_VEVO = Regex("""(\s*-\s*Topic$|VEVO$)""", RegexOption.IGNORE_CASE)
+    private val ARTIST_SPLIT = Regex("""\s*(?:,|&|;|/|(?:\s+(?:x|with|feat\.?|ft\.?|featuring)\s+))\s*""", RegexOption.IGNORE_CASE)
     private val MULTI_SPACE = Regex("""\s{2,}""")
 
-    data class CleanTrack(val title: String, val artist: String)
+    private val GENERIC_CHANNEL_KEYWORDS = listOf(
+        "t-series", "sony", "zee", "records", "saregama", "yrf", "yash raj",
+        "tips", "dharma", "speed", "coke studio", "vevo", "official",
+        "films", "entertainment", "studios", "jukebox", "vibes", "lyrics", "music"
+    )
+
+    data class CleanTrack(
+        val title: String,
+        val artist: String,
+        val versionTag: String = "",
+        val allArtists: List<String> = emptyList()
+    )
+
+    fun extractVersionTag(raw: String): String {
+        val m = VERSION_MODIFIER_REGEX.find(raw) ?: return ""
+        return m.groupValues[1].lowercase(Locale.US).replace(Regex("""[\s-]+"""), "")
+    }
+
+    fun cleanAlbum(rawAlbum: String): String {
+        if (rawAlbum.isBlank()) return ""
+        return rawAlbum
+            .replace(ALBUM_NOISE, "")
+            .replace(PIPE_SUFFIX, "")
+            .replace(MULTI_SPACE, " ")
+            .trim()
+    }
 
     fun clean(rawTitle: String, rawArtist: String): CleanTrack {
+        val versionTag = extractVersionTag(rawTitle)
+
         var title = rawTitle
             .replace(BRACKET_NOISE, "")
             .replace(PIPE_SUFFIX, "")
@@ -28,12 +67,8 @@ object TitleSanitizer {
             .replace(MULTI_SPACE, " ")
             .trim()
 
-        // Only split "Artist - Title" when artist is genuinely missing or a YouTube channel label
-        val isGenericChannel = artist.isEmpty() ||
-            artist.contains("T-Series", true) ||
-            artist.contains("Sony", true) ||
-            artist.contains("Zee", true) ||
-            artist.contains("Records", true)
+        val artistLower = artist.lowercase(Locale.US)
+        val isGenericChannel = artist.isEmpty() || GENERIC_CHANNEL_KEYWORDS.any { artistLower.contains(it) }
 
         if (isGenericChannel && title.contains(" - ")) {
             val parts = title.split(" - ", limit = 2)
@@ -45,9 +80,19 @@ object TitleSanitizer {
             }
         }
 
+        val finalTitle = title.ifEmpty { rawTitle.trim() }
+        val finalArtist = artist.ifEmpty { rawArtist.trim() }
+        val allArtists = finalArtist
+            .split(ARTIST_SPLIT)
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase(Locale.US) }
+
         return CleanTrack(
-            title = title.ifEmpty { rawTitle.trim() },
-            artist = artist.ifEmpty { rawArtist.trim() }
+            title = finalTitle,
+            artist = finalArtist,
+            versionTag = versionTag,
+            allArtists = allArtists
         )
     }
 }

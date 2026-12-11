@@ -11,189 +11,279 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.math.abs
 
 class LrcLibClient(context: Context) {
     private val cacheDir = File(context.cacheDir, "lrc_cache").apply { mkdirs() }
     private val maxCacheFiles = 500
-    private val memCache = LruCache<String, List<LyricLine>>(30)
-    private val anyParensRegex = Regex("""\s*[\(\[].*?[\)\]]""")
+    private val memCache = LruCache<String, List<LyricLine>>(40)
+    private val anyParensRegex = Regex("""\s*[\(\[\{].*?[\)\]\}]""")
+    private val nonWordRegex = Regex("""[^\p{L}\p{N}\s]+""")
+    private val multiSpaceRegex = Regex("""\s+""")
+
+    fun clearCache() {
+        memCache.evictAll()
+        try {
+            cacheDir.listFiles()?.forEach { it.delete() }
+        } catch (_: Throwable) {}
+    }
 
     suspend fun fetchSyncedLyrics(
         rawTitle: String,
         rawArtist: String,
-        durationMs: Long
+        durationMs: Long,
+        rawAlbum: String = ""
     ): List<LyricLine> = withContext(Dispatchers.IO) {
         val clean = TitleSanitizer.clean(rawTitle, rawArtist)
         if (clean.title.isBlank()) return@withContext emptyList()
 
+        val cleanAlbum = TitleSanitizer.cleanAlbum(rawAlbum)
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
-        val cacheKey = sha256("${clean.artist.lowercase()}|${clean.title.lowercase()}")
+        val durBucket = if (durationSec > 0) (durationSec / 4) else 0
+        // v2 cache key includes version tag and 4-second duration bucket so bad/wrong-version files never collide
+        val cacheKey = sha256("v2|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
         val cachedFile = File(cacheDir, "$cacheKey.lrc")
         if (cachedFile.exists()) {
-            val raw = cachedFile.readText()
+            val raw = try { cachedFile.readText() } catch (_: Throwable) { "" }
             if (raw == NO_LYRICS_MARKER) {
                 val ageMs = System.currentTimeMillis() - cachedFile.lastModified()
                 if (ageMs < NO_LYRICS_TTL_MS) {
                     memCache.put(memKey, emptyList())
                     return@withContext emptyList()
                 }
-            } else {
+            } else if (raw.isNotBlank()) {
                 cachedFile.setLastModified(System.currentTimeMillis())
                 val parsed = LrcParser.parse(raw, durationMs)
-                memCache.put(memKey, parsed)
-                return@withContext parsed
+                if (isSanityValid(parsed, durationMs)) {
+                    memCache.put(memKey, parsed)
+                    return@withContext parsed
+                }
             }
         }
-        val primaryArtist = clean.artist.split(',', '&').firstOrNull()?.trim().orEmpty()
+
         val strippedTitle = clean.title.replace(anyParensRegex, "").trim()
         val searchTitle = strippedTitle.ifEmpty { clean.title }
-        val searchArtist = primaryArtist.ifEmpty { clean.artist }
-
-        var fallbackPlain: String? = null
+        val primaryArtist = clean.allArtists.firstOrNull().orEmpty().ifEmpty { clean.artist }
         val netReachable = BooleanArray(1)
 
-        // Tier 1: LRCLIB (Exact -> Primary Artist -> Stripped Parenthetical -> Search)
-        var (syncedLrc, plain1) = queryGetEndpoint(clean.title, clean.artist, durationSec, netReachable)
-        if (fallbackPlain.isNullOrBlank()) fallbackPlain = plain1
+        var syncedLrc: String? = null
 
-        if (syncedLrc.isNullOrBlank() && primaryArtist.isNotEmpty() && primaryArtist != clean.artist) {
-            val (s2, p2) = queryGetEndpoint(clean.title, primaryArtist, durationSec, netReachable)
-            syncedLrc = s2
-            if (fallbackPlain.isNullOrBlank()) fallbackPlain = p2
+        // Tier 1A: LRCLIB exact /api/get (with album name first for Bollywood/soundtrack precision!)
+        if (cleanAlbum.isNotBlank()) {
+            syncedLrc = queryGetEndpoint(clean.title, clean.artist, cleanAlbum, durationSec, clean, netReachable)
+        }
+        if (syncedLrc.isNullOrBlank()) {
+            syncedLrc = queryGetEndpoint(clean.title, clean.artist, "", durationSec, clean, netReachable)
+        }
+        // Try each credited artist individually (handles Spotify Bollywood "Composer, Singer" ordering)
+        if (syncedLrc.isNullOrBlank() && clean.allArtists.isNotEmpty()) {
+            for (artistCand in clean.allArtists.take(3)) {
+                if (artistCand.equals(clean.artist, ignoreCase = true)) continue
+                syncedLrc = queryGetEndpoint(searchTitle, artistCand, "", durationSec, clean, netReachable)
+                if (!syncedLrc.isNullOrBlank()) break
+            }
         }
         if (syncedLrc.isNullOrBlank() && strippedTitle.isNotEmpty() && strippedTitle != clean.title) {
-            val (s3, p3) = queryGetEndpoint(strippedTitle, searchArtist, durationSec, netReachable)
-            syncedLrc = s3
-            if (fallbackPlain.isNullOrBlank()) fallbackPlain = p3
+            syncedLrc = queryGetEndpoint(strippedTitle, primaryArtist, "", durationSec, clean, netReachable)
         }
+
+        // Tier 1B: LRCLIB /api/search with STRICT title + artist + duration + version scoring
         if (syncedLrc.isNullOrBlank()) {
-            val (s4, p4) = querySearchEndpoint(searchTitle, searchArtist, durationSec, netReachable)
-            syncedLrc = s4
-            if (fallbackPlain.isNullOrBlank()) fallbackPlain = p4
+            syncedLrc = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, netReachable)
+        }
+        if (syncedLrc.isNullOrBlank() && clean.allArtists.size >= 2) {
+            syncedLrc = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, netReachable)
         }
 
-        // Tier 2: SimpMusic Lyrics API
+        // Tier 2: SimpMusic Lyrics API with STRICT title + artist + duration + version scoring
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = querySimpMusicApi(searchTitle, searchArtist, durationSec, netReachable)
+            syncedLrc = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, netReachable)
         }
 
-        // Tier 3: NetEase Cloud Music Public LRC Search
+        // Tier 3: NetEase Cloud Music Public LRC Search with STRICT title + artist + duration scoring
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = queryNetEaseApi(searchTitle, searchArtist, durationSec, netReachable)
+            syncedLrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable)
         }
 
-        // Tier 4: LRCLIB plainLyrics gentle duration-paced fallback
-        var synthesizedWithUnknownDuration = false
-        if (syncedLrc.isNullOrBlank() && !fallbackPlain.isNullOrBlank()) {
-            syncedLrc = synthesizeLrcFromPlain(fallbackPlain, durationMs)
-            if (durationMs <= 0L) synthesizedWithUnknownDuration = true
-        }
-
+        // Tier 4 fake plain-text timestamp synthesis intentionally REMOVED:
+        // Only genuine, verified time-synced LRCs are shown (no more 10-40s out-of-sync guessed words!).
         trimCacheIfNeeded()
-        if (syncedLrc.isNullOrBlank()) {
-            // Only cache negative result if at least one lyrics API actually responded (never poison cache on offline/timeout)
-            if (netReachable[0]) {
-                cachedFile.writeText(NO_LYRICS_MARKER)
+
+        val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs) else emptyList()
+        if (syncedLrc.isNullOrBlank() || !isSanityValid(parsed, durationMs)) {
+            // Only cache negative result if an API actually responded AND durationMs was known
+            if (netReachable[0] && durationSec > 0) {
+                try { cachedFile.writeText(NO_LYRICS_MARKER) } catch (_: Throwable) {}
                 memCache.put(memKey, emptyList())
             }
             emptyList()
         } else {
-            val parsed = LrcParser.parse(syncedLrc, durationMs)
-            // Never poison disk cache with guessed 210s timestamps when real durationMs hasn't arrived yet
-            if (!synthesizedWithUnknownDuration) {
-                cachedFile.writeText(syncedLrc)
-                memCache.put(memKey, parsed)
+            if (durationSec > 0) {
+                try { cachedFile.writeText(syncedLrc) } catch (_: Throwable) {}
             }
+            memCache.put(memKey, parsed)
             parsed
         }
     }
 
-    private fun synthesizeLrcFromPlain(plain: String, durationMs: Long): String? {
-        val lines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isEmpty()) return null
-        val totalMs = if (durationMs > 20_000L) durationMs else 210_000L
-        val startMs = 5_000L
-        val usableMs = (totalMs * 0.90 - startMs).toLong().coerceAtLeast(lines.size * 1500L)
-        val stepMs = usableMs / lines.size.coerceAtLeast(1)
-
-        val sb = StringBuilder()
-        for (i in lines.indices) {
-            val tMs = startMs + i * stepMs
-            val mins = (tMs / 60_000L)
-            val secs = (tMs % 60_000L) / 1000L
-            val cs = (tMs % 1000L) / 10L
-            sb.append("[%02d:%02d.%02d]%s\n".format(mins, secs, cs, lines[i]))
-        }
-        return sb.toString()
+    private fun isSanityValid(parsed: List<LyricLine>, durationMs: Long): Boolean {
+        val realLines = parsed.filter { !it.isInterlude }
+        if (realLines.size < 3) return false
+        if (durationMs > 15_000L && realLines.last().timeMs > durationMs + 18_000L) return false
+        return true
     }
 
-    private fun queryGetEndpoint(title: String, artist: String, durationSec: Int, netReachable: BooleanArray): Pair<String?, String?> {
+    private fun normalize(s: String): String {
+        val stripped = Normalizer.normalize(s, Normalizer.Form.NFD)
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            .replace(anyParensRegex, " ")
+            .lowercase(Locale.US)
+            .replace(nonWordRegex, " ")
+            .replace(multiSpaceRegex, " ")
+            .trim()
+        return stripped
+    }
+
+    private fun tokenOverlap(expected: String, candidate: String): Float {
+        val eNorm = normalize(expected)
+        val cNorm = normalize(candidate)
+        if (eNorm.isEmpty() || cNorm.isEmpty()) return 0f
+        if (eNorm == cNorm) return 1.0f
+        if (eNorm.length >= 4 && (cNorm.contains(eNorm) || eNorm.contains(cNorm))) return 0.90f
+
+        val eTokens = eNorm.split(" ").filter { it.length >= 2 }.toSet()
+        val cTokens = cNorm.split(" ").filter { it.length >= 2 }.toSet()
+        if (eTokens.isEmpty() || cTokens.isEmpty()) {
+            return if (eNorm == cNorm) 1.0f else 0f
+        }
+        val common = eTokens.intersect(cTokens).size
+        if (common == 0) return 0f
+        val recall = common.toFloat() / eTokens.size.toFloat()
+        val precision = common.toFloat() / cTokens.size.toFloat()
+        return (2f * recall * precision) / (recall + precision)
+    }
+
+    /**
+     * Strict candidate scorer: returns -1f if candidate should be REJECTED,
+     * otherwise returns a positive quality score (higher is better).
+     */
+    private fun scoreCandidate(
+        candTitle: String,
+        candArtist: String,
+        candDurSec: Int,
+        targetDurSec: Int,
+        clean: TitleSanitizer.CleanTrack
+    ): Float {
+        val tScore = maxOf(
+            tokenOverlap(clean.title, candTitle),
+            tokenOverlap(clean.title.replace(anyParensRegex, "").trim(), candTitle)
+        )
+        // Strict title gate: reject unrelated songs immediately
+        if (tScore < 0.55f) return -1f
+
+        val artistTargets = if (clean.allArtists.isNotEmpty()) clean.allArtists else listOf(clean.artist)
+        var aScore = tokenOverlap(clean.artist, candArtist)
+        for (a in artistTargets) {
+            if (a.isNotBlank()) {
+                aScore = maxOf(aScore, tokenOverlap(a, candArtist))
+            }
+        }
+
+        // Strict duration gate: reject if duration differs by more than 6 seconds
+        val durDiff = if (targetDurSec > 0 && candDurSec > 0) abs(candDurSec - targetDurSec) else -1
+        if (durDiff > MAX_DURATION_DIFF_SEC) return -1f
+
+        // Strict artist gate: if we know the artist, require artist overlap unless title+duration are near-exact
+        if (clean.artist.isNotBlank() && aScore < 0.30f) {
+            val nearExactTitleAndDur = tScore >= 0.90f && durDiff in 0..2
+            if (!nearExactTitleAndDur) return -1f
+        }
+
+        // Version modifier check (Live / Unplugged / Reprise / Slowed / Remix / Lofi)
+        val candVersion = TitleSanitizer.extractVersionTag(candTitle)
+        var versionBonus = 0f
+        if (clean.versionTag.isNotEmpty()) {
+            if (candVersion == clean.versionTag) {
+                versionBonus = 25f
+            } else if (durDiff < 0 || durDiff > 3) {
+                // Playing an Unplugged/Live/Reprise/Slowed track, candidate doesn't match version or exact length -> reject
+                return -1f
+            } else {
+                versionBonus = -15f
+            }
+        } else if (candVersion.isNotEmpty()) {
+            // Playing normal studio track, but candidate is live/remix/slowed/karaoke -> reject unless exact length
+            if (durDiff < 0 || durDiff > 2) return -1f
+            versionBonus = -20f
+        }
+
+        val durScore = when {
+            durDiff < 0 -> 5f
+            durDiff <= 1 -> 35f
+            durDiff <= 3 -> 25f
+            else -> 12f - (durDiff - 3) * 3f
+        }
+        return (tScore * 50f) + (aScore * 30f) + durScore + versionBonus
+    }
+
+    private fun queryGetEndpoint(
+        title: String,
+        artist: String,
+        album: String,
+        durationSec: Int,
+        clean: TitleSanitizer.CleanTrack,
+        netReachable: BooleanArray
+    ): String? {
         return try {
             val t = URLEncoder.encode(title, "UTF-8")
             val a = URLEncoder.encode(artist, "UTF-8")
+            val albPart = if (album.isNotBlank()) "&album_name=${URLEncoder.encode(album, "UTF-8")}" else ""
             val durPart = if (durationSec > 0) "&duration=$durationSec" else ""
-            val url = URL("https://lrclib.net/api/get?track_name=$t&artist_name=$a$durPart")
-            val body = httpGet(url, netReachable) ?: return null to null
+            val url = URL("https://lrclib.net/api/get?track_name=$t&artist_name=$a$albPart$durPart")
+            val body = httpGet(url, netReachable) ?: return null
             val json = JSONObject(body)
-            val synced = json.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
-            val plain = json.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
-            synced to plain
+            val synced = json.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val candDur = json.optInt("duration", 0)
+            if (durationSec > 0 && candDur > 0 && abs(candDur - durationSec) > MAX_DURATION_DIFF_SEC) {
+                return null
+            }
+            val candTitle = json.optString("trackName", title)
+            val candArtist = json.optString("artistName", artist)
+            if (scoreCandidate(candTitle, candArtist, candDur, durationSec, clean) < 0f) return null
+            synced
         } catch (_: Exception) {
-            null to null
+            null
         }
     }
 
-    private fun querySearchEndpoint(title: String, artist: String, durationSec: Int, netReachable: BooleanArray): Pair<String?, String?> {
+    private fun querySearchEndpoint(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        clean: TitleSanitizer.CleanTrack,
+        netReachable: BooleanArray
+    ): String? {
         return try {
             val q = URLEncoder.encode("$artist $title".trim(), "UTF-8")
             val url = URL("https://lrclib.net/api/search?q=$q")
-            val body = httpGet(url, netReachable) ?: return null to null
+            val body = httpGet(url, netReachable) ?: return null
             val arr = JSONArray(body)
             var bestSynced: String? = null
-            var bestPlain: String? = null
-            var bestDiff = Int.MAX_VALUE
+            var bestScore = -1f
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
-                val synced = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
-                val plain = obj.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
-                if (bestPlain == null && plain != null) bestPlain = plain
-                if (synced == null) continue
-                if (durationSec <= 0) return synced to (plain ?: bestPlain)
-                val d = obj.optInt("duration", 0)
-                val diff = kotlin.math.abs(d - durationSec)
-                if (diff < bestDiff) {
-                    bestDiff = diff
-                    bestSynced = synced
-                }
-            }
-            bestSynced to bestPlain
-        } catch (_: Exception) {
-            null to null
-        }
-    }
-
-    private fun querySimpMusicApi(title: String, artist: String, durationSec: Int, netReachable: BooleanArray): String? {
-        return try {
-            val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
-            val url = URL("https://api-lyrics.simpmusic.org/v1/search?q=$q")
-            val body = httpGet(url, netReachable) ?: return null
-            val root = JSONObject(body)
-            val data = root.optJSONArray("data") ?: return null
-            var bestSynced: String? = null
-            var bestDiff = Int.MAX_VALUE
-            for (i in 0 until data.length()) {
-                val obj = data.getJSONObject(i)
-                val synced = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
-                    ?: obj.optString("lrc").takeIf { it.isNotBlank() && it != "null" }
-                    ?: continue
-                if (durationSec <= 0) return synced
-                val d = obj.optInt("duration", 0)
-                val diff = if (d > 0) kotlin.math.abs(d - durationSec) else 999
-                if (diff < bestDiff) {
-                    bestDiff = diff
+                val synced = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val candTitle = obj.optString("trackName", obj.optString("name", ""))
+                val candArtist = obj.optString("artistName", "")
+                val candDur = obj.optInt("duration", 0)
+                val sc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                if (sc > bestScore) {
+                    bestScore = sc
                     bestSynced = synced
                 }
             }
@@ -203,25 +293,78 @@ class LrcLibClient(context: Context) {
         }
     }
 
-    private fun queryNetEaseApi(title: String, artist: String, durationSec: Int, netReachable: BooleanArray): String? {
+    private fun querySimpMusicApi(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        clean: TitleSanitizer.CleanTrack,
+        netReachable: BooleanArray
+    ): String? {
         return try {
             val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
-            val searchUrl = URL("https://music.163.com/api/search/get/web?s=$q&type=1&limit=3")
+            val url = URL("https://api-lyrics.simpmusic.org/v1/search?q=$q")
+            val body = httpGet(url, netReachable) ?: return null
+            val root = JSONObject(body)
+            val data = root.optJSONArray("data") ?: return null
+            var bestSynced: String? = null
+            var bestScore = -1f
+            for (i in 0 until data.length()) {
+                val obj = data.getJSONObject(i)
+                val synced = obj.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("lrc").takeIf { it.isNotBlank() && it != "null" }
+                    ?: continue
+                val candTitle = obj.optString("title", obj.optString("trackName", obj.optString("songTitle", "")))
+                val candArtist = obj.optString("artist", obj.optString("artistName", ""))
+                val candDur = obj.optInt("duration", 0)
+                val sc = scoreCandidate(candTitle, candArtist, candDur, durationSec, clean)
+                if (sc > bestScore) {
+                    bestScore = sc
+                    bestSynced = synced
+                }
+            }
+            bestSynced
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryNetEaseApi(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        clean: TitleSanitizer.CleanTrack,
+        netReachable: BooleanArray
+    ): String? {
+        return try {
+            val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
+            val searchUrl = URL("https://music.163.com/api/search/get/web?s=$q&type=1&limit=5")
             val searchBody = httpGet(searchUrl, netReachable) ?: return null
             val songs = JSONObject(searchBody)
                 .optJSONObject("result")
                 ?.optJSONArray("songs") ?: return null
 
             var bestSongId = -1L
-            var bestDiff = Int.MAX_VALUE
+            var bestScore = -1f
             for (i in 0 until songs.length()) {
                 val s = songs.getJSONObject(i)
                 val id = s.optLong("id", -1L)
                 if (id <= 0L) continue
-                val dSec = (s.optLong("duration", 0L) / 1000L).toInt()
-                val diff = if (durationSec > 0 && dSec > 0) kotlin.math.abs(dSec - durationSec) else 0
-                if (diff < bestDiff) {
-                    bestDiff = diff
+                val candTitle = s.optString("name", "")
+                val artistsArr = s.optJSONArray("artists")
+                val candArtists = StringBuilder()
+                if (artistsArr != null) {
+                    for (aIdx in 0 until artistsArr.length()) {
+                        val aName = artistsArr.optJSONObject(aIdx)?.optString("name", "").orEmpty()
+                        if (aName.isNotBlank()) {
+                            if (candArtists.isNotEmpty()) candArtists.append(", ")
+                            candArtists.append(aName)
+                        }
+                    }
+                }
+                val candDurSec = (s.optLong("duration", 0L) / 1000L).toInt()
+                val sc = scoreCandidate(candTitle, candArtists.toString(), candDurSec, durationSec, clean)
+                if (sc > bestScore) {
+                    bestScore = sc
                     bestSongId = id
                 }
             }
@@ -244,7 +387,7 @@ class LrcLibClient(context: Context) {
             requestMethod = "GET"
             connectTimeout = 3500
             readTimeout = 3500
-            setRequestProperty("User-Agent", "BeatWall/11.13.0 (https://github.com/beatwall)")
+            setRequestProperty("User-Agent", "BeatWall/20.6.0 (https://github.com/beatwall)")
         }
         return try {
             val code = conn.responseCode
@@ -275,5 +418,6 @@ class LrcLibClient(context: Context) {
     companion object {
         private const val NO_LYRICS_MARKER = "__NO_SYNCED_LYRICS__"
         private const val NO_LYRICS_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_DURATION_DIFF_SEC = 6
     }
 }

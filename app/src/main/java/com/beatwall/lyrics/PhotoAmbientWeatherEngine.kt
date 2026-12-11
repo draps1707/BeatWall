@@ -218,6 +218,18 @@ class PhotoAmbientWeatherEngine {
     private var lastVigW = 0
     private var lastVigH = 0
     private var nightVigShader: android.graphics.RadialGradient? = null
+    private var cachedTopScrimW = 0
+    private var cachedTopScrimH = 0
+    private var cachedTopScrimAlpha = -1
+    private var cachedTopScrimShader: LinearGradient? = null
+    private var cachedMoonW = 0
+    private var cachedMoonH = 0
+    private var cachedMoonAlpha = -1
+    private var cachedMoonShader: android.graphics.RadialGradient? = null
+    private var cachedMistW = 0
+    private var cachedMistH = 0
+    private var cachedMistAlpha = -1
+    private var cachedMistShader: LinearGradient? = null
     private val floraPath = Path()
     private val destRect = RectF()
 
@@ -334,7 +346,7 @@ class PhotoAmbientWeatherEngine {
             sunAlt in 0.0f..20.0f && hour >= 12.0f -> AmbientAtmosphere.GOLDEN_HOUR
             hour in 12.0f..17.0f && month in Calendar.FEBRUARY..Calendar.APRIL -> AmbientAtmosphere.SPRING_PETALS
             hour in 12.0f..17.0f && month in Calendar.OCTOBER..Calendar.NOVEMBER -> AmbientAtmosphere.AUTUMN_LEAVES
-            hour in 11.5f..16.5f -> AmbientAtmosphere.CLEAR_AFTERNOON
+            // Calm midday/afternoon stays crisp & 0-FPS idle (no floating dots, zero battery drain!)
             else -> null
         }
     }
@@ -541,16 +553,9 @@ class PhotoAmbientWeatherEngine {
             val gT = Color.green(photoAccentColor) / 255f
             val bT = Color.blue(photoAccentColor) / 255f
 
-            // Misty Sunrise (7:00-8:30 AM winter fog mornings): soft lower-third mist under Morning Sun god-rays!
+            // Misty Sunrise (7:00-8:30 AM winter fog mornings): cached lower-third gradient veil (avoids double AGSL pass!)
             if (mistySunriseBlend) {
-                atmosphereShader.setFloatUniform("resolution", width.toFloat(), height.toFloat())
-                atmosphereShader.setFloatUniform("time", simTime)
-                atmosphereShader.setFloatUniform("mode", 1f)
-                atmosphereShader.setFloatUniform("intensity", intensityScale * alphaF * 0.55f)
-                atmosphereShader.setFloatUniform("tintColor", rT, gT, bT, 1f)
-                agslPaint.shader = atmosphereShader
-                agslPaint.alpha = 255
-                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), agslPaint)
+                drawCachedLowerMistVeil(canvas, width, height, intensityScale * alphaF * 0.55f)
             }
 
             val brightSkyDamp = if ((mode == AmbientAtmosphere.MORNING_SUN || mode == AmbientAtmosphere.GOLDEN_HOUR) && skyLuma > 0.72f) 0.55f else 1.0f
@@ -627,6 +632,26 @@ class PhotoAmbientWeatherEngine {
             (weather.tempC <= 19.5f && weather.humidityPct >= 75)
     }
 
+    private fun drawCachedLowerMistVeil(canvas: Canvas, width: Int, height: Int, strength: Float) {
+        val qA = (((strength.coerceIn(0f, 1f) * 92f).toInt() + 2) / 4) * 4
+        if (qA <= 2) return
+        if (cachedMistShader == null || cachedMistW != width || cachedMistH != height || cachedMistAlpha != qA) {
+            cachedMistW = width
+            cachedMistH = height
+            cachedMistAlpha = qA
+            cachedMistShader = LinearGradient(
+                0f, height * 0.48f, 0f, height.toFloat(),
+                intArrayOf(Color.TRANSPARENT, Color.argb((qA * 0.45f).toInt(), 218, 232, 246), Color.argb(qA, 224, 236, 248)),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        flashPaint.shader = cachedMistShader
+        flashPaint.alpha = 255
+        canvas.drawRect(0f, height * 0.48f, width.toFloat(), height.toFloat(), flashPaint)
+        flashPaint.shader = null
+    }
+
     private fun drawMoonlightWash(
         canvas: Canvas,
         width: Int,
@@ -637,14 +662,22 @@ class PhotoAmbientWeatherEngine {
     ) {
         val strength = ((moonIllum - 0.35f) / 0.65f).coerceIn(0f, 1f)
         val peakA = (strength * 54f * intensity * alphaF).toInt().coerceIn(0, 76)
-        if (peakA <= 2) return
-        val rad = maxOf(width, height) * 0.68f
-        flashPaint.shader = android.graphics.RadialGradient(
-            width * 0.16f, height * 0.08f, rad,
-            intArrayOf(Color.argb(peakA, 192, 218, 255), Color.argb(peakA / 3, 140, 178, 240), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        val qA = ((peakA + 2) / 4) * 4
+        if (qA <= 2) return
+        if (cachedMoonShader == null || cachedMoonW != width || cachedMoonH != height || cachedMoonAlpha != qA) {
+            cachedMoonW = width
+            cachedMoonH = height
+            cachedMoonAlpha = qA
+            val rad = maxOf(width, height) * 0.68f
+            cachedMoonShader = android.graphics.RadialGradient(
+                width * 0.16f, height * 0.08f, rad,
+                intArrayOf(Color.argb(qA, 192, 218, 255), Color.argb(qA / 3, 140, 178, 240), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        flashPaint.shader = cachedMoonShader
+        flashPaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), flashPaint)
         flashPaint.shader = null
     }
@@ -652,18 +685,26 @@ class PhotoAmbientWeatherEngine {
     private fun drawBrightSkyTopScrim(canvas: Canvas, width: Int, height: Int, alphaF: Float, skyLuma: Float) {
         val t = ((skyLuma - 0.56f) / 0.30f).coerceIn(0f, 1f)
         val topAlpha = (t * 102f * alphaF).toInt().coerceIn(0, 108)
-        if (topAlpha <= 2) return
+        val qA = ((topAlpha + 2) / 4) * 4
+        if (qA <= 2) return
         val scrimH = height * 0.32f
-        flashPaint.shader = LinearGradient(
-            0f, 0f, 0f, scrimH,
-            intArrayOf(
-                Color.argb(topAlpha, 8, 12, 20),
-                Color.argb((topAlpha * 0.52f).toInt(), 8, 12, 20),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        if (cachedTopScrimShader == null || cachedTopScrimW != width || cachedTopScrimH != height || cachedTopScrimAlpha != qA) {
+            cachedTopScrimW = width
+            cachedTopScrimH = height
+            cachedTopScrimAlpha = qA
+            cachedTopScrimShader = LinearGradient(
+                0f, 0f, 0f, scrimH,
+                intArrayOf(
+                    Color.argb(qA, 8, 12, 20),
+                    Color.argb((qA * 0.52f).toInt(), 8, 12, 20),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        flashPaint.shader = cachedTopScrimShader
+        flashPaint.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), scrimH, flashPaint)
         flashPaint.shader = null
     }

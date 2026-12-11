@@ -168,6 +168,21 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }, "BeatWall-VaultSync")
     }
     private val syncing = AtomicBoolean(false)
+    private val savePending = AtomicBoolean(false)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val debouncedSaveRunnable = Runnable {
+        if (savePending.compareAndSet(true, false)) {
+            syncExecutor.execute {
+                synchronized(lock) { saveStateLocked() }
+            }
+        }
+    }
+
+    private fun scheduleDebouncedSaveState() {
+        savePending.set(true)
+        mainHandler.removeCallbacks(debouncedSaveRunnable)
+        mainHandler.postDelayed(debouncedSaveRunnable, 15_000L)
+    }
     private val lock = Any()
 
     private val metaMap = LinkedHashMap<String, PhotoMeta>()
@@ -396,18 +411,18 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     }
                 }
                 pruneVaultLocked()
-                saveStateLocked()
+                scheduleDebouncedSaveState()
             }
 
             val unseenNow = metaMap.values.count { !it.seen }
-            val nightUnseen = metaMap.values.count { !it.seen && (it.timeBucket == "NIGHT" || it.isDark) }
-            val morningUnseen = metaMap.values.count { !it.seen && it.timeBucket == "MORNING" }
-            val eveningUnseen = metaMap.values.count { !it.seen && it.timeBucket == "EVENING" }
-            val anyBucketLow = nightUnseen < MIN_BUCKET_UNSEEN || morningUnseen < MIN_BUCKET_UNSEEN || eveningUnseen < MIN_BUCKET_UNSEEN
+            val activeBucket = currentTargetBucket()
+            val activeBucketUnseen = metaMap.values.count { !it.seen && (it.timeBucket == activeBucket || (activeBucket == "NIGHT" && it.isDark)) }
 
             val now = System.currentTimeMillis()
-            val cooldownMs = if (unseenNow < 40) 30_000L else 5L * 60L * 1000L
-            if ((unseenNow < REFILL_THRESHOLD || anyBucketLow) && (now - lastAutoSyncAtMs > cooldownMs)) {
+            // Battery-friendly auto-refill: only trigger when truly running low (<60 total unseen or <10 in current bucket),
+            // with a 3-hour cooldown (15 min if critically low <12) instead of waking radio every 5 minutes!
+            val cooldownMs = if (unseenNow < 12) 15L * 60L * 1000L else 3L * 60L * 60L * 1000L
+            if ((unseenNow < 60 || activeBucketUnseen < 10) && (now - lastAutoSyncAtMs > cooldownMs)) {
                 shouldTriggerRefill = true
             }
         }

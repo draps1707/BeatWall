@@ -89,6 +89,7 @@ class BeatWallService : WallpaperService() {
         }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
+        private var lyricsOffsetMs: Long = GalleryPreferences.getLyricsOffsetMs(applicationContext).toLong()
         private var targetPageOffset = 0f
         private var rawTiltX = 0f
         private var rawTiltY = 0f
@@ -254,6 +255,13 @@ class BeatWallService : WallpaperService() {
                 if (GalleryPreferences.isGalleryWeatherKey(key)) {
                     auraEngine.reloadGalleryConfig()
                     if (visible && surfaceReady && powerManager.isInteractive) {
+                        updateLoopState()
+                    }
+                }
+                if (GalleryPreferences.isLyricsKey(key)) {
+                    lyricsOffsetMs = GalleryPreferences.getLyricsOffsetMs(applicationContext).toLong()
+                    if (visible && surfaceReady && powerManager.isInteractive) {
+                        snapToCurrentPosition(forceHardSnap = false)
                         updateLoopState()
                     }
                 }
@@ -746,6 +754,8 @@ class BeatWallService : WallpaperService() {
                         if (hiddenMs > 60_000L) {
                             renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
                             renderHandler.postDelayed(deferredSessionRefreshRunnable, 450L)
+                        } else if (activeState?.isPlaying == true) {
+                            tracker.resyncNow()
                         }
                         updateTiltSensor()
                         snapToCurrentPosition()
@@ -850,10 +860,14 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun effectiveLyricPosMs(st: ActiveTrackState): Long {
+            return (st.currentPositionMs() + lyricsOffsetMs).coerceAtLeast(0L)
+        }
+
         private fun snapToCurrentPosition(forceHardSnap: Boolean = true) {
             val st = activeState ?: return
             if (st.lyrics.isEmpty()) return
-            val idx = LrcParser.findLineIndex(st.lyrics, st.currentPositionMs())
+            val idx = LrcParser.findLineIndex(st.lyrics, effectiveLyricPosMs(st) + 90L)
             val isLargeSeek = currentLineIndex < 0 || abs(idx - currentLineIndex) > 2
             if (idx in lyricYCenters.indices) {
                 currentLineIndex = idx
@@ -970,7 +984,11 @@ class BeatWallService : WallpaperService() {
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
             if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
             val st = activeState
-            if (st != null && st.isPlaying) return true
+            if (st != null && st.isPlaying) {
+                // Burst to 120 Hz while lyrics are actively scrolling; steady playback runs at cool 60 fps!
+                val lyricScrolling = abs(targetY - springY) > 1.5f || abs(springVelocity) > 2.0f
+                return lyricScrolling
+            }
             if (st == null && auraConfig.mode == WallpaperMode.AURA) {
                 // Instant 120 Hz during home-page swipes, charging ripple, or palette shuffle;
                 // cool ~32 fps during calm steady Home/Lock idle (cuts GPU heat by ~4x!).
@@ -1021,6 +1039,12 @@ class BeatWallService : WallpaperService() {
         private fun drawSingleStaticFrame() {
             if (!visible || !surfaceReady || width <= 0 || height <= 0) return
             try {
+                // Snap lockBlend immediately on wake/unlock so music lyrics never flash 1 frame at Lock Screen height
+                val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
+                if (abs(targetLock - lockBlend) > 0.05f) {
+                    lockBlend = targetLock
+                    lockVel = 0f
+                }
                 drawFrame(System.nanoTime())
             } catch (_: Throwable) {
             }
@@ -1152,16 +1176,16 @@ class BeatWallService : WallpaperService() {
 
                 val st = activeState
                 if (st != null && st.lyrics.isNotEmpty() && st.showLyrics && lyricYCenters.isNotEmpty()) {
-                    val newIdx = LrcParser.findLineIndex(st.lyrics, st.currentPositionMs() + 220L)
+                    val newIdx = LrcParser.findLineIndex(st.lyrics, effectiveLyricPosMs(st) + 90L)
                     if (newIdx != currentLineIndex) {
                         currentLineIndex = newIdx
                         targetY = if (newIdx in lyricYCenters.indices) lyricYCenters[newIdx] else 0f
                     }
 
-                    // Critically-damped 120Hz butter-smooth glide (~950ms)
+                    // Critically-damped 120Hz crisp glide (~550ms — stays locked to the vocal beat)
                     val diff = targetY - springY
                     if (abs(diff) > 0.20f || abs(springVelocity) > 0.4f) {
-                        val omega = 3.6f
+                        val omega = 5.4f
                         val accel = omega * omega * diff - 2f * omega * springVelocity
                         springVelocity += accel * dtSec
                         springY += springVelocity * dtSec
@@ -1177,7 +1201,11 @@ class BeatWallService : WallpaperService() {
                 // - Calm Living Biomes idle: ~20 fps (50 ms) — cuts vector landscape CPU/GPU battery draw by ~40%
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
                 // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
-                val idleGapMs = if (activeState == null && auraConfig.mode == WallpaperMode.BIOMES) 50L else 41L
+                val idleGapMs = when {
+                    activeState?.isPlaying == true -> 16L // Cool ~60 fps for steady music playback (bursts to 120Hz on scroll)
+                    activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
+                    else -> 41L
+                }
                 val minFrameGapNanos = idleGapMs * 1_000_000L
                 if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGapNanos) {
                     lastDrawNanos = frameTimeNanos
@@ -2398,8 +2426,8 @@ class BeatWallService : WallpaperService() {
             val maxIdx = minOf(layouts.lastIndex, state.lyrics.lastIndex, yCenters.lastIndex)
             if (maxIdx < 0) return
 
-            val posMs = state.currentPositionMs()
-            val approxIdx = LrcParser.findLineIndex(state.lyrics, posMs).coerceIn(0, maxIdx)
+            val posMs = effectiveLyricPosMs(state)
+            val approxIdx = LrcParser.findLineIndex(state.lyrics, posMs + 90L).coerceIn(0, maxIdx)
             // Anchor the 9-line (-4..+4) window to visual scrollY so outer lines never pop in/out on timestamp ticks
             var visualCenterIdx = approxIdx
             var bestDist = Float.MAX_VALUE
@@ -2515,7 +2543,8 @@ class BeatWallService : WallpaperService() {
                 } else {
                     val lineStart = state.lyrics[i].timeMs
                     val nextStart = if (i + 1 < state.lyrics.size) state.lyrics[i + 1].timeMs else lineStart + 3500L
-                    val lineDur = (nextStart - lineStart).coerceIn(700L, 12000L)
+                    val maxVocalMs = (state.lyrics[i].text.length * 95L).coerceIn(1800L, 6500L)
+                    val lineDur = minOf(nextStart - lineStart, maxVocalMs).coerceAtLeast(700L)
                     val totalSweepFrac = when {
                         i < approxIdx -> 1.0f
                         i == approxIdx -> ((posMs - lineStart).toFloat() / (lineDur * 0.96f)).coerceIn(0.0f, 1.0f)

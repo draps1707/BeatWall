@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -112,13 +113,17 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private var lyricsJob: Job? = null
     private var artJob: Job? = null
     private var currentTrackKey: String? = null
+    private var lyricsFetchedDurationMs: Long = -1L
+    private var currentRawTitle: String = ""
+    private var currentRawArtist: String = ""
+    private var currentRawAlbum: String = ""
     private var artLoadedForTrackKey: String? = null
     private var pendingYouTubeArt: Pair<String, ProcessedArt>? = null
     private var currentArtSignature: String? = null
     private var currentState: ActiveTrackState? = null
     private var sessionsRegistered = false
 
-    private fun resyncPositionFromController() {
+    private fun resyncPositionFromController(onlyIfDrifted: Boolean = false) {
         val ctrl = activeController ?: return
         val pb = ctrl.playbackState ?: return
         val existing = currentState ?: return
@@ -127,8 +132,18 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         val freshPos = pb.position.coerceAtLeast(0L)
         val freshElapsed = pb.lastPositionUpdateTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         val freshSpeed = pb.playbackSpeed.takeIf { it > 0f } ?: 1.0f
+        val freshPlaying = stateCode == PlaybackState.STATE_PLAYING
+        if (onlyIfDrifted && freshPlaying == existing.isPlaying) {
+            val now = SystemClock.elapsedRealtime()
+            val prevEst = existing.currentPositionMs(now)
+            val newEst = if (!freshPlaying) freshPos else {
+                val d = (now - freshElapsed).coerceAtLeast(0L)
+                (freshPos + (d * freshSpeed).toLong()).coerceAtLeast(0L)
+            }
+            if (abs(newEst - prevEst) < 80L) return
+        }
         val updated = existing.copy(
-            isPlaying = stateCode == PlaybackState.STATE_PLAYING,
+            isPlaying = freshPlaying,
             basePositionMs = freshPos,
             lastUpdateElapsedMs = freshElapsed,
             playbackSpeed = freshSpeed
@@ -137,17 +152,64 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         notifyListeners(updated)
     }
 
-    private val quickResyncRunnable = Runnable { resyncPositionFromController() }
-    private val earlyResyncRunnable = Runnable { resyncPositionFromController() }
-    private val settledResyncRunnable = Runnable { resyncPositionFromController() }
+    fun resyncNow() {
+        mainHandler.post { resyncPositionFromController(onlyIfDrifted = false) }
+    }
+
+    fun clearLyricsCacheAndRefetch() {
+        scope.launch {
+            withContext(Dispatchers.IO) { lrcClient.clearCache() }
+            val tk = currentTrackKey ?: return@launch
+            val cur = currentState?.takeIf { it.trackKey == tk && !it.isNotebookLm } ?: return@launch
+            val title = currentRawTitle.ifBlank { cur.title }
+            val artist = currentRawArtist.ifBlank { cur.artist }
+            val album = currentRawAlbum
+            val dur = cur.durationMs
+            lyricsJob?.cancel()
+            lyricsFetchedDurationMs = dur
+            lyricsJob = scope.launch {
+                val lyrics = lrcClient.fetchSyncedLyrics(title, artist, dur, album)
+                if (tk != currentTrackKey) return@launch
+                val latest = currentState?.takeIf { it.trackKey == tk } ?: return@launch
+                val livePb = activeController?.playbackState
+                currentState = latest.copy(
+                    lyrics = lyrics,
+                    showLyrics = lyrics.isNotEmpty(),
+                    isFetchingLyrics = false,
+                    basePositionMs = (livePb?.position ?: latest.basePositionMs).coerceAtLeast(0L),
+                    lastUpdateElapsedMs = livePb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: latest.lastUpdateElapsedMs,
+                    playbackSpeed = livePb?.playbackSpeed?.takeIf { it > 0f } ?: latest.playbackSpeed
+                )
+                notifyListeners(currentState)
+            }
+        }
+    }
+
+    private val quickResyncRunnable = Runnable { resyncPositionFromController(onlyIfDrifted = false) }
+    private val earlyResyncRunnable = Runnable { resyncPositionFromController(onlyIfDrifted = false) }
+    private val settledResyncRunnable = Runnable { resyncPositionFromController(onlyIfDrifted = false) }
+    private val periodicResyncRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (currentState?.isPlaying == true && activeController != null) {
+                resyncPositionFromController(onlyIfDrifted = true)
+                mainHandler.postDelayed(this, 8_000L)
+            }
+        }
+    }
 
     private fun scheduleEarlyPositionResync() {
         mainHandler.removeCallbacks(quickResyncRunnable)
         mainHandler.removeCallbacks(earlyResyncRunnable)
         mainHandler.removeCallbacks(settledResyncRunnable)
+        mainHandler.removeCallbacks(periodicResyncRunnable)
         mainHandler.postDelayed(quickResyncRunnable, 600L)
         mainHandler.postDelayed(earlyResyncRunnable, 1800L)
         mainHandler.postDelayed(settledResyncRunnable, 4000L)
+        mainHandler.postDelayed(periodicResyncRunnable, 8_000L)
+    }
+
+    private fun stopPeriodicResync() {
+        mainHandler.removeCallbacks(periodicResyncRunnable)
     }
 
     private val pauseTimeoutRunnable = Runnable {
@@ -282,6 +344,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             mainHandler.removeCallbacks(quickResyncRunnable)
             mainHandler.removeCallbacks(earlyResyncRunnable)
             mainHandler.removeCallbacks(settledResyncRunnable)
+            stopPeriodicResync()
             currentTrackKey = null
             artLoadedForTrackKey = null
             currentArtSignature = null
@@ -304,8 +367,12 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
             if (stateCode == PlaybackState.STATE_BUFFERING) {
                 scheduleEarlyPositionResync()
+            } else {
+                mainHandler.removeCallbacks(periodicResyncRunnable)
+                mainHandler.postDelayed(periodicResyncRunnable, 8_000L)
             }
         } else if (stateCode == PlaybackState.STATE_PAUSED) {
+            stopPeriodicResync()
             if (currentState == null) {
                 // Already in Circadian Idle; never resurrect paused track
                 return
@@ -313,6 +380,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
             mainHandler.postDelayed(pauseTimeoutRunnable, pauseGraceMs)
         } else if (stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_NONE) {
+            stopPeriodicResync()
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
             currentTrackKey = null
             artLoadedForTrackKey = null
@@ -377,6 +445,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         val rawArtist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: ""
+        val rawAlbum = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
         val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
         val pkg = controller.packageName
         val trackKey = "$pkg|$rawArtist|$rawTitle"
@@ -393,15 +462,23 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             val prevDur = currentState?.durationMs ?: 0L
             if (durationMs > 0L && prevDur != durationMs) {
                 currentState = currentState?.copy(durationMs = durationMs)
-                if (prevDur == 0L && currentState?.isNotebookLm != true &&
-                    lyricsJob?.isActive != true && currentState?.lyrics?.isNotEmpty() == true
-                ) {
+                if (lyricsFetchedDurationMs <= 0L && currentState?.isNotebookLm != true) {
                     val tk = trackKey
+                    lyricsJob?.cancel()
+                    lyricsFetchedDurationMs = durationMs
                     lyricsJob = scope.launch {
-                        val reparsed = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, durationMs)
-                        if (tk != currentTrackKey || reparsed.isEmpty()) return@launch
+                        val reparsed = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, durationMs, rawAlbum)
+                        if (tk != currentTrackKey) return@launch
                         val cur = currentState?.takeIf { it.trackKey == tk } ?: return@launch
-                        currentState = cur.copy(lyrics = reparsed, showLyrics = true)
+                        val livePb = activeController?.playbackState
+                        currentState = cur.copy(
+                            lyrics = reparsed,
+                            showLyrics = reparsed.isNotEmpty(),
+                            isFetchingLyrics = false,
+                            basePositionMs = (livePb?.position ?: cur.basePositionMs).coerceAtLeast(0L),
+                            lastUpdateElapsedMs = livePb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: cur.lastUpdateElapsedMs,
+                            playbackSpeed = livePb?.playbackSpeed?.takeIf { it > 0f } ?: cur.playbackSpeed
+                        )
                         notifyListeners(currentState)
                     }
                 }
@@ -418,6 +495,10 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         if (isNewTrack) {
             artLoadedForTrackKey = null
             pendingYouTubeArt = null
+            lyricsFetchedDurationMs = -1L
+            currentRawTitle = rawTitle
+            currentRawArtist = rawArtist
+            currentRawAlbum = rawAlbum
         }
 
         val clean = TitleSanitizer.clean(rawTitle, rawArtist)
@@ -453,8 +534,13 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
             lyricsJob?.cancel()
             if (!isNotebook) {
+            lyricsFetchedDurationMs = durationMs
             lyricsJob = scope.launch {
-                val lyrics = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, durationMs)
+                if (durationMs <= 0L) delay(350L)
+                if (trackKey != currentTrackKey) return@launch
+                val effDur = currentState?.takeIf { it.trackKey == trackKey }?.durationMs?.takeIf { it > 0L } ?: durationMs
+                lyricsFetchedDurationMs = effDur
+                val lyrics = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, effDur, rawAlbum)
                 if (trackKey != currentTrackKey) return@launch
                 if (pkg == youtubePkg && lyrics.isEmpty()) return@launch
 

@@ -642,6 +642,85 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- Lyrics Sync & Cache Card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    app:cardBackgroundColor="#141416"
+                    app:cardCornerRadius="20dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="18dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Lyrics Sync &amp; Cache"
+                            android:textColor="#F5F5F7"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/txtLyricsOffsetValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Timing Offset: 0.0 s (Default)"
+                            android:textColor="#8E8E93"
+                            android:textSize="12sp" />
+
+                        <SeekBar
+                            android:id="@+id/seekLyricsOffset"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:max="40"
+                            android:progress="20" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnResetLyricsOffset"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="8dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Reset (0s)"
+                                android:textAllCaps="false"
+                                android:textColor="#F5F5F7"
+                                android:textSize="12sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnClearLyricsCache"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Clear Lyrics Cache"
+                                android:textAllCaps="false"
+                                android:textColor="#FCA5A5"
+                                android:textSize="12sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
                 <!-- Ambient Weather Card (Photo Ambient Effects) -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
