@@ -323,11 +323,11 @@ object MoodDialMatrix {
 
             val fullQuery = if (useYearFilter) "$seed year:$era" else seed
             val maxOffset = when (preset) {
-                MoodPreset.ODIA_EAST, MoodPreset.SACRED -> 40
-                MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> 70
-                else -> 130
+                MoodPreset.ODIA_EAST, MoodPreset.SACRED -> 25
+                MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> 35
+                else -> 45
             }
-            val offset = if (idx == 0) rng.nextInt(20) else 10 + rng.nextInt(maxOffset)
+            val offset = if (idx == 0) rng.nextInt(12) else 5 + rng.nextInt(maxOffset)
             specs.add(
                 DiscoveryQuerySpec(
                     query = fullQuery,
@@ -363,11 +363,21 @@ object MoodDialMatrix {
         """\b(slowed|reverb|sped\s*up|lofi\s*flip)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val HOLIDAY_REGEX = Regex(
+        """\b(christmas|xmas|jingle\s*bells|santa\s*claus|silent\s*night|feliz\s*navidad|mistletoe)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun isCleanTrack(name: String, durationMs: Long, allowLongPieces: Boolean, allowRemixes: Boolean = false): Boolean {
         if (name.isBlank()) return false
         if (HARD_JUNK_REGEX.containsMatchIn(name)) return false
         if (!allowRemixes && SLOWED_REMIX_REGEX.containsMatchIn(name)) return false
+        if (HOLIDAY_REGEX.containsMatchIn(name)) {
+            val cal = Calendar.getInstance()
+            val isChristmas = cal.get(Calendar.MONTH) == Calendar.DECEMBER &&
+                cal.get(Calendar.DAY_OF_MONTH) in 24..25
+            if (!isChristmas) return false
+        }
         if (durationMs < 85_000L) return false
         val maxDur = if (allowLongPieces) 38L * 60_000L else 12L * 60_000L
         if (durationMs > maxDur) return false

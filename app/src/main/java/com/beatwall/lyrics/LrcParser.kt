@@ -20,8 +20,8 @@ object LrcParser {
     private val OFFSET_TAG_REGEX = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val SYMBOL_ONLY_REGEX = Regex("""^[\s♪♫•·.\-_*~]+$""")
     private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
-    private const val INTRO_GAP_MS = 3500L
-    private const val INTERLUDE_GAP_MS = 10000L
+    private const val INTRO_GAP_MS = 7000L
+    private const val INTERLUDE_GAP_MS = 10500L
 
     private fun parseFracMs(fracStr: String): Long = when (fracStr.length) {
         0 -> 0L
@@ -195,15 +195,11 @@ object LrcParser {
                 val nextReal = parsed.drop(i + 1).firstOrNull { !it.isInterlude }
                 if (nextReal != null) {
                     val span = nextReal.timeMs - curr.timeMs
-                    if (span >= 5500L) {
+                    if (span >= 7000L) {
                         addDiagonalInterludeRows(curr.timeMs, nextReal.timeMs)
-                    } else {
-                        result.add(curr)
                     }
-                } else if (durationMs > 0L && durationMs - curr.timeMs >= 5500L) {
+                } else if (durationMs > 0L && durationMs - curr.timeMs >= 7000L) {
                     addDiagonalInterludeRows(curr.timeMs, durationMs)
-                } else {
-                    result.add(curr)
                 }
                 continue
             }
@@ -219,7 +215,7 @@ object LrcParser {
 
         if (durationMs > 0L && result.isNotEmpty() && !result.last().isInterlude) {
             val outroStart = result.last().timeMs + 3500L
-            if (durationMs - outroStart >= 5500L) {
+            if (durationMs - outroStart >= 7000L) {
                 addDiagonalInterludeRows(outroStart, durationMs)
             }
         }

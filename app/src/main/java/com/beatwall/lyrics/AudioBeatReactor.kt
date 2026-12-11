@@ -10,22 +10,23 @@ import kotlin.math.hypot
 import kotlin.math.ln
 
 /**
- * BeatWall v20.8 — Lightweight Real-Time Internal Audio Beat Reactor
+ * BeatWall v22.2 — Thermal-Safe Real-Time Internal Audio Beat & Pitch Reactor
  *
- * Reads Android's internal audio output mix via Visualizer(0) (never records microphone!).
- * - Zero background battery drain: only active while screen is awake, wallpaper is visible, and music is playing.
- * - Automatic Alexa / Cast fallback: if Visualizer sees silence for >1.6s while playing (e.g., Spotify Connect on Alexa)
- *   or if permission isn't granted, [liveMix] glides smoothly from 1.0 -> 0.0 into organic motion, and snaps smoothly
- *   back to 1.0 the instant local audio (phone speaker, earphones, Bluetooth headphones) resumes.
- * - v20.8: Adds [chorusIntensity] (smooth chorus/drop energy detector) and [beatHit] (snappy drum/tabla transient pulse).
+ * - Uses Visualizer(0) with SCALING_MODE_NORMALIZED + 512-bin FFT so low/medium volume
+ *   on speakers and Galaxy Buds stays vivid and punchy.
+ * - 5-second attach backoff eliminates audioserver IPC storms if Visualizer is unavailable.
+ * - Extracts live dominant melodic pitch -> Indian Swara index (0..11) + octave + Western staff height.
  */
 class AudioBeatReactor(private val appContext: Context) {
 
     private var visualizer: Visualizer? = null
     private var attached = false
-    private val fftBuf = ByteArray(256)
-    private val waveBuf = ByteArray(256)
-    private var rollingPeak = 28f
+    private var lastAttachFailMs = 0L
+    private var fftBuf = ByteArray(512)
+    private var waveBuf = ByteArray(512)
+    private var captureSize = 512
+    private var sampleRateHz = 44100f
+    private var rollingPeak = 24f
 
     @Volatile private var targetBass = 0f
     @Volatile private var targetMid = 0f
@@ -43,19 +44,31 @@ class AudioBeatReactor(private val appContext: Context) {
         private set
     val bins24 = FloatArray(24)
 
-    /** 0..1 smooth chorus/drop bloom detector (high during loud choruses/drops, low during intimate verses). */
+    /** 0..1 smooth chorus/drop bloom detector. */
     var chorusIntensity = 0f
         private set
 
-    /** 0..1 crisp drum / tabla hit transient (peaks sharply on kick/tabla strikes, decays over ~170ms). */
+    /** 0..1 crisp drum / tabla / kick transient. */
     var beatHit = 0f
         private set
 
+    /** Live melodic pitch outputs for Swaralipi & Western 5-Line Staff (0..1 normalized, 0..11 chromatic swara). */
+    var dominantPitchNorm = 0.45f
+        private set
+    var dominantSwaraIndex = 0
+        private set
+    var dominantOctave = 1 // 0 = mandra (low), 1 = madhya (mid), 2 = taar (high)
+        private set
+    var noteOnset = 0f
+        private set
+
+    private var lastPitchSwara = -1
+    private var prevMidForOnset = 0f
     private var baselineOverall = 0.22f
     private var baselineBass = 0.18f
     private var prevSampleBass = 0f
 
-    /** 1.0 when real local audio is flowing (phone / earphones / Bluetooth), 0.0 when casting to Alexa or no permission. */
+    /** 1.0 when real local audio is flowing, 0.0 when casting to Alexa or no permission. */
     var liveMix = 0f
         private set
 
@@ -70,21 +83,33 @@ class AudioBeatReactor(private val appContext: Context) {
     }
 
     fun setActive(shouldRun: Boolean) {
-        if (!shouldRun || !hasAudioPermission()) {
-            release()
+        if (!shouldRun) {
+            if (attached || visualizer != null) release()
             return
         }
         if (attached && visualizer != null) return
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastAttachFailMs < ATTACH_RETRY_BACKOFF_MS) return
+        if (!hasAudioPermission()) {
+            lastAttachFailMs = nowMs
+            return
+        }
         try {
             val v = Visualizer(0)
             val range = Visualizer.getCaptureSizeRange()
-            val desiredSize = 256.coerceIn(range[0], range[1])
+            val desiredSize = 512.coerceIn(range[0], range[1])
             v.captureSize = desiredSize
-            v.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
+            v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             v.enabled = true
+            captureSize = desiredSize
+            if (fftBuf.size != desiredSize) fftBuf = ByteArray(desiredSize)
+            if (waveBuf.size != desiredSize) waveBuf = ByteArray(desiredSize)
+            val sr = try { v.samplingRate } catch (_: Throwable) { 44100_000 }
+            sampleRateHz = if (sr > 100_000) (sr / 1000f) else sr.toFloat().coerceIn(8000f, 96000f)
             visualizer = v
             attached = true
         } catch (_: Throwable) {
+            lastAttachFailMs = nowMs
             release()
         }
     }
@@ -109,7 +134,7 @@ class AudioBeatReactor(private val appContext: Context) {
         val nowMs = SystemClock.elapsedRealtime()
 
         if (isPlaying && attached && visualizer != null) {
-            if (nowMs - lastSampleAtMs >= 30L) {
+            if (nowMs - lastSampleAtMs >= 32L) {
                 lastSampleAtMs = nowMs
                 sampleFftLocked(nowMs)
             }
@@ -121,14 +146,14 @@ class AudioBeatReactor(private val appContext: Context) {
             for (i in targetBins24.indices) targetBins24[i] = 0f
         }
 
-        val audioAlive = isPlaying && attached && (nowMs - lastNonZeroAudioMs) < 1600L
+        val audioAlive = isPlaying && attached && (nowMs - lastNonZeroAudioMs) < 1800L
         val targetLive = if (audioAlive) 1f else 0f
         val liveRate = if (targetLive > liveMix) 5.5f else 1.8f
         liveMix += (targetLive - liveMix) * (1f - kotlin.math.exp(-dt * liveRate))
         if (liveMix < 0.005f && targetLive == 0f) liveMix = 0f
 
         fun smoothBand(cur: Float, tgt: Float): Float {
-            val rate = if (tgt > cur) 14f else 6.5f
+            val rate = if (tgt > cur) 16f else 6.8f
             return cur + (tgt - cur) * (1f - kotlin.math.exp(-dt * rate))
         }
 
@@ -137,24 +162,24 @@ class AudioBeatReactor(private val appContext: Context) {
         treble = smoothBand(treble, targetTreble)
         overall = smoothBand(overall, targetOverall)
 
-        // Adaptive baselines (~3.0s for chorus detection, ~0.65s for kick/dhol/tabla transient detection)
         baselineOverall += (overall - baselineOverall) * (1f - kotlin.math.exp(-dt * 0.35f))
         baselineBass += (bass - baselineBass) * (1f - kotlin.math.exp(-dt * 1.6f))
 
-        // Chorus / drop bloom: rises clearly when loudness surges above the song's rolling average
         val deltaLoud = (overall - baselineOverall).coerceAtLeast(0f)
-        val targetChorus = ((deltaLoud * 5.2f) + ((overall - 0.35f).coerceAtLeast(0f) * 1.65f)).coerceIn(0f, 1f)
-        val chorusRate = if (targetChorus > chorusIntensity) 3.2f else 1.1f
+        val targetChorus = ((deltaLoud * 5.2f) + ((overall - 0.32f).coerceAtLeast(0f) * 1.75f)).coerceIn(0f, 1f)
+        val chorusRate = if (targetChorus > chorusIntensity) 3.4f else 1.15f
         chorusIntensity += (targetChorus - chorusIntensity) * (1f - kotlin.math.exp(-dt * chorusRate))
 
-        // Crisp drum / dhol / tabla kick transient detector
-        val bassJump = ((bass - baselineBass - 0.025f).coerceAtLeast(0f) * 5.2f)
+        val bassJump = ((bass - baselineBass - 0.020f).coerceAtLeast(0f) * 5.6f)
         if (bassJump > beatHit) {
             beatHit = bassJump.coerceIn(0f, 1f)
         } else {
-            beatHit *= kotlin.math.exp(-dt * 6.8f)
+            beatHit *= kotlin.math.exp(-dt * 6.5f)
             if (beatHit < 0.01f) beatHit = 0f
         }
+
+        noteOnset *= kotlin.math.exp(-dt * 5.5f)
+        if (noteOnset < 0.01f) noteOnset = 0f
 
         val binBlendUp = 1f - kotlin.math.exp(-dt * 24f)
         val binBlendDown = 1f - kotlin.math.exp(-dt * 9.5f)
@@ -171,7 +196,6 @@ class AudioBeatReactor(private val appContext: Context) {
             val status = v.getFft(fftBuf)
             if (status != Visualizer.SUCCESS) return
 
-            // Backup waveform RMS check so low-volume earphones & Bluetooth codecs stay responsive
             var wavePeak = 0f
             if (v.getWaveForm(waveBuf) == Visualizer.SUCCESS) {
                 var sumSq = 0f
@@ -185,24 +209,52 @@ class AudioBeatReactor(private val appContext: Context) {
             val maxPairs = (fftBuf.size / 2).coerceAtLeast(32)
             var framePeak = 0f
             var rawEnergy = 0f
-            for (k in 1 until minOf(maxPairs, 64)) {
+            val hzPerBin = sampleRateHz / captureSize.toFloat().coerceAtLeast(128f)
+            val melLoBin = (110f / hzPerBin).toInt().coerceIn(2, maxPairs - 4)
+            val melHiBin = (1760f / hzPerBin).toInt().coerceIn(melLoBin + 2, maxPairs - 2)
+            var bestMelBin = melLoBin
+            var bestMelMag = 0f
+
+            for (k in 1 until minOf(maxPairs, 128)) {
                 val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
                 rawEnergy += mag
                 if (mag > framePeak) framePeak = mag
+                if (k in melLoBin..melHiBin && mag > bestMelMag) {
+                    bestMelMag = mag
+                    bestMelBin = k
+                }
             }
 
-            if (rawEnergy > 2.5f || wavePeak > 0.015f) {
+            if (rawEnergy > 1.8f || wavePeak > 0.012f) {
                 lastNonZeroAudioMs = nowMs
             }
 
-            // Automatic 4-second rolling gain calibration: works cleanly at 25% night earphone volume OR 80% speaker!
-            val peakTarget = framePeak.coerceIn(6f, 120f)
+            // Dominant melodic pitch -> Swara (0..11) + octave (0..2) + normalized staff height (0..1)
+            if (bestMelMag > 3.5f) {
+                val freq = (bestMelBin * hzPerBin).coerceIn(110f, 1760f)
+                val norm = ((ln(freq / 110f) / ln(16f))).coerceIn(0f, 1f)
+                dominantPitchNorm += (norm - dominantPitchNorm) * 0.45f
+                val semitonesFromC4 = (12.0 * ln(freq / 261.63) / ln(2.0)).toInt()
+                val swara = ((semitonesFromC4 % 12) + 12) % 12
+                dominantOctave = when {
+                    freq < 240f -> 0
+                    freq > 540f -> 2
+                    else -> 1
+                }
+                if (swara != lastPitchSwara) {
+                    dominantSwaraIndex = swara
+                    lastPitchSwara = swara
+                    noteOnset = maxOf(noteOnset, 0.85f)
+                }
+            }
+
+            val peakTarget = framePeak.coerceIn(5f, 120f)
             rollingPeak = if (peakTarget > rollingPeak) {
                 rollingPeak + (peakTarget - rollingPeak) * 0.25f
             } else {
                 rollingPeak + (peakTarget - rollingPeak) * 0.025f
             }
-            val refGain = rollingPeak.coerceAtLeast(7f)
+            val refGain = rollingPeak.coerceAtLeast(6f)
 
             var bSum = 0f
             var bCnt = 0
@@ -211,26 +263,35 @@ class AudioBeatReactor(private val appContext: Context) {
             var tSum = 0f
             var tCnt = 0
 
-            for (k in 1 until minOf(maxPairs, 96)) {
+            val bassHi = (220f / hzPerBin).toInt().coerceIn(3, 12)
+            val midHi = (2000f / hzPerBin).toInt().coerceIn(bassHi + 4, 48)
+            val trebHi = minOf(maxPairs, 120)
+
+            for (k in 1 until trebHi) {
                 val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
                 val norm = (mag / refGain).coerceIn(0f, 1.25f)
-                val punch = (norm * norm * 1.12f).coerceIn(0f, 1f)
+                val punch = (norm * norm * 1.15f).coerceIn(0f, 1f)
                 when {
-                    k in 1..4 -> { bSum += punch; bCnt++ }
-                    k in 5..24 -> { mSum += punch; mCnt++ }
+                    k <= bassHi -> { bSum += punch; bCnt++ }
+                    k <= midHi -> { mSum += punch; mCnt++ }
                     else -> { tSum += punch; tCnt++ }
                 }
             }
 
             val bVal = maxOf(
                 if (bCnt > 0) (bSum / bCnt).coerceIn(0f, 1f) else 0f,
-                (wavePeak * 1.35f).coerceIn(0f, 0.85f)
+                (wavePeak * 1.40f).coerceIn(0f, 0.88f)
             )
             val mVal = if (mCnt > 0) (mSum / mCnt).coerceIn(0f, 1f) else 0f
             val tVal = if (tCnt > 0) (tSum / tCnt).coerceIn(0f, 1f) else 0f
-            val fastKick = ((bVal - prevSampleBass - 0.045f).coerceAtLeast(0f) * 4.8f).coerceIn(0f, 1f)
+
+            val fastKick = ((bVal - prevSampleBass - 0.040f).coerceAtLeast(0f) * 5.2f).coerceIn(0f, 1f)
             if (fastKick > beatHit) beatHit = fastKick
             prevSampleBass = bVal
+
+            val midJump = ((mVal - prevMidForOnset - 0.055f).coerceAtLeast(0f) * 4.5f).coerceIn(0f, 1f)
+            if (midJump > noteOnset) noteOnset = midJump
+            prevMidForOnset = mVal
 
             targetBass = bVal
             targetMid = mVal
@@ -239,19 +300,24 @@ class AudioBeatReactor(private val appContext: Context) {
 
             for (i in 0 until 12) {
                 val kStart = (1 + (i * i) / 2).coerceIn(1, maxPairs - 2)
-                val kEnd = (kStart + 1 + i / 3).coerceIn(kStart + 1, maxPairs - 1)
+                val kEnd = (kStart + 1 + i / 2).coerceIn(kStart + 1, maxPairs - 1)
                 var peak = 0f
                 for (k in kStart until kEnd) {
                     val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
                     val norm = (mag / refGain).coerceIn(0f, 1.25f)
-                    val shaped = (norm * norm * 1.15f).coerceIn(0f, 1f)
+                    val shaped = (norm * norm * 1.18f).coerceIn(0f, 1f)
                     if (shaped > peak) peak = shaped
                 }
                 targetBins24[11 - i] = peak
                 targetBins24[12 + i] = peak
             }
         } catch (_: Throwable) {
+            lastAttachFailMs = nowMs
             release()
         }
+    }
+
+    companion object {
+        private const val ATTACH_RETRY_BACKOFF_MS = 5_000L
     }
 }

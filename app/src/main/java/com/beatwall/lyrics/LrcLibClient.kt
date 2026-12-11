@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -48,7 +49,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v4 cache key auto-upgrades cached line-only songs to the parallel Word-by-Word racing engine
-        val cacheKey = sha256("v4|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v5|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -73,24 +74,32 @@ class LrcLibClient(context: Context) {
 
         val strippedTitle = clean.title.replace(anyParensRegex, "").trim()
         val searchTitle = strippedTitle.ifEmpty { clean.title }
+        // Preserve remix/acoustic/live tags when querying word-sync APIs so remixes don't get the shorter original!
+        val versionedTitle = if (clean.versionTag.isNotEmpty()) clean.title else searchTitle
         val primaryArtist = clean.allArtists.firstOrNull().orEmpty().ifEmpty { clean.artist }
         val netReachable = AtomicBoolean(false)
 
-        // Parallel Racing Engine (v21.5):
-        // Launch LyricsPlus (Apple Music + Musixmatch-word + Spotify), Unison (TTML),
-        // NetEase Native YRC, and LRCLIB simultaneously so niche regional tracks pay zero extra wait.
+        // Fast 3-Second Parallel Racing Engine (v22.2)
         var syncedLrc: String? = coroutineScope {
             val lyricsPlusDeferred = async(Dispatchers.IO) {
-                queryLyricsPlusApi(searchTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                withTimeoutOrNull(2600L) {
+                    queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                }
             }
             val unisonDeferred = async(Dispatchers.IO) {
-                queryUnisonWordSync(searchTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                withTimeoutOrNull(2400L) {
+                    queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                }
             }
             val netEaseYrcDeferred = async(Dispatchers.IO) {
-                queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+                withTimeoutOrNull(2400L) {
+                    queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+                }
             }
             val lrclibDeferred = async(Dispatchers.IO) {
-                queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                withTimeoutOrNull(2800L) {
+                    queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                }
             }
 
             val lpRes = lyricsPlusDeferred.await()
@@ -172,7 +181,7 @@ class LrcLibClient(context: Context) {
         }
         // Try each credited artist individually (handles Spotify Bollywood "Composer, Singer" ordering)
         if (res.isNullOrBlank() && clean.allArtists.isNotEmpty()) {
-            for (artistCand in clean.allArtists.take(3)) {
+            for (artistCand in clean.allArtists.take(2)) {
                 if (artistCand.equals(clean.artist, ignoreCase = true)) continue
                 res = queryGetEndpoint(searchTitle, artistCand, "", durationSec, clean, netReachable)
                 if (!res.isNullOrBlank()) break
@@ -196,6 +205,8 @@ class LrcLibClient(context: Context) {
         val realLines = parsed.filter { !it.isInterlude }
         if (realLines.size < 3) return false
         if (durationMs > 15_000L && realLines.last().timeMs > durationMs + 18_000L) return false
+        // Reject original 2:30 lyrics accidentally matched to a 5:18 remix/extended cut
+        if (durationMs >= 120_000L && realLines.last().timeMs < (durationMs * 45L) / 100L) return false
         return true
     }
 
@@ -550,17 +561,17 @@ class LrcLibClient(context: Context) {
         }
     }
 
-    private fun httpGet(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 3500): String? {
+    private fun httpGet(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): String? {
         val (code, body) = httpGetWithCode(url, netReachable, timeoutMs)
         return if (code == 200) body else null
     }
 
-    private fun httpGetWithCode(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 3500): Pair<Int, String?> {
+    private fun httpGetWithCode(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): Pair<Int, String?> {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "BeatWall/21.5.0 (https://github.com/beatwall)")
+            setRequestProperty("User-Agent", "BeatWall/22.2.0 (https://github.com/beatwall)")
         }
         return try {
             val code = conn.responseCode

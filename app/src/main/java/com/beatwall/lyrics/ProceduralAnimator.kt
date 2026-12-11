@@ -62,15 +62,20 @@ class ProceduralAnimator {
         primary: Int,
         secondary: Int,
         regime: Int,
-        masterAlpha: Int
+        masterAlpha: Int,
+        bass: Float = 0f,
+        mid: Float = 0f,
+        beatHit: Float = 0f
     ) {
         if (masterAlpha <= 2 || width <= 0 || height <= 0) return
         val t = phaseRad
+        val beatScale = 1.0f + bass * 0.24f + beatHit * 0.18f
+        val midBoost = 1.0f + mid * 0.16f
 
         when (regime.coerceIn(0, 2)) {
-            0 -> drawDeepBreathingHalo(canvas, width, height, t, primary, accent, masterAlpha)
-            1 -> drawAuroraSilkDrift(canvas, width, height, t, accent, primary, secondary, masterAlpha)
-            else -> drawBinaryOrbitalNebula(canvas, width, height, t, accent, primary, secondary, masterAlpha)
+            0 -> drawDeepBreathingHalo(canvas, width, height, t, primary, accent, masterAlpha, beatScale, midBoost)
+            1 -> drawAuroraSilkDrift(canvas, width, height, t, accent, primary, secondary, masterAlpha, beatScale, midBoost)
+            else -> drawBinaryOrbitalNebula(canvas, width, height, t, accent, primary, secondary, masterAlpha, beatScale, midBoost)
         }
         paint.shader = null
     }
@@ -83,9 +88,11 @@ class ProceduralAnimator {
         t: Double,
         primary: Int,
         accent: Int,
-        alpha: Int
+        alpha: Int,
+        beatScale: Float,
+        midBoost: Float
     ) {
-        val breath = 1.0f + 0.12f * sin(t * 1.15 + theta0).toFloat()
+        val breath = (1.0f + 0.12f * sin(t * 1.15 + theta0).toFloat()) * beatScale
         val cx = w * 0.50f + sin(t * 0.85 + phi0).toFloat() * (w * 0.14f)
         val cy = h * 0.48f + cos(t * 0.85 * 1.4142 + theta0).toFloat() * (h * 0.10f)
         val ax = w * 0.50f - sin(t * 0.72 * 1.6180 + theta0).toFloat() * (w * 0.16f)
@@ -94,7 +101,7 @@ class ProceduralAnimator {
         val a1 = (alpha * 0.40f).toInt().coerceIn(0, 255)
         val a2 = (alpha * 0.28f).toInt().coerceIn(0, 255)
         drawCachedGlow(canvas, 0, cx, cy, w * 0.52f * breath, h * 0.34f * breath, (primary and 0x00FFFFFF) or (a1 shl 24))
-        drawCachedGlow(canvas, 1, ax, ay, w * 0.42f, h * 0.28f, (accent and 0x00FFFFFF) or (a2 shl 24))
+        drawCachedGlow(canvas, 1, ax, ay, w * 0.42f * midBoost, h * 0.28f * midBoost, (accent and 0x00FFFFFF) or (a2 shl 24))
     }
 
     // Regime 1: Warm / Acoustic — 3 drifting silk aurora bands
@@ -106,7 +113,9 @@ class ProceduralAnimator {
         accent: Int,
         primary: Int,
         secondary: Int,
-        alpha: Int
+        alpha: Int,
+        beatScale: Float,
+        midBoost: Float
     ) {
         val cx1 = w * 0.48f + sin(t * 1.05 + theta0).toFloat() * (w * 0.26f)
         val cy1 = h * 0.40f + cos(t * 1.05 * 1.4142 + phi0).toFloat() * (h * 0.12f)
@@ -118,9 +127,9 @@ class ProceduralAnimator {
         val a1 = (alpha * 0.44f).toInt().coerceIn(0, 255)
         val a2 = (alpha * 0.38f).toInt().coerceIn(0, 255)
         val a3 = (alpha * 0.28f).toInt().coerceIn(0, 255)
-        drawCachedGlow(canvas, 0, cx1, cy1, w * 0.58f, h * 0.24f, (primary and 0x00FFFFFF) or (a1 shl 24))
-        drawCachedGlow(canvas, 1, cx2, cy2, w * 0.50f, h * 0.22f, (accent and 0x00FFFFFF) or (a2 shl 24))
-        drawCachedGlow(canvas, 2, cx3, cy3, w * 0.44f, h * 0.20f, (secondary and 0x00FFFFFF) or (a3 shl 24))
+        drawCachedGlow(canvas, 0, cx1, cy1, w * 0.58f * beatScale, h * 0.24f * beatScale, (primary and 0x00FFFFFF) or (a1 shl 24))
+        drawCachedGlow(canvas, 1, cx2, cy2, w * 0.50f * midBoost, h * 0.22f * midBoost, (accent and 0x00FFFFFF) or (a2 shl 24))
+        drawCachedGlow(canvas, 2, cx3, cy3, w * 0.44f * beatScale, h * 0.20f * beatScale, (secondary and 0x00FFFFFF) or (a3 shl 24))
     }
 
     // Regime 2: Vibrant / Cool — 3 luminous quasi-periodic 1 : sqrt(2) : phi orbiting pools
@@ -132,7 +141,9 @@ class ProceduralAnimator {
         accent: Int,
         primary: Int,
         secondary: Int,
-        alpha: Int
+        alpha: Int,
+        beatScale: Float,
+        midBoost: Float
     ) {
         // Primary center follows irrational 1 : 1.618 : 1.414 Lissajous drift
         val px = w * 0.50f +
@@ -151,12 +162,12 @@ class ProceduralAnimator {
         val sx = w * 0.50f + cos(orbitAng2).toFloat() * (w * 0.24f)
         val sy = h * 0.52f + sin(orbitAng2).toFloat() * (h * 0.18f)
 
-        val breath = 1.0f + 0.11f * sin(t * 1.45 * 1.6180).toFloat()
+        val breath = (1.0f + 0.11f * sin(t * 1.45 * 1.6180).toFloat()) * beatScale
         val a1 = (alpha * 0.48f).toInt().coerceIn(0, 255)
         val a2 = (alpha * 0.42f).toInt().coerceIn(0, 255)
         val a3 = (alpha * 0.30f).toInt().coerceIn(0, 255)
         drawCachedGlow(canvas, 0, px, py, w * 0.48f * breath, h * 0.30f * breath, (primary and 0x00FFFFFF) or (a1 shl 24))
-        drawCachedGlow(canvas, 1, ax, ay, w * 0.40f, h * 0.26f, (accent and 0x00FFFFFF) or (a2 shl 24))
+        drawCachedGlow(canvas, 1, ax, ay, w * 0.40f * midBoost, h * 0.26f * midBoost, (accent and 0x00FFFFFF) or (a2 shl 24))
         drawCachedGlow(canvas, 2, sx, sy, w * 0.44f, h * 0.28f, (secondary and 0x00FFFFFF) or (a3 shl 24))
     }
 

@@ -385,9 +385,65 @@ class BeatWallService : WallpaperService() {
         // When the scene is in its low-motion mode, avoid waking the render loop
         // on every display vsync. A delayed main-thread callback re-enters the
         // Choreographer at roughly 30 fps; high-motion/music scenes remain vsync-driven.
+        private var cachedHourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        private var lastHourCheckMs = 0L
+        private var cachedKeyguardLocked = keyguardManager.isKeyguardLocked
+        private var cachedInteractive = powerManager.isInteractive
+        private var lastSysStateCheckMs = 0L
+        private var lastReactorWanted = false
+        private var pauseMeltWakeScheduled = false
+        private val pauseMeltWakeRunnable = Runnable {
+            pauseMeltWakeScheduled = false
+            if (visible && surfaceReady) updateLoopState()
+        }
+
+        private fun refreshSystemStatesIfNeeded(force: Boolean = false) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (force || nowMs - lastSysStateCheckMs >= 250L) {
+                lastSysStateCheckMs = nowMs
+                cachedKeyguardLocked = keyguardManager.isKeyguardLocked
+                cachedInteractive = powerManager.isInteractive
+            }
+            if (force || nowMs - lastHourCheckMs >= 30_000L) {
+                lastHourCheckMs = nowMs
+                cachedHourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            }
+        }
+
+        // Zero-allocation live pitch notation ring buffer (Swaralipi + Western 5-Line Staff)
+        private val notationSlotCount = 14
+        private val noteSlotX = FloatArray(14) { -1f }
+        private val noteSlotPitch = FloatArray(14) { 0.5f }
+        private val noteSlotSwara = IntArray(14)
+        private val noteSlotOctave = IntArray(14) { 1 }
+        private val noteSlotKind = IntArray(14)
+        private var noteSpawnTimer = 0f
+        private var noteNextSlot = 0
+        private var stringPluckAmp = 0f
+        private var tablaRippleRadius = 0f
+        private var tablaRippleAlpha = 0f
+        private val swaraDevanagari = arrayOf("सा", "रे\u0952", "रे", "ग\u0952", "ग", "म", "म\u0951", "प", "ध\u0952", "ध", "नि\u0952", "नि")
+        private val swaraRoman = arrayOf("Sa", "re", "Re", "ga", "Ga", "Ma", "ma", "Pa", "dha", "Dha", "ni", "Ni")
+        private val swaraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        private val heroTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        private val heroArtistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        private val clefPath = Path()
+
         private val lowRateFrameRunnable = Runnable {
             lowRateCallbackPending = false
-            if (frameScheduled && visible && surfaceReady && powerManager.isInteractive) {
+            refreshSystemStatesIfNeeded(true)
+            if (frameScheduled && visible && surfaceReady && cachedInteractive) {
                 choreographer.postFrameCallback(this)
             } else {
                 frameScheduled = false
@@ -1002,31 +1058,40 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun needsAnimation(): Boolean {
-            if (!visible || !surfaceReady || !powerManager.isInteractive) return false
+            refreshSystemStatesIfNeeded()
+            if (!visible || !surfaceReady || !cachedInteractive) return false
             // Pillar 1 (One UI 9 Butter): Yield GPU immediately whenever One UI zooms or blurs
-            // (app open, app close, Notification Centre, App Drawer) so SurfaceFlinger runs at locked 120 fps!
             if (wallpaperZoom > 0.01f && !isCrossfading) return false
             val isAuraIdle = activeState == null && auraConfig.mode == WallpaperMode.AURA
-            val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
+            val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (isCrossfading) return true
             if (deviceSense.hasActivePulse()) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
-            if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
             if (isLowBattery) return false
             val st = activeState
             if (st != null && !st.isPlaying) {
-                // Keep animating briefly while Pause Melt smoothly fades back into the wallpaper
+                if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
                 if (st.isGracefullyPaused() && pauseMeltAlpha > 0.01f) return true
-                if (!st.isGracefullyPaused() && st.pausedSinceMs > 0L) return true
+                // True 0-FPS pause sleep: wake once when pause grace window expires instead of spinning GPU
+                if (!st.isGracefullyPaused() && st.pausedSinceMs > 0L) {
+                    if (!pauseMeltWakeScheduled) {
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - st.pausedSinceMs
+                        val waitMs = (12_000L - elapsed).coerceIn(500L, 12_000L)
+                        pauseMeltWakeScheduled = true
+                        renderHandler.removeCallbacks(pauseMeltWakeRunnable)
+                        renderHandler.postDelayed(pauseMeltWakeRunnable, waitMs)
+                    }
+                    return false
+                }
                 return false
             }
+            if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
             if (deviceSense.isZenDnd && st == null) return false
-            // 0-FPS idle on calm midday / OFF; cool ~28 fps when a live Photo Ambient Weather effect is active!
             if (isAuraIdle) {
-                val isLockNow = keyguardManager.isKeyguardLocked
+                val isLockNow = cachedKeyguardLocked
                 return auraEngine.isWeatherActive(cachedWeather, getSkySnapshot(isLockNow), isLockNow)
             }
             return true
@@ -1035,15 +1100,15 @@ class BeatWallService : WallpaperService() {
         private fun isHighRateNeeded(): Boolean {
             if (isLowBattery || deviceSense.isHot) return false
             if (isCrossfading || deviceSense.hasActivePulse()) return true
-            val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
+            val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
-            if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
             val st = activeState
             if (st != null && st.isPlaying) {
-                // Burst to 120 Hz while lyrics are actively scrolling; steady playback runs at cool 60 fps!
-                val lyricScrolling = abs(targetY - springY) > 1.5f || abs(springVelocity) > 2.0f
+                // True 60-FPS cool steady playback; burst to 120 Hz ONLY during active lyric scroll glide!
+                val lyricScrolling = st.lyrics.isNotEmpty() && st.showLyrics &&
+                    (abs(targetY - springY) > 1.5f || abs(springVelocity) > 2.0f)
                 return lyricScrolling
             }
             if (st == null && auraConfig.mode == WallpaperMode.AURA) {
@@ -1116,11 +1181,18 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun stopLoop() {
-            beatReactor.setActive(false)
+            if (lastReactorWanted) {
+                lastReactorWanted = false
+                beatReactor.setActive(false)
+            }
             frameScheduled = false
             lowRateCallbackPending = false
             choreographer.removeFrameCallback(this)
             renderHandler.removeCallbacks(lowRateFrameRunnable)
+            if (pauseMeltWakeScheduled) {
+                pauseMeltWakeScheduled = false
+                renderHandler.removeCallbacks(pauseMeltWakeRunnable)
+            }
         }
 
         private fun setSurfaceFrameRate(hz: Float) {
@@ -1140,7 +1212,8 @@ class BeatWallService : WallpaperService() {
 
         override fun doFrame(frameTimeNanos: Long) {
             frameScheduled = false
-            if (!visible || !surfaceReady || !powerManager.isInteractive) {
+            refreshSystemStatesIfNeeded()
+            if (!visible || !surfaceReady || !cachedInteractive) {
                 return
             }
 
@@ -1176,7 +1249,7 @@ class BeatWallService : WallpaperService() {
                     lyricsAlphaVel = 0f
                 }
 
-                val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
+                val targetLock = if (cachedKeyguardLocked) 1f else 0f
                 val lockDiff = targetLock - lockBlend
                 if (abs(lockDiff) > 0.003f || abs(lockVel) > 0.01f) {
                     val wK = 5.5f
@@ -1232,8 +1305,13 @@ class BeatWallService : WallpaperService() {
                 if (abs(pauseMeltAlpha - targetPauseMelt) < 0.005f) pauseMeltAlpha = targetPauseMelt
 
                 val musicPlayingNow = stNow != null && stNow.isPlaying && !isLowBattery
-                beatReactor.setActive(visible && surfaceReady && powerManager.isInteractive && musicPlayingNow)
+                val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow
+                if (wantReactor != lastReactorWanted || wantReactor) {
+                    lastReactorWanted = wantReactor
+                    beatReactor.setActive(wantReactor)
+                }
                 beatReactor.step(dtSec, musicPlayingNow)
+                stepLiveNotation(dtSec, musicPlayingNow)
                 val isFocusNow = stNow != null && stNow.lyrics.isEmpty() &&
                     stNow.durationMs >= 20L * 60L * 1000L &&
                     (stNow.packageName == "com.google.android.youtube" || stNow.packageName == "com.android.chrome")
@@ -1504,6 +1582,9 @@ class BeatWallService : WallpaperService() {
                 val chorusScale = (1f + ((beatReactor.chorusIntensity - 0.22f) * 0.55f + beatReactor.bass * 0.38f + beatReactor.beatHit * 0.22f) * beatReactor.liveMix) * stageFade
                 val animScale = (moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f) * chorusScale).coerceIn(0f, 1.32f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
+                val liveBass = beatReactor.bass * beatReactor.liveMix
+                val liveMid = beatReactor.mid * beatReactor.liveMix
+                val liveHit = beatReactor.beatHit * beatReactor.liveMix
                 proceduralAnimator.draw(
                     canvas = canvas,
                     width = width,
@@ -1512,23 +1593,14 @@ class BeatWallService : WallpaperService() {
                     primary = primary,
                     secondary = secondary,
                     regime = physicsRegime,
-                    masterAlpha = animAlpha
+                    masterAlpha = animAlpha,
+                    bass = liveBass,
+                    mid = liveMid,
+                    beatHit = liveHit
                 )
             }
 
             val lb = lockBlend
-            val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
-            val headerFactor = if (state.isPlaying) 1f else 0.50f
-            val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
-            if (headerAlpha > 2) {
-                drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
-            }
-
-            if (state.isNotebookLm) {
-                drawNotebookTwoHostStudio(canvas, state, lb, primary, secondary, accent, masterAlpha)
-                return
-            }
-
             val isCurrent = state === activeState
             val lyrAlpha = (masterAlpha * (if (isCurrent) lyricsAlpha else prevLyricsAlpha)).toInt().coerceIn(0, 255)
             val layouts = if (isCurrent) centeredLayouts else prevCenteredLayouts
@@ -1536,26 +1608,31 @@ class BeatWallService : WallpaperService() {
             val maxWidths = if (isCurrent) lyricMaxLineW else prevLyricMaxLineW
             val stepPx = if (isCurrent) avgLineStep else prevAvgLineStep
             val yScroll = if (isCurrent) springY else prevSpringY
-            val clipTop = height * (0.205f + (0.42f - 0.205f) * lb)
-            val clipBottom = height * (0.825f + (0.74f - 0.825f) * lb)
-            // Living-Day Mood Blend: whisper-subtle morning gold / night indigo tie to the real sky
+
+            val hasActiveLyrics = !state.isNotebookLm && lyrAlpha > 2 && layouts.isNotEmpty() && centers.isNotEmpty()
+
+            // Living-Day Mood Blend using cachedHourOfDay (zero Calendar allocations per frame!)
             if (smartSenseEnabled && !state.isNotebookLm) {
-                val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val hr = cachedHourOfDay
                 val dayTint = when {
-                    hr in 5..9 -> 0x16F59E0B // warm sunrise gold (~8.5%)
-                    hr in 21..23 || hr in 0..4 -> 0x1A1E1B4B // deep night indigo (~10%)
+                    hr in 5..9 -> 0x16F59E0B
+                    hr in 21..23 || hr in 0..4 -> 0x1A1E1B4B
                     else -> 0
                 }
                 if (dayTint != 0) canvas.drawColor(dayTint)
             }
-            // 3D Floating-Glass Tilt Parallax (2.8dp depth shift when unlocked & holding phone)
-            val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
-            val tiltPxX = smoothTiltX * density * 3.0f * tiltFactor
-            val tiltPxY = smoothTiltY * density * 2.2f * tiltFactor
-            val centerY = height * (0.512f + (0.572f - 0.512f) * lb) + tiltPxY
-            val centerX = width * 0.06f + tiltPxX
 
-            // Genre-Aware Visual Personality: warm golden-amber whisper for Indian Classical / Ghazal / Sufi
+            if (state.isNotebookLm) {
+                val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
+                val headerFactor = if (state.isPlaying) 1f else 0.50f
+                val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
+                if (headerAlpha > 2) {
+                    drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
+                }
+                drawNotebookTwoHostStudio(canvas, state, lb, primary, secondary, accent, masterAlpha)
+                return
+            }
+
             val genreMood = if (state === activeState) currentClassicalMood else ClassicalMoodDetector.detect(state.title, state.artist)
             val displayAccent = when {
                 genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL -> ColorUtils.blendARGB(accent, 0xFFF59E0B.toInt(), 0.28f)
@@ -1563,7 +1640,22 @@ class BeatWallService : WallpaperService() {
                 else -> accent
             }
 
-            if (lyrAlpha > 2 && layouts.isNotEmpty() && centers.isNotEmpty()) {
+            if (hasActiveLyrics) {
+                val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
+                val headerFactor = if (state.isPlaying) 1f else 0.50f
+                val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
+                if (headerAlpha > 2) {
+                    drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
+                }
+
+                val clipTop = height * (0.205f + (0.42f - 0.205f) * lb)
+                val clipBottom = height * (0.825f + (0.74f - 0.825f) * lb)
+                val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
+                val tiltPxX = smoothTiltX * density * 3.0f * tiltFactor
+                val tiltPxY = smoothTiltY * density * 2.2f * tiltFactor
+                val centerY = height * (0.512f + (0.572f - 0.512f) * lb) + tiltPxY
+                val centerX = width * 0.06f + tiltPxX
+
                 drawWindowedKaraokeLyrics(
                     canvas = canvas,
                     state = state,
@@ -1580,8 +1672,14 @@ class BeatWallService : WallpaperService() {
                     masterAlpha = lyrAlpha,
                     frameTimeNanos = frameTimeNanos
                 )
-            } else if (!state.showLyrics || state.lyrics.isEmpty()) {
-                drawInstrumentalStudio(canvas, state, lb, timeSec, accent, primary, masterAlpha, isLongFormFocus)
+
+                // Subtle bottom-edge live beat horizon wave so lyrics mode dances with the music
+                if (state.isPlaying && !isLowBattery) {
+                    drawBottomBeatHorizon(canvas, lb, displayAccent, primary, masterAlpha)
+                }
+            } else {
+                // Full Centered Hero Album Stage for No-Lyrics Tracks (Swaralipi / 5-Line Staff / Circular Spectrum)
+                drawHeroAlbumStage(canvas, state, art, lb, timeSec, displayAccent, primary, masterAlpha, genreMood, isLongFormFocus)
             }
         }
 
@@ -2438,6 +2536,460 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun stepLiveNotation(dtSec: Float, isPlaying: Boolean) {
+            if (!isPlaying) {
+                stringPluckAmp *= kotlin.math.exp(-dtSec * 6f)
+                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 4f)
+                return
+            }
+            val speed = 0.16f + beatReactor.overall * beatReactor.liveMix * 0.06f
+            for (i in 0 until notationSlotCount) {
+                if (noteSlotX[i] >= 0f) {
+                    noteSlotX[i] -= speed * dtSec
+                    if (noteSlotX[i] < -0.08f) noteSlotX[i] = -1f
+                }
+            }
+            stringPluckAmp = maxOf(
+                stringPluckAmp * kotlin.math.exp(-dtSec * 5.2f),
+                (beatReactor.noteOnset * 0.85f + beatReactor.mid * 0.45f) * beatReactor.liveMix
+            ).coerceIn(0f, 1f)
+
+            if (beatReactor.beatHit * beatReactor.liveMix > 0.36f && tablaRippleAlpha < 0.35f) {
+                tablaRippleRadius = 0.01f
+                tablaRippleAlpha = (0.55f + beatReactor.beatHit * 0.45f).coerceIn(0f, 1f)
+            }
+            if (tablaRippleAlpha > 0.01f) {
+                tablaRippleRadius += dtSec * 0.72f
+                tablaRippleAlpha *= kotlin.math.exp(-dtSec * 2.4f)
+                if (tablaRippleRadius > 1.0f) tablaRippleAlpha = 0f
+            }
+
+            noteSpawnTimer += dtSec
+            val spawnInterval = if (beatReactor.liveMix > 0.2f && beatReactor.noteOnset > 0.32f) 0.46f else 0.92f
+            if (noteSpawnTimer >= spawnInterval) {
+                noteSpawnTimer = 0f
+                val slot = noteNextSlot % notationSlotCount
+                noteNextSlot++
+                noteSlotX[slot] = 1.04f
+                if (beatReactor.liveMix > 0.25f) {
+                    noteSlotPitch[slot] = beatReactor.dominantPitchNorm.coerceIn(0.08f, 0.92f)
+                    noteSlotSwara[slot] = beatReactor.dominantSwaraIndex.coerceIn(0, 11)
+                    noteSlotOctave[slot] = beatReactor.dominantOctave.coerceIn(0, 2)
+                    noteSlotKind[slot] = when {
+                        beatReactor.beatHit > 0.42f -> 2
+                        beatReactor.treble > 0.42f -> 1
+                        else -> 0
+                    }
+                } else {
+                    // Graceful raga/melodic fallback when casting to Alexa or no local audio
+                    val ragaPattern = intArrayOf(0, 2, 4, 5, 7, 9, 11, 7, 4, 2)
+                    val idx = noteNextSlot % ragaPattern.size
+                    val sw = ragaPattern[idx]
+                    noteSlotSwara[slot] = sw
+                    noteSlotPitch[slot] = (0.18f + (sw / 11f) * 0.64f)
+                    noteSlotOctave[slot] = if (idx == 6) 2 else 1
+                    noteSlotKind[slot] = if (noteNextSlot % 4 == 0) 2 else (noteNextSlot % 2)
+                }
+            }
+        }
+
+        private fun drawBottomBeatHorizon(
+            canvas: Canvas,
+            lockBlend: Float,
+            accent: Int,
+            primary: Int,
+            masterAlpha: Int
+        ) {
+            if (eqAmp < 0.05f) return
+            val baseY = height * (0.935f - 0.045f * lockBlend)
+            val barCount = 24
+            val spanW = width * 0.84f
+            val startX = (width - spanW) * 0.5f
+            val step = spanW / (barCount - 1)
+            val maxH = width * 0.048f * eqAmp
+            val vibrant = boostLyricAccent(accent)
+            val tipCol = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.58f)
+
+            eqBarPaint.strokeCap = Paint.Cap.ROUND
+            eqBarPaint.strokeWidth = density * 2.8f
+            for (b in 0 until barCount) {
+                val u = b / (barCount - 1f)
+                val bell = sin(u * PI).toFloat()
+                val organic = (0.15f + 0.45f * (0.5f + 0.5f * sin(studioPhase * 3.2 + b * 0.55).toFloat())) * bell
+                val liveVal = (0.08f + 0.92f * beatReactor.bins24[b] * (1f + beatReactor.beatHit * 0.45f)) * (0.45f + 0.55f * bell)
+                val energy = (organic + (liveVal - organic) * beatReactor.liveMix).coerceIn(0.05f, 1.25f)
+                val h = density * 2.5f + maxH * energy
+                val bx = startX + b * step
+                eqBarPaint.color = ColorUtils.blendARGB(primary, tipCol, (energy * 0.85f).coerceIn(0f, 1f))
+                eqBarPaint.alpha = (masterAlpha * (0.28f + 0.52f * energy) * eqAmp).toInt().coerceIn(0, 255)
+                canvas.drawLine(bx, baseY - h, bx, baseY + h * 0.32f, eqBarPaint)
+            }
+        }
+
+        private fun drawHeroAlbumStage(
+            canvas: Canvas,
+            state: ActiveTrackState,
+            art: ProcessedArt?,
+            lockBlend: Float,
+            timeSec: Double,
+            accent: Int,
+            primary: Int,
+            masterAlpha: Int,
+            genreMood: ClassicalMood,
+            isFocusMode: Boolean
+        ) {
+            val burnX = if (smartSenseEnabled) deviceSense.burnInShiftDpX() * density else 0f
+            val burnY = if (smartSenseEnabled) deviceSense.burnInShiftDpY() * density else 0f
+            val cx = width * 0.50f + burnX
+            val heroCy = height * (0.315f + (0.425f - 0.315f) * lockBlend) + burnY
+            val heroSize = width * (0.50f - 0.10f * lockBlend)
+            val vibrant = boostLyricAccent(accent)
+            val brightTip = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.52f)
+            val liveHit = beatReactor.beatHit * beatReactor.liveMix
+            val liveBass = beatReactor.bass * beatReactor.liveMix
+
+            // 1. Beat-reactive stage halo behind Hero Album Art
+            val haloR = heroSize * (0.98f + liveBass * 0.24f + liveHit * 0.18f)
+            val haloA = (masterAlpha * (0.28f + 0.26f * liveBass + 0.20f * liveHit)).toInt().coerceIn(0, 255)
+            backlightPaint.shader = getCachedSoftRadialShader((vibrant and 0x00FFFFFF) or (haloA shl 24))
+            canvas.save()
+            try {
+                canvas.translate(cx, heroCy)
+                canvas.scale(haloR, haloR)
+                canvas.drawCircle(0f, 0f, 1f, backlightPaint)
+            } finally {
+                backlightPaint.shader = null
+                canvas.restore()
+            }
+
+            // 2. For EDM / Pop / Rock / Other no-lyrics: 48-Ray Circular Beat-Reactive Spectrum around Hero Cover
+            val isIndian = !isFocusMode && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
+            val isWestern = !isFocusMode && genreMood.style == InstrumentalStyle.WESTERN_CLASSICAL
+            if (!isIndian && !isWestern) {
+                drawCircularSpectrumAroundHero(canvas, cx, heroCy, heroSize * 0.54f, vibrant, brightTip, masterAlpha)
+            } else if (isIndian && tablaRippleAlpha > 0.02f) {
+                // Expanding golden Tabla resonance ripple ring behind Hero Album Art
+                baselinePaint.style = Paint.Style.STROKE
+                baselinePaint.color = brightTip
+                baselinePaint.strokeWidth = density * (2.2f + liveHit * 1.8f)
+                baselinePaint.alpha = (masterAlpha * tablaRippleAlpha * 0.65f).toInt().coerceIn(0, 255)
+                val r = heroSize * (0.52f + tablaRippleRadius * 0.46f)
+                canvas.drawCircle(cx, heroCy, r, baselinePaint)
+            }
+
+            // 3. Large Centered Floating Hero Album Art (subtle bass thump)
+            val pulseScale = 1f + liveHit * 0.042f
+            val half = (heroSize * pulseScale) * 0.5f
+            miniArtRect.set(cx - half, heroCy - half, cx + half, heroCy + half)
+            val cornerR = heroSize * 0.11f
+
+            canvas.save()
+            clipPath.reset()
+            clipPath.addRoundRect(miniArtRect, cornerR, cornerR, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+            if (art != null && state.isArtForCurrentTrack) {
+                bmpPaint.alpha = masterAlpha
+                canvas.drawBitmap(art.coverArt, null, miniArtRect, bmpPaint)
+            } else {
+                orbPaint.shader = null
+                orbPaint.color = ColorUtils.blendARGB(0xFF0C1222.toInt(), primary, 0.44f)
+                orbPaint.alpha = masterAlpha
+                canvas.drawRect(miniArtRect, orbPaint)
+                instNotePaint.textSize = heroSize * 0.34f
+                instNotePaint.color = brightTip
+                instNotePaint.alpha = (masterAlpha * 0.80f).toInt().coerceIn(0, 255)
+                canvas.drawText("♫", cx, heroCy + heroSize * 0.11f, instNotePaint)
+            }
+            canvas.restore()
+
+            rimPaint.alpha = (masterAlpha * 0.30f).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(miniArtRect, cornerR, cornerR, rimPaint)
+            if (state.durationMs > 0L) {
+                drawClockwiseCoverProgressRim(
+                    canvas = canvas,
+                    rect = miniArtRect,
+                    radius = cornerR,
+                    fraction = state.progressFraction(),
+                    accent = accent,
+                    alpha = masterAlpha,
+                    isPlaying = state.isPlaying && !isLowBattery
+                )
+            }
+
+            // 4. Centered Title, Artist, Full-Width Squiggly Progress Bar & Timer
+            val maxTextW = width * 0.84f
+            val titleY = miniArtRect.bottom + width * 0.075f
+            heroTitlePaint.textSize = width * 0.056f
+            heroTitlePaint.alpha = masterAlpha
+            canvas.drawText(ellipsize(state.title.ifBlank { "Now Playing" }, heroTitlePaint, maxTextW), cx, titleY, heroTitlePaint)
+
+            val artistY = titleY + heroTitlePaint.fontSpacing * 0.82f
+            val displayArtist = state.artist.ifBlank {
+                if (state.packageName == "com.google.android.youtube") "YouTube" else "Music"
+            }
+            heroArtistPaint.textSize = width * 0.038f
+            heroArtistPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.62f)
+            heroArtistPaint.alpha = (masterAlpha * 0.86f).toInt().coerceIn(0, 255)
+            canvas.drawText(ellipsize(displayArtist, heroArtistPaint, maxTextW), cx, artistY, heroArtistPaint)
+
+            val progW = width * 0.76f
+            val progY = artistY + width * 0.048f
+            val progFrac = if (state.durationMs > 0L) state.progressFraction() else 0f
+            val liveWaveAmp = if (state.isPlaying) {
+                val live = (0.40f + beatReactor.overall * 1.25f).coerceIn(0.30f, 1.55f)
+                eqAmp * (1f + (live - 1f) * beatReactor.liveMix)
+            } else eqAmp
+            drawSquigglyProgressLine(
+                canvas = canvas,
+                startX = cx - progW * 0.5f,
+                centerY = progY,
+                totalW = progW,
+                progressFrac = progFrac,
+                ampScale = liveWaveAmp,
+                accent = accent,
+                alpha = masterAlpha
+            )
+
+            val posMs = state.currentPositionMs()
+            val durMs = state.durationMs
+            val timeStr = if (durMs > 0L) "${formatTime(posMs)} / ${formatTime(durMs)}" else formatTime(posMs)
+            studioTimerPaint.textSize = width * 0.029f
+            studioTimerPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.45f)
+            studioTimerPaint.alpha = (masterAlpha * 0.82f).toInt().coerceIn(0, 255)
+            canvas.drawText(timeStr, cx, progY + width * 0.044f, studioTimerPaint)
+
+            // 5. Lower Stage Showcase (only when unlocked or enough room below progress bar)
+            val stageCy = (progY + width * 0.21f).coerceAtMost(height * (0.81f - 0.05f * lockBlend))
+            if (isIndian) {
+                drawSwaralipiStage(canvas, cx, stageCy, vibrant, brightTip, genreMood.badgeLabel, masterAlpha)
+            } else if (isWestern) {
+                drawWesternStaffStage(canvas, cx, stageCy, vibrant, brightTip, genreMood.badgeLabel, masterAlpha)
+            } else {
+                // Clean mirrored bass wave below progress for EDM/Pop/Rock no-lyrics tracks
+                drawBottomBeatHorizon(canvas, lockBlend, accent, primary, masterAlpha)
+            }
+        }
+
+        private fun drawCircularSpectrumAroundHero(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            baseR: Float,
+            vibrant: Int,
+            brightTip: Int,
+            masterAlpha: Int
+        ) {
+            val rayCount = 48
+            val maxRayLen = width * 0.088f * (0.35f + 0.65f * eqAmp)
+            eqBarPaint.strokeCap = Paint.Cap.ROUND
+            eqBarPaint.strokeWidth = density * 2.6f
+            for (i in 0 until rayCount) {
+                val ang = (i.toDouble() / rayCount) * (2.0 * PI) - PI * 0.5
+                val binIdx = (i % 24)
+                val org = 0.16f + 0.50f * (0.5f + 0.5f * sin(studioPhase * 3.0 + i * 0.42).toFloat())
+                val live = (0.08f + 0.92f * beatReactor.bins24[binIdx] * (1f + beatReactor.beatHit * 0.55f))
+                val energy = (org + (live - org) * beatReactor.liveMix).coerceIn(0.06f, 1.35f)
+                val len = density * 3f + maxRayLen * energy
+                val cosA = cos(ang).toFloat()
+                val sinA = sin(ang).toFloat()
+                val r0 = baseR + density * 6f
+                val r1 = r0 + len
+                eqBarPaint.color = ColorUtils.blendARGB(vibrant, brightTip, (energy * 0.85f).coerceIn(0f, 1f))
+                eqBarPaint.alpha = (masterAlpha * (0.32f + 0.62f * energy)).toInt().coerceIn(0, 255)
+                canvas.drawLine(cx + cosA * r0, cy + sinA * r0, cx + cosA * r1, cy + sinA * r1, eqBarPaint)
+            }
+        }
+
+        private fun drawSwaralipiStage(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            vibrant: Int,
+            brightTip: Int,
+            badgeLabel: String,
+            masterAlpha: Int
+        ) {
+            val spanW = width * 0.88f
+            val startX = cx - spanW * 0.5f
+            val ribbonH = width * 0.13f
+
+            // 1. Subtle 3-line pitch guide + Vibrating Sitar / Tanpura String baseline
+            baselinePaint.style = Paint.Style.STROKE
+            baselinePaint.color = vibrant
+            baselinePaint.strokeWidth = density * 0.9f
+            baselinePaint.alpha = (masterAlpha * 0.22f).toInt().coerceIn(0, 255)
+            canvas.drawLine(startX, cy - ribbonH * 0.48f, startX + spanW, cy - ribbonH * 0.48f, baselinePaint)
+            canvas.drawLine(startX, cy + ribbonH * 0.48f, startX + spanW, cy + ribbonH * 0.48f, baselinePaint)
+
+            // Plucked vibrating golden string along center
+            ribbonPath.reset()
+            val pluck = (stringPluckAmp * width * 0.022f + width * 0.004f * eqAmp)
+            val steps = 36
+            for (s in 0..steps) {
+                val u = s / steps.toFloat()
+                val x = startX + u * spanW
+                val env = sin(u * PI).toFloat()
+                val vib = sin(u * PI * 3.0 + studioPhase * 18.0).toFloat() * pluck * env
+                if (s == 0) ribbonPath.moveTo(x, cy + vib) else ribbonPath.lineTo(x, cy + vib)
+            }
+            ribbonPaint.color = ColorUtils.blendARGB(vibrant, brightTip, 0.55f)
+            ribbonPaint.strokeWidth = density * (1.5f + stringPluckAmp * 1.2f)
+            ribbonPaint.alpha = (masterAlpha * (0.45f + 0.45f * stringPluckAmp)).toInt().coerceIn(0, 255)
+            canvas.drawPath(ribbonPath, ribbonPaint)
+
+            // 2. Flowing Living Swaralipi (Devanagari in Auto/Native, Romanized in Hinglish)
+            val useRoman = GalleryPreferences.getLyricScriptPref(applicationContext) == LyricScriptPref.ROMANIZED
+            val labels = if (useRoman) swaraRoman else swaraDevanagari
+            for (i in 0 until notationSlotCount) {
+                val u = noteSlotX[i]
+                if (u < 0f || u > 1.05f) continue
+                val fade = sin(u.coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
+                val x = startX + u * spanW
+                val y = cy + (0.5f - noteSlotPitch[i]) * ribbonH
+                val isTaalSam = noteSlotKind[i] == 2
+                val swLabel = labels[noteSlotSwara[i].coerceIn(0, 11)]
+                val textSize = width * (if (isTaalSam) 0.056f else 0.046f)
+                swaraPaint.textSize = textSize
+                swaraPaint.color = if (isTaalSam) Color.WHITE else brightTip
+                swaraPaint.alpha = (masterAlpha * fade * (if (isTaalSam) 0.96f else 0.82f)).toInt().coerceIn(0, 255)
+                canvas.drawText(swLabel, x, y + textSize * 0.34f, swaraPaint)
+
+                // Upper/lower octave dot (Taar / Mandra saptak)
+                val oct = noteSlotOctave[i]
+                if (oct == 2 || oct == 0) {
+                    dotPaint.color = brightTip
+                    dotPaint.alpha = swaraPaint.alpha
+                    val dotY = if (oct == 2) (y - textSize * 0.62f) else (y + textSize * 0.56f)
+                    canvas.drawCircle(x, dotY, density * 1.8f, dotPaint)
+                }
+
+                // Subtle golden Taal pulse marker (× / ।) underneath strong tabla beats
+                if (isTaalSam) {
+                    studioTimerPaint.textSize = width * 0.028f
+                    studioTimerPaint.color = vibrant
+                    studioTimerPaint.alpha = (masterAlpha * fade * 0.72f).toInt().coerceIn(0, 255)
+                    canvas.drawText("×", x, cy + ribbonH * 0.74f, studioTimerPaint)
+                }
+            }
+
+            if (badgeLabel.isNotBlank()) {
+                drawClassicalBadge(canvas, cx, cy + ribbonH * 1.02f, badgeLabel, vibrant, masterAlpha)
+            }
+        }
+
+        private fun drawWesternStaffStage(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            vibrant: Int,
+            brightTip: Int,
+            badgeLabel: String,
+            masterAlpha: Int
+        ) {
+            val spanW = width * 0.88f
+            val startX = cx - spanW * 0.5f
+            val lineGap = width * 0.028f
+            val staffTop = cy - lineGap * 2f
+
+            // 1. Crisp 5-line musical staff
+            baselinePaint.style = Paint.Style.STROKE
+            baselinePaint.color = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.35f)
+            baselinePaint.strokeWidth = density * 1.05f
+            baselinePaint.alpha = (masterAlpha * 0.34f).toInt().coerceIn(0, 255)
+            for (l in 0 until 5) {
+                val ly = staffTop + l * lineGap
+                canvas.drawLine(startX, ly, startX + spanW, ly, baselinePaint)
+            }
+
+            // 2. Clean Vector Treble Clef on the left edge (zero font tofu boxes!)
+            val clefX = startX + width * 0.055f
+            clefPath.reset()
+            clefPath.moveTo(clefX + lineGap * 0.12f, staffTop + lineGap * 4.55f)
+            clefPath.cubicTo(
+                clefX - lineGap * 0.45f, staffTop + lineGap * 4.45f,
+                clefX - lineGap * 0.10f, staffTop + lineGap * 3.75f,
+                clefX + lineGap * 0.08f, staffTop + lineGap * 3.30f
+            )
+            clefPath.lineTo(clefX + lineGap * 0.08f, staffTop - lineGap * 0.55f)
+            clefPath.cubicTo(
+                clefX + lineGap * 0.78f, staffTop - lineGap * 0.10f,
+                clefX + lineGap * 0.72f, staffTop + lineGap * 1.15f,
+                clefX - lineGap * 0.52f, staffTop + lineGap * 2.15f
+            )
+            clefPath.cubicTo(
+                clefX - lineGap * 0.88f, staffTop + lineGap * 3.10f,
+                clefX + lineGap * 0.20f, staffTop + lineGap * 3.95f,
+                clefX + lineGap * 0.65f, staffTop + lineGap * 3.15f
+            )
+            clefPath.cubicTo(
+                clefX + lineGap * 0.90f, staffTop + lineGap * 2.40f,
+                clefX + lineGap * 0.15f, staffTop + lineGap * 1.85f,
+                clefX - lineGap * 0.18f, staffTop + lineGap * 2.55f
+            )
+            ribbonPaint.color = brightTip
+            ribbonPaint.strokeWidth = density * 2.0f
+            ribbonPaint.alpha = (masterAlpha * 0.78f).toInt().coerceIn(0, 255)
+            canvas.drawPath(clefPath, ribbonPaint)
+
+            // 3. Live Pitch-Tracked Vector Musical Notes gliding right-to-left across the 5 lines
+            val noteAreaStart = startX + width * 0.12f
+            val noteAreaW = spanW - width * 0.12f
+            val rx = lineGap * 0.52f
+            val ry = lineGap * 0.38f
+            val stemLen = lineGap * 2.35f
+
+            for (i in 0 until notationSlotCount) {
+                val u = noteSlotX[i]
+                if (u < 0f || u > 1.05f) continue
+                val fade = sin(u.coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
+                val nx = noteAreaStart + u * noteAreaW
+                // Quantize pitch to 9 clean staff steps (lines + spaces)
+                val stepIdx = ((1f - noteSlotPitch[i]) * 8f).toInt().coerceIn(0, 8)
+                val ny = staffTop + stepIdx * (lineGap * 0.5f)
+                val kind = noteSlotKind[i]
+                val noteCol = if (kind == 2) Color.WHITE else brightTip
+                val nAlpha = (masterAlpha * fade * (if (kind == 2) 0.96f else 0.82f)).toInt().coerceIn(0, 255)
+
+                // Notehead (tilted filled oval)
+                dotPaint.color = noteCol
+                dotPaint.alpha = nAlpha
+                canvas.save()
+                canvas.translate(nx, ny)
+                canvas.rotate(-18f)
+                arcRect.set(-rx, -ry, rx, ry)
+                canvas.drawOval(arcRect, dotPaint)
+                canvas.restore()
+
+                // Stem (up for lower notes, down for upper notes)
+                val stemUp = stepIdx >= 4
+                val sx = if (stemUp) (nx + rx * 0.82f) else (nx - rx * 0.82f)
+                val syEnd = if (stemUp) (ny - stemLen) else (ny + stemLen)
+                ribbonPaint.color = noteCol
+                ribbonPaint.strokeWidth = density * 1.6f
+                ribbonPaint.alpha = nAlpha
+                canvas.drawLine(sx, ny, sx, syEnd, ribbonPaint)
+
+                // Eighth-note flag on kind == 1
+                if (kind == 1) {
+                    val dir = if (stemUp) 1f else -1f
+                    ribbonPath.reset()
+                    ribbonPath.moveTo(sx, syEnd)
+                    ribbonPath.quadTo(sx + lineGap * 0.72f, syEnd + dir * lineGap * 0.55f, sx + lineGap * 0.42f, syEnd + dir * lineGap * 1.35f)
+                    canvas.drawPath(ribbonPath, ribbonPaint)
+                }
+
+                // Subtle bar line on strong downbeats
+                if (kind == 2) {
+                    baselinePaint.alpha = (masterAlpha * fade * 0.40f).toInt().coerceIn(0, 255)
+                    canvas.drawLine(nx - lineGap * 1.1f, staffTop, nx - lineGap * 1.1f, staffTop + lineGap * 4f, baselinePaint)
+                }
+            }
+
+            if (badgeLabel.isNotBlank()) {
+                drawClassicalBadge(canvas, cx, staffTop + lineGap * 5.6f, badgeLabel, vibrant, masterAlpha)
+            }
+        }
+
         private fun formatTime(ms: Long): String {
             val totalSec = (ms / 1000L).coerceAtLeast(0L)
             val m = totalSec / 60L
@@ -2575,11 +3127,16 @@ class BeatWallService : WallpaperService() {
                     bmpPaint.alpha = headerAlpha
                     canvas.drawBitmap(art.coverArt, null, miniArtRect, bmpPaint)
                 } else {
-                    // Soft matching jewel placeholder while incoming song's cover art downloads (never show wrong song's photo!)
+                    // Soft tinted glass card with centered music-note emblem while cover art loads
                     orbPaint.shader = null
-                    orbPaint.color = ColorUtils.blendARGB(0xFF0A0D18.toInt(), primary, 0.36f)
+                    orbPaint.color = ColorUtils.blendARGB(0xFF0C1222.toInt(), primary, 0.42f)
                     orbPaint.alpha = headerAlpha
                     canvas.drawRect(miniArtRect, orbPaint)
+                    val noteCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.55f)
+                    instNotePaint.textSize = thumbSize * 0.42f
+                    instNotePaint.color = noteCol
+                    instNotePaint.alpha = (headerAlpha * 0.78f).toInt().coerceIn(0, 255)
+                    canvas.drawText("♫", miniArtRect.centerX(), miniArtRect.centerY() + thumbSize * 0.14f, instNotePaint)
                 }
                 canvas.restore()
 
@@ -2664,10 +3221,13 @@ class BeatWallService : WallpaperService() {
                 instNotePaint.color = accent
                 for (n in 0 until 4) {
                     val nPhase = studioPhase * 3.6 - n * 0.85
-                    val breath = 0.55f + 0.45f * ((sin(nPhase) + 1.0) * 0.5).toFloat()
-                    val bounce = -kotlin.math.abs(sin(nPhase)).toFloat() * (width * 0.010f) * eqAmp
+                    val binE = beatReactor.bins24[(n * 4 + 2).coerceIn(0, 23)]
+                    val beatKick = (binE * 0.75f + beatReactor.beatHit * 0.55f) * beatReactor.liveMix
+                    val orgBounce = kotlin.math.abs(sin(nPhase)).toFloat() * 0.55f
+                    val lift = (orgBounce * (1f - beatReactor.liveMix * 0.65f) + beatKick).coerceIn(0f, 1.35f)
+                    val bounce = -lift * (width * 0.014f) * eqAmp
                     val nx = artCenterX + (n - 1.5f) * noteGap
-                    instNotePaint.alpha = (headerAlpha * (0.35f + 0.65f * breath * eqAmp)).toInt().coerceIn(20, 255)
+                    instNotePaint.alpha = (headerAlpha * (0.40f + 0.60f * lift.coerceAtMost(1f) * eqAmp)).toInt().coerceIn(24, 255)
                     canvas.drawText(interludeNotes[n], nx, noteY + bounce, instNotePaint)
                 }
             }
@@ -2687,13 +3247,12 @@ class BeatWallService : WallpaperService() {
             val playedW = (totalW * frac).coerceAtLeast(0f)
             val playedEnd = startX + playedW
 
-            // Unplayed calm hairline ahead of current position
-            baselinePaint.strokeWidth = density * 1.1f
-            baselinePaint.color = accent
-            if (playedEnd < startX + totalW - 2f) {
-                baselinePaint.alpha = (alpha * 0.22f).toInt().coerceIn(0, 255)
-                canvas.drawLine(playedEnd, centerY, startX + totalW, centerY, baselinePaint)
-            }
+            // Full-width calm base rail underneath so the first 10-15s never look like a floating broken '~'
+            baselinePaint.style = Paint.Style.STROKE
+            baselinePaint.strokeWidth = density * 1.4f
+            baselinePaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.25f)
+            baselinePaint.alpha = (alpha * 0.28f).toInt().coerceIn(0, 255)
+            canvas.drawLine(startX, centerY, startX + totalW, centerY, baselinePaint)
 
             // Played portion: reactive squiggly wave from startX -> playedEnd (flattens on pause)
             if (playedW > 2f) {
@@ -2711,6 +3270,9 @@ class BeatWallService : WallpaperService() {
                     if (s == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
                 }
                 canvas.drawPath(ribbonPath, ribbonPaint)
+                dotPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.55f)
+                dotPaint.alpha = (alpha * 0.92f).toInt().coerceIn(0, 255)
+                canvas.drawCircle(playedEnd, centerY, density * 2.4f, dotPaint)
             }
         }
 
@@ -2825,9 +3387,10 @@ class BeatWallService : WallpaperService() {
             // Shade 1 (Unsung & all outer lines): Soft Translucent Album Color (no plain white stealing brightness)
             // Shade 2 (Active sung sweep): Bright White-Hot Pastel Glow of that same album color
             val vibrantColor = boostLyricAccent(accentColor)
-            val vocalGlow = (0.76f + beatReactor.mid * beatReactor.liveMix * 0.20f).coerceIn(0.76f, 0.96f)
+            // >=86% near-white luminance floor for crisp active-line readability on any album color
+            val vocalGlow = (0.86f + beatReactor.mid * beatReactor.liveMix * 0.12f).coerceIn(0.86f, 0.98f)
             val sungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, vocalGlow) and 0x00FFFFFF
-            val unsungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.28f) and 0x00FFFFFF
+            val unsungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.40f) and 0x00FFFFFF
 
             for (i in start..end) {
                 val layout = layouts[i]
@@ -2847,22 +3410,12 @@ class BeatWallService : WallpaperService() {
                 val lineAlpha = (masterAlpha * distFade * mistFactor * pausedScale).toInt().coerceIn(0, 255)
                 if (lineAlpha <= 2) continue
 
-                // True corner-to-corner diagonal: Total Bottom-Left (4%) -> Dead Center -> Total Top-Right (96%)
-                val scale = (1.06f - 0.56f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.46f, 1.06f)
-                val relY = (lineOffset / (clipH * 0.44f)).coerceIn(-1f, 1f)
-                val maxLw = if (i in maxLineWidths.indices) maxLineWidths[i] else 0f
-                val halfScaledW = (maxLw * scale) * 0.5f
-                val layoutCenterX = centerX + layout.width * 0.5f
-                val leftEdgeDx = (width * 0.04f + halfScaledW) - layoutCenterX
-                val rightEdgeDx = (width * 0.96f - halfScaledW) - layoutCenterX
-                val dx = when {
-                    relY > 0f -> leftEdgeDx * smoothstep(relY)
-                    relY < 0f -> rightEdgeDx * smoothstep(-relY)
-                    else -> 0f
-                }
+                // Cleanly centered lyrics with subtle active-line vocal pulse (zero awkward edge drift!)
+                val vocalPulse = if (i == approxIdx) (beatReactor.mid * beatReactor.liveMix * 0.035f) else 0f
+                val scale = (1.06f + vocalPulse - 0.44f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.60f, 1.11f)
 
                 canvas.save()
-                canvas.translate(centerX + dx, yPos)
+                canvas.translate(centerX, yPos)
                 canvas.scale(scale, scale, layout.width / 2f, layout.height / 2f)
 
                 if (state.lyrics[i].isInterlude) {
