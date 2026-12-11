@@ -1,11 +1,13 @@
 package com.beatwall.lyrics
 
+import org.json.JSONObject
 import java.util.Locale
 
 /**
- * BeatWall v21.4 — Zero-Dependency Word-by-Word & Syllable Lyrics Converter
+ * BeatWall v21.5 — Zero-Dependency Word-by-Word & Syllable Lyrics Converter
  *
  * Converts native word/syllable-synced formats into Enhanced LRC (`[mm:ss.xx] <mm:ss.xx>word ...`):
+ * - LyricsPlus / KPOE JSON (Apple Music, Musixmatch Word-by-Word, LyricsPlus, Spotify)
  * - TTML (Unison / Better Lyrics `<p begin=...><span begin=...>word</span></p>`)
  * - NetEase YRC (`[lineStartMs,lineDurMs](wordStartMs,wordDurMs,0)word...`)
  */
@@ -83,6 +85,84 @@ object WordSyncConverter {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
+    }
+
+    /**
+     * Converts LyricsPlus (KPOE v2) JSON response into Enhanced LRC.
+     * Supports both `type == "Word"` (with `syllabus[]` millisecond tokens) and `type == "Line"`.
+     */
+    fun lyricsPlusJsonToEnhancedLrc(jsonBody: String, preferRomanized: Boolean = false): String? {
+        if (jsonBody.isBlank()) return null
+        return try {
+            val root = JSONObject(jsonBody)
+            val lyricsArr = root.optJSONArray("lyrics") ?: return null
+            if (lyricsArr.length() < 3) return null
+
+            val out = StringBuilder()
+            var lineCount = 0
+
+            for (i in 0 until lyricsArr.length()) {
+                val item = lyricsArr.optJSONObject(i) ?: continue
+                val lineTimeMs = item.optLong("time", -1L)
+                if (lineTimeMs < 0L) continue
+
+                val rawLineText = item.optString("text", "")
+                    .replace('\n', ' ')
+                    .replace('\r', ' ')
+                    .trim()
+                val translitText = item.optJSONObject("transliteration")
+                    ?.optString("text", "")
+                    .orEmpty()
+                    .replace('\n', ' ')
+                    .replace('\r', ' ')
+                    .trim()
+
+                val syllabusArr = item.optJSONArray("syllabus")
+                val tokens = ArrayList<Pair<Long, String>>()
+                if (syllabusArr != null && syllabusArr.length() >= 2) {
+                    for (j in 0 until syllabusArr.length()) {
+                        val sObj = syllabusArr.optJSONObject(j) ?: continue
+                        val wMs = sObj.optLong("time", -1L)
+                        val wTxt = sObj.optString("text", "")
+                            .replace('\n', ' ')
+                            .replace('\r', ' ')
+                        if (wMs >= 0L && wTxt.isNotEmpty()) {
+                            tokens.add(Pair(wMs, wTxt))
+                        }
+                    }
+                }
+
+                if (tokens.size >= 2) {
+                    val lineStart = minOf(lineTimeMs, tokens.first().first)
+                    val hasEmbeddedSpaces = tokens.any { it.second.contains(' ') }
+                    val needsAutoSpaces = !hasEmbeddedSpaces && rawLineText.contains(' ')
+
+                    out.append('[').append(formatLrcTime(lineStart)).append("] ")
+                    for (idx in tokens.indices) {
+                        val (wMs, wTxt) = tokens[idx]
+                        if (needsAutoSpaces && idx > 0) {
+                            val prevTxt = tokens[idx - 1].second
+                            val addSpace = !prevTxt.endsWith(' ') && !wTxt.startsWith(' ') &&
+                                !wTxt.startsWith(',') && !wTxt.startsWith('.') && !wTxt.startsWith('!') &&
+                                !wTxt.startsWith('?') && !wTxt.startsWith('\'') && !wTxt.startsWith('’')
+                            if (addSpace) out.append(' ')
+                        }
+                        out.append('<').append(formatLrcTime(wMs)).append('>').append(wTxt)
+                    }
+                    out.append('\n')
+                    lineCount++
+                } else {
+                    val chosenLine = if (preferRomanized && translitText.isNotEmpty()) translitText else rawLineText
+                    if (chosenLine.isNotEmpty()) {
+                        out.append('[').append(formatLrcTime(lineTimeMs)).append("] ").append(chosenLine).append('\n')
+                        lineCount++
+                    }
+                }
+            }
+            if (lineCount >= 3) out.toString() else null
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /** Converts TTML XML (Unison / Better Lyrics) into Enhanced LRC. */

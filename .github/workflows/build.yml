@@ -1,4 +1,4 @@
-name: Build BeatWall v21.4 APK
+name: Build BeatWall v21.5 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.4)
+      - name: Build Signed Release APK (v21.5)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.4.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.5.apk
 
-      - name: Upload BeatWall v21.4 Release APK Artifact
+      - name: Upload BeatWall v21.5 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.4-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.4.apk"
+          name: BeatWall-v21.5-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.5.apk"
 
-      - name: Publish GitHub Release v21.4
+      - name: Publish GitHub Release v21.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.4
-          name: BeatWall v21.4
-          body: "BeatWall v21.4 — True Word-by-Word & Syllable Karaoke Edition: Adds WordSyncConverter (TTML + NetEase YRC to Enhanced LRC) and upgrades LrcLibClient with Tier 0A Unison (Better Lyrics open word-by-word TTML database) and Tier 0B NetEase native YRC word-sync ahead of LRCLIB, with seamless line-level fallback for regional/niche tracks and v3 cache auto-upgrade."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.4.apk"
+          tag_name: v21.5
+          name: BeatWall v21.5
+          body: "BeatWall v21.5 — Parallel Racing Word-by-Word Lyrics Engine: Adds multi-mirror LyricsPlus (KPOE backend aggregating Apple Music, Musixmatch Word-by-Word, LyricsPlus, and Spotify) and races LyricsPlus, Unison (TTML), NetEase Native YRC, and LRCLIB in parallel via Kotlin coroutines. Automatically selects the highest-quality verified word/syllable-synced result with zero extra delay on regional/niche tracks and v4 cache auto-upgrade."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.5.apk"
           fail_on_unmatched_files: false
