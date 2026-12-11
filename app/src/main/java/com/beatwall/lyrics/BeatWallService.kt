@@ -141,9 +141,7 @@ class BeatWallService : WallpaperService() {
         }
         private val chargeBeadPos = FloatArray(2)
 
-        private fun isChargingEdgeActive(): Boolean {
-            return isCharging && smartSenseEnabled && !deviceSense.isHot && !deviceSense.isZenDnd
-        }
+        private fun isChargingEdgeActive(): Boolean = false
 
         private val tiltListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -636,7 +634,7 @@ class BeatWallService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
-            setTouchEventsEnabled(true)
+            setTouchEventsEnabled(false)
             tracker.addListener(this)
             auraEngine.addEngineListener(galleryEngineListener)
             val filter = IntentFilter().apply {
@@ -757,9 +755,7 @@ class BeatWallService : WallpaperService() {
             val wasCharging = prevChargingState
             prevChargingState = isCharging
             if (wasCharging == false && isCharging && visible && powerManager.isInteractive) {
-                if (smartSenseEnabled && !deviceSense.isZenDnd) {
-                    deviceSense.triggerChargingShimmer()
-                }
+                // Charging shimmer removed per user feedback (keep edges 100% clean)
                 if (activeState == null && auraConfig.mode == WallpaperMode.AURA && auraConfig.chargingRipple) {
                     auraEngine.triggerChargingRipple()
                 }
@@ -879,7 +875,7 @@ class BeatWallService : WallpaperService() {
                         if (hiddenMs > 60_000L) {
                             renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
                             renderHandler.postDelayed(deferredSessionRefreshRunnable, 450L)
-                        } else if (activeState?.isPlaying == true) {
+                        } else {
                             tracker.resyncNow()
                         }
                         updateTiltSensor()
@@ -1113,7 +1109,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun isHighRateNeeded(): Boolean {
-            if (isLowBattery || deviceSense.isWarm) return false
+            if (isLowBattery || deviceSense.isHot) return false
             if (isCrossfading || deviceSense.hasActivePulse() || hasActiveTouchSparks()) return true
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
@@ -1366,9 +1362,8 @@ class BeatWallService : WallpaperService() {
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
                 // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
                 val idleGapMs = when {
-                    deviceSense.isWarm -> 50L // Proactive Thermal Guard (~20 fps to cool S23 Ultra fast)
-                    activeState?.isPlaying == true -> 16L // Cool ~60 fps for steady music playback (bursts to 120Hz on scroll)
-                    isChargingEdgeActive() -> 33L // Silky ~30 fps continuous edge charging glow (ultra-cool)
+                    activeState?.isPlaying == true -> if (deviceSense.isHot) 33L else 16L // Smooth 60 fps steady music (120 Hz on lyric scroll)
+                    deviceSense.isWarm -> 50L // Thermal Guard cools idle ambient wallpapers without lagging music
                     activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
                     else -> 41L
                 }
@@ -1419,9 +1414,15 @@ class BeatWallService : WallpaperService() {
                         drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)
                         drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
                     } else {
-                        // Song A -> Song B: smooth track crossfade with zero lyric ghosting
-                        drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
-                        drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
+                        // Song A -> Song B: crisp sequential crossfade (old song clears by 38%, new song blooms cleanly 32%->100%)
+                        val prevAlpha = (1f - (t / 0.38f)).coerceIn(0f, 1f)
+                        val nextAlpha = ((t - 0.32f) / 0.68f).coerceIn(0f, 1f)
+                        if (prevAlpha > 0.01f) {
+                            drawState(canvas, prevState, isLock, prevAlpha, frameTimeNanos, prevHeaderAlpha)
+                        }
+                        if (nextAlpha > 0.01f) {
+                            drawState(canvas, activeState, isLock, nextAlpha, frameTimeNanos, nextHeaderAlpha)
+                        }
                     }
                 } else if (activeState != null && pauseMeltAlpha < 0.995f) {
                     drawState(canvas, null, isLock, 1f, frameTimeNanos, 1f)
@@ -1712,7 +1713,7 @@ class BeatWallService : WallpaperService() {
                 val remMs = if (state.durationMs > 15_000L) (state.durationMs - state.currentPositionMs()) else 99_999L
                 val stageFade = if (remMs in 0L..7000L) (0.62f + 0.38f * (remMs / 7000f)) else 1.0f
                 // Chorus & Drop Glow: gently widens/brightens aura during loud choruses/drops and dims softly on quiet verses
-                val chorusScale = (1f + ((beatReactor.chorusIntensity - 0.30f) * 0.34f + beatReactor.bass * 0.22f) * beatReactor.liveMix) * stageFade
+                val chorusScale = (1f + ((beatReactor.chorusIntensity - 0.22f) * 0.55f + beatReactor.bass * 0.38f + beatReactor.beatHit * 0.22f) * beatReactor.liveMix) * stageFade
                 val animScale = (moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f) * chorusScale).coerceIn(0f, 1.32f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
                 proceduralAnimator.draw(
@@ -2597,9 +2598,10 @@ class BeatWallService : WallpaperService() {
                 val wave1 = 0.5f + 0.5f * sin(studioPhase * 3.1 - sym * 5.2).toFloat()
                 val wave2 = 0.5f + 0.5f * sin(studioPhase * 4.7 + b * 0.65).toFloat()
                 val organic = (0.16f + 0.84f * (0.62f * wave1 + 0.38f * wave2) * eqAmp) * bell
-                val liveVal = (0.12f + 0.88f * beatReactor.bins24[b] * eqAmp) * (0.35f + 0.65f * bell)
-                val energy = organic + (liveVal - organic) * beatReactor.liveMix
-                val halfH = (density * 3.5f + maxHalfH * energy)
+                val kickBoost = (1f + beatReactor.beatHit * 0.42f * (1f - sym * 0.65f))
+                val liveVal = (0.06f + 0.94f * beatReactor.bins24[b] * kickBoost * eqAmp) * (0.48f + 0.52f * bell)
+                val energy = (organic + (liveVal - organic) * beatReactor.liveMix).coerceIn(0.05f, 1.25f)
+                val halfH = (density * 3.5f + maxHalfH * 1.15f * energy)
                 val bx = barStartX + b * barStep
 
                 // Soft translucent bloom under-stroke (zero Gaussian blur cost) + crisp bright core bar
@@ -2692,7 +2694,14 @@ class BeatWallService : WallpaperService() {
             val headerTopShifted = headerTop + burnY
 
             if (art != null) {
-                miniArtRect.set(leftMargin, headerTopShifted, leftMargin + thumbSize, headerTopShifted + thumbSize)
+                val coverPulse = 1f + beatReactor.beatHit * beatReactor.liveMix * 0.055f
+                val pulseExpand = thumbSize * (coverPulse - 1f) * 0.5f
+                miniArtRect.set(
+                    leftMargin - pulseExpand,
+                    headerTopShifted - pulseExpand,
+                    leftMargin + thumbSize + pulseExpand,
+                    headerTopShifted + thumbSize + pulseExpand
+                )
                 val backColor = (primary and 0x00FFFFFF) or (((headerAlpha * 0.36f).toInt()) shl 24)
                 val backR = thumbSize * 1.15f
                 backlightPaint.shader = getCachedSoftRadialShader(backColor)
@@ -3010,9 +3019,9 @@ class BeatWallService : WallpaperService() {
             // Shade 1 (Unsung & all outer lines): Soft Translucent Album Color (no plain white stealing brightness)
             // Shade 2 (Active sung sweep): Bright White-Hot Pastel Glow of that same album color
             val vibrantColor = boostLyricAccent(accentColor)
-            val vocalGlow = (0.60f + beatReactor.mid * beatReactor.liveMix * 0.24f).coerceIn(0.60f, 0.84f)
+            val vocalGlow = (0.76f + beatReactor.mid * beatReactor.liveMix * 0.20f).coerceIn(0.76f, 0.96f)
             val sungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, vocalGlow) and 0x00FFFFFF
-            val unsungRgb = vibrantColor and 0x00FFFFFF
+            val unsungRgb = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.28f) and 0x00FFFFFF
 
             for (i in start..end) {
                 val layout = layouts[i]
@@ -3099,8 +3108,9 @@ class BeatWallService : WallpaperService() {
                 } else {
                     val lineStart = state.lyrics[i].timeMs
                     val nextStart = if (i + 1 < state.lyrics.size) state.lyrics[i + 1].timeMs else lineStart + 3500L
-                    val maxVocalMs = (state.lyrics[i].text.length * 95L).coerceIn(1800L, 6500L)
-                    val lineDur = minOf(nextStart - lineStart, maxVocalMs).coerceAtLeast(700L)
+                    val charLen = state.lyrics[i].text.trim().length
+                    val maxVocalMs = (charLen * 82L + 420L).coerceIn(1200L, 6200L)
+                    val lineDur = minOf(((nextStart - lineStart) * 92L) / 100L, maxVocalMs).coerceAtLeast(650L)
                     val totalSweepFrac = when {
                         i < approxIdx -> 1.0f
                         i == approxIdx -> LrcParser.computeSweepFraction(state.lyrics[i], posMs, lineDur)

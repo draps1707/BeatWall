@@ -156,11 +156,9 @@ object LrcParser {
         val result = ArrayList<LyricLine>(parsed.size + 32)
         var coveredUntilMs = -1L
         fun addDiagonalInterludeRows(startMs: Long, endMs: Long) {
-            val span = (endMs - startMs).coerceAtLeast(1000L)
-            val rows = ((span + 1400L) / 3000L).toInt().coerceIn(2, 40)
-            val step = span / rows
-            for (r in 0 until rows) {
-                result.add(LyricLine(startMs + r * step, "• • •", isInterlude = true))
+            // Strictly 1 clean interlude row so long intros never stack 3-4+ messy rows of musical notes
+            if (result.isEmpty() || !result.last().isInterlude) {
+                result.add(LyricLine(startMs, "• • •", isInterlude = true))
             }
             if (endMs > coveredUntilMs) coveredUntilMs = endMs
         }
@@ -247,7 +245,37 @@ object LrcParser {
             }
             return 1f
         }
-        return ((posMs - line.timeMs).toFloat() / (lineDurMs * 0.96f)).coerceIn(0f, 1f)
+        // Word-weighted vocal pacing for standard line-level LRC:
+        // Gives brief natural breath-pauses at punctuation (comma / danda / dash) and eases
+        // across word boundaries so the highlight feels natural instead of mechanical.
+        val raw = ((posMs - line.timeMs).toFloat() / (lineDurMs * 0.94f)).coerceIn(0f, 1f)
+        val text = line.text
+        if (text.length < 6) return raw
+        var totalWeight = 0f
+        for (i in text.indices) {
+            val ch = text[i]
+            totalWeight += when {
+                ch == ',' || ch == ';' || ch == '।' || ch == '—' || ch == '-' -> 2.8f
+                ch.isWhitespace() -> 1.35f
+                else -> 1.0f
+            }
+        }
+        val targetWeight = raw * totalWeight
+        var acc = 0f
+        for (i in text.indices) {
+            val ch = text[i]
+            val w = when {
+                ch == ',' || ch == ';' || ch == '।' || ch == '—' || ch == '-' -> 2.8f
+                ch.isWhitespace() -> 1.35f
+                else -> 1.0f
+            }
+            if (acc + w >= targetWeight) {
+                val fracInChar = ((targetWeight - acc) / w).coerceIn(0f, 1f)
+                return ((i + fracInChar) / totalChars).coerceIn(0f, 1f)
+            }
+            acc += w
+        }
+        return 1f
     }
 
     fun findLineIndex(lines: List<LyricLine>, positionMs: Long): Int {

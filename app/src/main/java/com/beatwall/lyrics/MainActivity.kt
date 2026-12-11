@@ -626,7 +626,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnToggleSmartSense.text = if (on) "On" else "Off"
         stylePill(btnToggleSmartSense, on)
         txtSmartSenseStatus.text = if (on) {
-            "Edge Charge · Thermal Guard · OLED Safe · Velvet"
+            "Midnight Velvet · 3D Tilt · Zen DND · OLED Safe"
         } else {
             "Paused · Tap On to restore Smart Sense"
         }

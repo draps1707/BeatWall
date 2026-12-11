@@ -49,8 +49,9 @@ class AudioBeatReactor(private val appContext: Context) {
     var beatHit = 0f
         private set
 
-    private var baselineOverall = 0.25f
-    private var baselineBass = 0.22f
+    private var baselineOverall = 0.22f
+    private var baselineBass = 0.18f
+    private var prevSampleBass = 0f
 
     /** 1.0 when real local audio is flowing (phone / earphones / Bluetooth), 0.0 when casting to Alexa or no permission. */
     var liveMix = 0f
@@ -134,27 +135,27 @@ class AudioBeatReactor(private val appContext: Context) {
         treble = smoothBand(treble, targetTreble)
         overall = smoothBand(overall, targetOverall)
 
-        // Slow adaptive baselines (~3.5s for chorus detection, ~0.8s for drum/tabla transient detection)
-        baselineOverall += (overall - baselineOverall) * (1f - kotlin.math.exp(-dt * 0.30f))
-        baselineBass += (bass - baselineBass) * (1f - kotlin.math.exp(-dt * 1.35f))
+        // Adaptive baselines (~3.0s for chorus detection, ~0.65s for kick/dhol/tabla transient detection)
+        baselineOverall += (overall - baselineOverall) * (1f - kotlin.math.exp(-dt * 0.35f))
+        baselineBass += (bass - baselineBass) * (1f - kotlin.math.exp(-dt * 1.6f))
 
-        // Chorus / drop bloom: rises smoothly when loudness jumps above song's rolling average
+        // Chorus / drop bloom: rises clearly when loudness surges above the song's rolling average
         val deltaLoud = (overall - baselineOverall).coerceAtLeast(0f)
-        val targetChorus = ((deltaLoud * 4.5f) + ((overall - 0.48f).coerceAtLeast(0f) * 1.4f)).coerceIn(0f, 1f)
-        val chorusRate = if (targetChorus > chorusIntensity) 2.2f else 0.85f
+        val targetChorus = ((deltaLoud * 5.2f) + ((overall - 0.35f).coerceAtLeast(0f) * 1.65f)).coerceIn(0f, 1f)
+        val chorusRate = if (targetChorus > chorusIntensity) 3.2f else 1.1f
         chorusIntensity += (targetChorus - chorusIntensity) * (1f - kotlin.math.exp(-dt * chorusRate))
 
-        // Crisp drum / tabla hit transient for cover-rim heartbeat
-        val bassJump = (bass - baselineBass - 0.06f).coerceAtLeast(0f) * 3.6f
+        // Crisp drum / dhol / tabla kick transient detector
+        val bassJump = ((bass - baselineBass - 0.025f).coerceAtLeast(0f) * 5.2f)
         if (bassJump > beatHit) {
             beatHit = bassJump.coerceIn(0f, 1f)
         } else {
-            beatHit *= kotlin.math.exp(-dt * 7.5f)
+            beatHit *= kotlin.math.exp(-dt * 6.8f)
             if (beatHit < 0.01f) beatHit = 0f
         }
 
-        val binBlendUp = 1f - kotlin.math.exp(-dt * 15f)
-        val binBlendDown = 1f - kotlin.math.exp(-dt * 7.5f)
+        val binBlendUp = 1f - kotlin.math.exp(-dt * 24f)
+        val binBlendDown = 1f - kotlin.math.exp(-dt * 9.5f)
         for (i in 0 until 24) {
             val t = targetBins24[i]
             val k = if (t > bins24[i]) binBlendUp else binBlendDown
@@ -182,39 +183,45 @@ class AudioBeatReactor(private val appContext: Context) {
                 val im = fftBuf[2 * k + 1].toFloat()
                 val mag = hypot(re, im)
                 rawEnergy += mag
-                val norm = (ln(1f + mag * 0.45f) / 3.9f).coerceIn(0f, 1f)
+                // Power-curved dynamic range so kicks & drops pop sharply instead of flattening under log()
+                val lin = (mag / 48f).coerceIn(0f, 1.35f)
+                val norm = (lin * 0.65f + (ln(1f + mag * 0.35f) / 4.2f) * 0.35f).coerceIn(0f, 1f)
+                val punch = (norm * norm * 1.25f).coerceIn(0f, 1f)
                 when {
-                    k in 1..4 -> { bSum += norm; bCnt++ }
-                    k in 5..24 -> { mSum += norm; mCnt++ }
-                    else -> { tSum += norm; tCnt++ }
+                    k in 1..4 -> { bSum += punch; bCnt++ }
+                    k in 5..24 -> { mSum += punch; mCnt++ }
+                    else -> { tSum += punch; tCnt++ }
                 }
             }
 
-            if (rawEnergy > 6f) {
+            if (rawEnergy > 4f) {
                 lastNonZeroAudioMs = nowMs
             }
 
             val bVal = if (bCnt > 0) (bSum / bCnt).coerceIn(0f, 1f) else 0f
             val mVal = if (mCnt > 0) (mSum / mCnt).coerceIn(0f, 1f) else 0f
             val tVal = if (tCnt > 0) (tSum / tCnt).coerceIn(0f, 1f) else 0f
+            val fastKick = ((bVal - prevSampleBass - 0.05f).coerceAtLeast(0f) * 4.5f).coerceIn(0f, 1f)
+            if (fastKick > beatHit) beatHit = fastKick
+            prevSampleBass = bVal
+
             targetBass = bVal
             targetMid = mVal
             targetTreble = tVal
-            targetOverall = (bVal * 0.42f + mVal * 0.38f + tVal * 0.20f).coerceIn(0f, 1f)
+            targetOverall = (bVal * 0.44f + mVal * 0.38f + tVal * 0.18f).coerceIn(0f, 1f)
 
             for (i in 0 until 12) {
                 val kStart = (1 + (i * i) / 2).coerceIn(1, maxPairs - 2)
                 val kEnd = (kStart + 1 + i / 3).coerceIn(kStart + 1, maxPairs - 1)
-                var sum = 0f
-                var cnt = 0
+                var peak = 0f
                 for (k in kStart until kEnd) {
                     val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
-                    sum += (ln(1f + mag * 0.48f) / 3.85f).coerceIn(0f, 1f)
-                    cnt++
+                    val lin = (mag / 44f).coerceIn(0f, 1.25f)
+                    val shaped = (lin * lin * 1.15f).coerceIn(0f, 1f)
+                    if (shaped > peak) peak = shaped
                 }
-                val vBin = if (cnt > 0) (sum / cnt).coerceIn(0f, 1f) else 0f
-                targetBins24[11 - i] = vBin
-                targetBins24[12 + i] = vBin
+                targetBins24[11 - i] = peak
+                targetBins24[12 + i] = peak
             }
         } catch (_: Throwable) {
             release()

@@ -112,12 +112,49 @@ object ClassicalMoodDetector {
         "philharmonic", "symphony orchestra", "chamber orchestra", "bwv ", "op. ", "k. "
     )
 
-    fun detect(title: String, artist: String): ClassicalMood {
-        val hay = "$title $artist".lowercase(Locale.US)
+    private val NON_CLASSICAL_EXCLUSIONS = listOf(
+        "dj", "clubbing", "trance", "remix", "mashup", "speed up", "sped up", "slowed",
+        "lofi", "lo-fi", "edm", "bass boosted", "trap", "rap", "hip hop", "hip-hop",
+        "ashtakam", "stotram", "stotra", "chalisa", "aarti", "arti", "mantra", "bhajan club"
+    )
 
-        // 1. Check specific Indian Ragas first
+    private val CLASSICAL_CONTEXT_HINTS = listOf(
+        "raag", "raga", "ragam", "sitar", "bansuri", "flute", "tabla", "sarod", "santoor",
+        "veena", "shehnai", "sarangi", "mridangam", "tanpura", "carnatic", "hindustani",
+        "classical", "instrumental", "alaap", "alap", "thumri", "dhrupad", "khayal",
+        "pandit", "ustad", "vidwan"
+    )
+
+    private fun containsWholeWord(hay: String, word: String): Boolean {
+        var idx = hay.indexOf(word)
+        while (idx >= 0) {
+            val leftOk = idx == 0 || !hay[idx - 1].isLetterOrDigit()
+            val end = idx + word.length
+            val rightOk = end == hay.length || !hay[end].isLetterOrDigit()
+            if (leftOk && rightOk) return true
+            idx = hay.indexOf(word, idx + 1)
+        }
+        return false
+    }
+
+    fun detect(title: String, artist: String): ClassicalMood {
+        val titleLow = title.lowercase(Locale.US)
+        val hay = "$titleLow ${artist.lowercase(Locale.US)}"
+
+        // Never classify DJ / Clubbing / Trance / Remix / Stotram / Chalisa tracks as Indian Classical Ragas
+        if (NON_CLASSICAL_EXCLUSIONS.any { containsWholeWord(hay, it) }) {
+            return ClassicalMood(InstrumentalStyle.GENERAL)
+        }
+
+        val hasClassicalContext = CLASSICAL_CONTEXT_HINTS.any { containsWholeWord(hay, it) }
+
+        // 1. Check specific Indian Ragas (whole-word in title, or with classical context so singer names like 'Megha' never misfire)
         for (r in RAGAS) {
-            if (hay.contains(r.key)) {
+            val inTitle = containsWholeWord(titleLow, r.key)
+            val isUnambiguousRaga = r.key.length >= 7 // e.g. bhimpalasi, shivranjani, chandrakauns, hamsadhwani
+            if ((inTitle && (hasClassicalContext || isUnambiguousRaga)) ||
+                (hasClassicalContext && containsWholeWord(hay, r.key))
+            ) {
                 return ClassicalMood(
                     style = InstrumentalStyle.INDIAN_CLASSICAL,
                     badgeLabel = r.label,
@@ -126,8 +163,8 @@ object ClassicalMoodDetector {
             }
         }
 
-        // 2. General Indian Classical instruments & maestros
-        if (INDIAN_KEYWORDS.any { hay.contains(it) }) {
+        // 2. General Indian Classical instruments & maestros (whole-word)
+        if (INDIAN_KEYWORDS.any { containsWholeWord(hay, it.trim()) }) {
             val instBadge = when {
                 hay.contains("sitar") -> "Indian Classical · Sitar"
                 hay.contains("bansuri") || hay.contains("flute") -> "Indian Classical · Bansuri"
