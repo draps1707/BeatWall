@@ -428,6 +428,8 @@ class BeatWallService : WallpaperService() {
         private val chromaticToScale = intArrayOf(0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6)
         private val swaraGlow = FloatArray(8)
         private var activeScaleIdx = 0
+        private var pendingScaleIdx = 0
+        private var pendingScaleHoldSec = 0f
         private var calmFallbackTimer = 0f
         private var calmFallbackStep = 0
         private val rayPos = FloatArray(2)
@@ -674,6 +676,7 @@ class BeatWallService : WallpaperService() {
             )
             updateBatteryFlags(stickyBatt)
             VaultSyncWorker.schedulePeriodicSync(applicationContext)
+            com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
             applicationContext.getSharedPreferences("beatwall_prefs", Context.MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(prefsChangeListener)
         }
@@ -2553,22 +2556,30 @@ class BeatWallService : WallpaperService() {
                 return
             }
 
-            // 1. Stationary 8-Swara Illuminated Scale (serene, liquid spotlight glide)
-            val targetIdx = if (beatReactor.liveMix > 0.20f) {
+            // 1. Stationary 8-Swara Illuminated Scale with 320ms harmonic stability hold (zero erratic jumping!)
+            val rawTargetIdx = if (beatReactor.liveMix > 0.20f) {
                 val base = chromaticToScale[beatReactor.dominantSwaraIndex.coerceIn(0, 11)]
                 if (base == 0 && beatReactor.dominantOctave >= 2) 7 else base
             } else {
                 calmFallbackTimer += dtSec
-                if (calmFallbackTimer >= 2.2f) {
+                if (calmFallbackTimer >= 2.6f) {
                     calmFallbackTimer = 0f
                     calmFallbackStep = (calmFallbackStep + 1) % 10
                 }
                 val serenePath = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 4, 2)
                 serenePath[calmFallbackStep]
             }
-            activeScaleIdx = targetIdx
-            val riseK = 1f - kotlin.math.exp(-dtSec * 4.2f)
-            val fallK = 1f - kotlin.math.exp(-dtSec * 1.9f)
+            if (rawTargetIdx == pendingScaleIdx) {
+                pendingScaleHoldSec += dtSec
+                if (pendingScaleHoldSec >= 0.32f) {
+                    activeScaleIdx = pendingScaleIdx
+                }
+            } else {
+                pendingScaleIdx = rawTargetIdx
+                pendingScaleHoldSec = 0f
+            }
+            val riseK = 1f - kotlin.math.exp(-dtSec * 2.4f)
+            val fallK = 1f - kotlin.math.exp(-dtSec * 1.3f)
             for (i in 0 until 8) {
                 val tgt = if (i == activeScaleIdx) 1f else 0f
                 val k = if (tgt > swaraGlow[i]) riseK else fallK
@@ -2609,14 +2620,18 @@ class BeatWallService : WallpaperService() {
                 if (beatReactor.liveMix > 0.25f) {
                     noteSlotPitch[slot] = beatReactor.dominantPitchNorm.coerceIn(0.10f, 0.90f)
                     noteSlotKind[slot] = when {
-                        beatReactor.beatHit > 0.48f -> 2
-                        beatReactor.treble > 0.48f -> 1
-                        else -> 0
+                        beatReactor.overall < 0.24f && noteNextSlot % 3 == 0 -> 3 // whole note + fermata
+                        beatReactor.beatHit > 0.45f -> 2 // half note
+                        beatReactor.treble > 0.45f -> 1 // beamed eighth pair
+                        noteNextSlot % 5 == 0 -> 4 // sharp + quarter
+                        noteNextSlot % 7 == 0 -> 5 // flat + quarter
+                        else -> 0 // quarter note
                     }
                 } else {
                     val sereneStaff = floatArrayOf(0.24f, 0.36f, 0.48f, 0.62f, 0.74f, 0.58f, 0.42f, 0.30f)
+                    val sereneKinds = intArrayOf(0, 1, 2, 0, 4, 1, 3, 5)
                     noteSlotPitch[slot] = sereneStaff[noteNextSlot % sereneStaff.size]
-                    noteSlotKind[slot] = if (noteNextSlot % 4 == 0) 2 else (noteNextSlot % 2)
+                    noteSlotKind[slot] = sereneKinds[noteNextSlot % sereneKinds.size]
                 }
             }
         }
@@ -2629,12 +2644,13 @@ class BeatWallService : WallpaperService() {
             masterAlpha: Int
         ) {
             if (eqAmp < 0.05f) return
-            val baseY = height * (0.935f - 0.045f * lockBlend)
+            // Cleanly visible in the open band between page dots and bottom dock icons
+            val baseY = height * (0.862f - 0.045f * lockBlend)
             val barCount = 24
-            val spanW = width * 0.84f
+            val spanW = width * 0.80f
             val startX = (width - spanW) * 0.5f
             val step = spanW / (barCount - 1)
-            val maxH = width * 0.048f * eqAmp
+            val maxH = width * 0.036f * eqAmp
             val vibrant = boostLyricAccent(accent)
             val tipCol = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.58f)
 
@@ -2707,9 +2723,8 @@ class BeatWallService : WallpaperService() {
                 canvas.drawCircle(cx, heroCy, r, baselinePaint)
             }
 
-            // 3. Large Centered Floating Hero Album Art (subtle bass thump)
-            val pulseScale = 1f + liveHit * 0.042f
-            val half = (heroSize * pulseScale) * 0.5f
+            // 3. Large Centered Floating Hero Album Art (100% still, zero bounce)
+            val half = heroSize * 0.5f
             miniArtRect.set(cx - half, heroCy - half, cx + half, heroCy + half)
             val cornerR = heroSize * 0.11f
 
@@ -2791,7 +2806,7 @@ class BeatWallService : WallpaperService() {
             // 5. Lower Stage Showcase (only when unlocked or enough room below progress bar)
             val stageCy = (progY + width * 0.21f).coerceAtMost(height * (0.81f - 0.05f * lockBlend))
             if (isIndian) {
-                drawSwaralipiStage(canvas, cx, stageCy, vibrant, brightTip, genreMood.badgeLabel, masterAlpha)
+                drawSwaralipiStage(canvas, cx, stageCy, vibrant, brightTip, genreMood.badgeLabel, state.title, state.artist, masterAlpha)
             } else if (isWestern) {
                 drawWesternStaffStage(canvas, cx, stageCy, vibrant, brightTip, genreMood.badgeLabel, masterAlpha)
             } else {
@@ -2843,6 +2858,52 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun drawMinimalBansuriIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
+            ribbonPaint.color = color
+            ribbonPaint.strokeWidth = density * 1.35f
+            ribbonPaint.alpha = alpha
+            canvas.save()
+            canvas.translate(cx, cy)
+            canvas.rotate(-22f)
+            canvas.drawLine(-r * 1.15f, 0f, r * 1.15f, 0f, ribbonPaint)
+            dotPaint.color = color
+            dotPaint.alpha = alpha
+            for (h in -2..2) {
+                canvas.drawCircle(h * r * 0.32f, 0f, density * 1.25f, dotPaint)
+            }
+            canvas.restore()
+        }
+
+        private fun drawMinimalTanpuraIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
+            ribbonPaint.color = color
+            ribbonPaint.strokeWidth = density * 1.35f
+            ribbonPaint.alpha = alpha
+            canvas.save()
+            canvas.translate(cx, cy)
+            canvas.rotate(-28f)
+            // Gourd resonator + slender neck + tuning peg crossbars
+            canvas.drawCircle(-r * 0.48f, 0f, r * 0.44f, ribbonPaint)
+            canvas.drawLine(-r * 0.04f, 0f, r * 1.12f, 0f, ribbonPaint)
+            canvas.drawLine(r * 0.85f, -r * 0.24f, r * 0.85f, r * 0.24f, ribbonPaint)
+            canvas.drawLine(r * 1.05f, -r * 0.20f, r * 1.05f, r * 0.20f, ribbonPaint)
+            canvas.restore()
+        }
+
+        private fun drawMinimalTablaIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
+            ribbonPaint.color = color
+            ribbonPaint.strokeWidth = density * 1.35f
+            ribbonPaint.alpha = alpha
+            dotPaint.color = color
+            dotPaint.alpha = (alpha * 0.85f).toInt().coerceIn(0, 255)
+            // Bayan (left, slightly larger) + Dayan (right, smaller) top-down minimalist circles with syahi dots
+            val bx = cx - r * 0.46f
+            val dx = cx + r * 0.50f
+            canvas.drawCircle(bx, cy, r * 0.48f, ribbonPaint)
+            canvas.drawCircle(bx + r * 0.08f, cy, r * 0.18f, dotPaint)
+            canvas.drawCircle(dx, cy + r * 0.06f, r * 0.36f, ribbonPaint)
+            canvas.drawCircle(dx, cy + r * 0.06f, r * 0.14f, dotPaint)
+        }
+
         private fun drawSwaralipiStage(
             canvas: Canvas,
             cx: Float,
@@ -2850,6 +2911,8 @@ class BeatWallService : WallpaperService() {
             vibrant: Int,
             brightTip: Int,
             badgeLabel: String,
+            trackTitle: String,
+            trackArtist: String,
             masterAlpha: Int
         ) {
             // Stationary Illuminated 8-Swara Scale: सा रे ग म प ध नि सां
@@ -2883,12 +2946,12 @@ class BeatWallService : WallpaperService() {
             for (i in 0 until 8) {
                 val glow = swaraGlow[i].coerceIn(0f, 1f)
                 val sx = startX + i * stepX
-                val liftY = -density * 6.5f * glow
-                val sy = cy + liftY
+                // Rock-steady baseline & fixed font size — zero bouncing or popcorn jumping!
+                val sy = cy
 
                 if (glow > 0.04f) {
-                    val haloR = width * (0.048f + 0.022f * glow)
-                    val haloA = (masterAlpha * 0.36f * glow).toInt().coerceIn(0, 255)
+                    val haloR = width * (0.052f + 0.016f * glow)
+                    val haloA = (masterAlpha * 0.34f * glow).toInt().coerceIn(0, 255)
                     orbPaint.shader = getCachedSoftRadialShader((vibrant and 0x00FFFFFF) or (haloA shl 24))
                     canvas.save()
                     try {
@@ -2901,7 +2964,7 @@ class BeatWallService : WallpaperService() {
                     }
                 }
 
-                val textSize = width * (0.046f + 0.014f * glow)
+                val textSize = width * 0.048f
                 swaraPaint.textSize = textSize
                 swaraPaint.color = ColorUtils.blendARGB(brightTip, Color.WHITE, glow * 0.92f)
                 swaraPaint.alpha = (masterAlpha * (0.32f + 0.68f * glow)).toInt().coerceIn(0, 255)
@@ -2915,9 +2978,29 @@ class BeatWallService : WallpaperService() {
                 }
             }
 
-            if (badgeLabel.isNotBlank()) {
-                drawClassicalBadge(canvas, cx, stringY + width * 0.072f, badgeLabel, vibrant, masterAlpha)
+            val badgeY = stringY + width * 0.072f
+            val labelText = badgeLabel.ifBlank { "INDIAN CLASSICAL" }
+            drawClassicalBadge(canvas, cx, badgeY, labelText, vibrant, masterAlpha)
+
+            // Minimalist monochrome line-art emblems calmly flanking the Raga badge
+            val combinedLower = (trackTitle + " " + trackArtist).lowercase(java.util.Locale.US)
+            val isFlute = combinedLower.contains("flute") || combinedLower.contains("bansuri") ||
+                combinedLower.contains("chaurasia") || combinedLower.contains("himalaya") ||
+                combinedLower.contains("ronu")
+            val badgeHalfW = (studioTimerPaint.measureText(labelText.uppercase(java.util.Locale.US)) * 0.5f)
+                .coerceAtLeast(width * 0.16f)
+            val iconR = width * 0.028f
+            val iconY = badgeY - width * 0.010f
+            val iconAlpha = (masterAlpha * 0.72f).toInt().coerceIn(0, 255)
+            val tablaGlowAlpha = (masterAlpha * (0.58f + 0.38f * (beatReactor.bass * beatReactor.liveMix))).toInt().coerceIn(0, 255)
+            val leftIconX = (cx - badgeHalfW - width * 0.068f).coerceAtLeast(width * 0.10f)
+            val rightIconX = (cx + badgeHalfW + width * 0.068f).coerceAtMost(width * 0.90f)
+            if (isFlute) {
+                drawMinimalBansuriIcon(canvas, leftIconX, iconY, iconR, brightTip, iconAlpha)
+            } else {
+                drawMinimalTanpuraIcon(canvas, leftIconX, iconY, iconR, brightTip, iconAlpha)
             }
+            drawMinimalTablaIcon(canvas, rightIconX, iconY, iconR, brightTip, tablaGlowAlpha)
         }
 
         private fun drawWesternStaffStage(
@@ -2993,40 +3076,87 @@ class BeatWallService : WallpaperService() {
                 val noteCol = if (kind == 2) Color.WHITE else brightTip
                 val nAlpha = (masterAlpha * fade * (if (kind == 2) 0.96f else 0.82f)).toInt().coerceIn(0, 255)
 
-                // Notehead (tilted filled oval)
+                val stemUp = stepIdx >= 4
+                ribbonPaint.color = noteCol
+                ribbonPaint.strokeWidth = density * 1.55f
+                ribbonPaint.alpha = nAlpha
                 dotPaint.color = noteCol
                 dotPaint.alpha = nAlpha
+
+                // Optional Sharp (#) or Flat (b) minimalist accidental left of notehead
+                if (kind == 4) {
+                    val ax = nx - rx * 2.2f
+                    ribbonPaint.strokeWidth = density * 1.15f
+                    canvas.drawLine(ax - rx * 0.35f, ny - ry * 1.4f, ax - rx * 0.35f, ny + ry * 1.4f, ribbonPaint)
+                    canvas.drawLine(ax + rx * 0.35f, ny - ry * 1.4f, ax + rx * 0.35f, ny + ry * 1.4f, ribbonPaint)
+                    canvas.drawLine(ax - rx * 0.75f, ny - ry * 0.42f, ax + rx * 0.75f, ny - ry * 0.65f, ribbonPaint)
+                    canvas.drawLine(ax - rx * 0.75f, ny + ry * 0.65f, ax + rx * 0.75f, ny + ry * 0.42f, ribbonPaint)
+                    ribbonPaint.strokeWidth = density * 1.55f
+                } else if (kind == 5) {
+                    val ax = nx - rx * 2.1f
+                    ribbonPaint.strokeWidth = density * 1.2f
+                    canvas.drawLine(ax - rx * 0.25f, ny - ry * 2.0f, ax - rx * 0.25f, ny + ry * 0.9f, ribbonPaint)
+                    arcRect.set(ax - rx * 0.25f, ny - ry * 0.25f, ax + rx * 0.65f, ny + ry * 0.85f)
+                    canvas.drawArc(arcRect, -90f, 180f, false, ribbonPaint)
+                    ribbonPaint.strokeWidth = density * 1.55f
+                }
+
+                // Notehead: hollow for Whole (3) & Half (2), filled for Quarter/Beamed
+                val isHollow = (kind == 2 || kind == 3)
                 canvas.save()
                 canvas.translate(nx, ny)
                 canvas.rotate(-18f)
                 arcRect.set(-rx, -ry, rx, ry)
-                canvas.drawOval(arcRect, dotPaint)
+                if (isHollow) canvas.drawOval(arcRect, ribbonPaint) else canvas.drawOval(arcRect, dotPaint)
                 canvas.restore()
 
-                // Stem (up for lower notes, down for upper notes)
-                val stemUp = stepIdx >= 4
-                val sx = if (stemUp) (nx + rx * 0.82f) else (nx - rx * 0.82f)
-                val syEnd = if (stemUp) (ny - stemLen) else (ny + stemLen)
-                ribbonPaint.color = noteCol
-                ribbonPaint.strokeWidth = density * 1.6f
-                ribbonPaint.alpha = nAlpha
-                canvas.drawLine(sx, ny, sx, syEnd, ribbonPaint)
-
-                // Eighth-note flag on kind == 1
-                if (kind == 1) {
-                    val dir = if (stemUp) 1f else -1f
-                    ribbonPath.reset()
-                    ribbonPath.moveTo(sx, syEnd)
-                    ribbonPath.quadTo(sx + lineGap * 0.72f, syEnd + dir * lineGap * 0.55f, sx + lineGap * 0.42f, syEnd + dir * lineGap * 1.35f)
-                    canvas.drawPath(ribbonPath, ribbonPaint)
+                if (kind == 3) {
+                    // Fermata arc + dot gracefully above sustained whole note
+                    arcRect.set(nx - rx * 1.45f, ny - lineGap * 1.45f, nx + rx * 1.45f, ny - lineGap * 0.35f)
+                    canvas.drawArc(arcRect, 180f, 180f, false, ribbonPaint)
+                    canvas.drawCircle(nx, ny - lineGap * 0.75f, density * 1.4f, dotPaint)
+                } else if (kind == 1) {
+                    // Beamed Eighth-Note Pair (♫)
+                    val nx2 = nx + lineGap * 1.15f
+                    val ny2 = (ny - lineGap * 0.45f).coerceIn(staffTop, staffTop + lineGap * 4f)
+                    canvas.save()
+                    canvas.translate(nx2, ny2)
+                    canvas.rotate(-18f)
+                    arcRect.set(-rx, -ry, rx, ry)
+                    canvas.drawOval(arcRect, dotPaint)
+                    canvas.restore()
+                    val sx1 = if (stemUp) (nx + rx * 0.82f) else (nx - rx * 0.82f)
+                    val sx2 = if (stemUp) (nx2 + rx * 0.82f) else (nx2 - rx * 0.82f)
+                    val sy1 = if (stemUp) (ny - stemLen) else (ny + stemLen)
+                    val sy2 = if (stemUp) (ny2 - stemLen) else (ny2 + stemLen)
+                    canvas.drawLine(sx1, ny, sx1, sy1, ribbonPaint)
+                    canvas.drawLine(sx2, ny2, sx2, sy2, ribbonPaint)
+                    ribbonPaint.strokeWidth = density * 2.6f
+                    canvas.drawLine(sx1, sy1, sx2, sy2, ribbonPaint)
+                    ribbonPaint.strokeWidth = density * 1.55f
+                } else {
+                    // Standard stem for Quarter / Half / Accidental notes
+                    val sx = if (stemUp) (nx + rx * 0.82f) else (nx - rx * 0.82f)
+                    val syEnd = if (stemUp) (ny - stemLen) else (ny + stemLen)
+                    canvas.drawLine(sx, ny, sx, syEnd, ribbonPaint)
                 }
 
-                // Subtle bar line on strong downbeats
                 if (kind == 2) {
-                    baselinePaint.alpha = (masterAlpha * fade * 0.40f).toInt().coerceIn(0, 255)
+                    baselinePaint.alpha = (masterAlpha * fade * 0.36f).toInt().coerceIn(0, 255)
                     canvas.drawLine(nx - lineGap * 1.1f, staffTop, nx - lineGap * 1.1f, staffTop + lineGap * 4f, baselinePaint)
                 }
             }
+
+            // Subtle dynamic expression marking (p / mf / f) calmly beneath the Treble Clef
+            val dynLabel = when {
+                beatReactor.overall * beatReactor.liveMix > 0.52f -> "f"
+                beatReactor.overall * beatReactor.liveMix > 0.24f -> "mf"
+                else -> "p"
+            }
+            studioTimerPaint.textSize = width * 0.030f
+            studioTimerPaint.color = brightTip
+            studioTimerPaint.alpha = (masterAlpha * 0.62f).toInt().coerceIn(0, 255)
+            canvas.drawText(dynLabel, clefX, staffTop + lineGap * 5.6f, studioTimerPaint)
 
             if (badgeLabel.isNotBlank()) {
                 drawClassicalBadge(canvas, cx, staffTop + lineGap * 5.6f, badgeLabel, vibrant, masterAlpha)
@@ -3095,13 +3225,12 @@ class BeatWallService : WallpaperService() {
             val headerTopShifted = headerTop + burnY
 
             if (art != null) {
-                val coverPulse = 1f + beatReactor.beatHit * beatReactor.liveMix * 0.055f
-                val pulseExpand = thumbSize * (coverPulse - 1f) * 0.5f
+                // Rock-solid, zero-bounce album cover
                 miniArtRect.set(
-                    leftMargin - pulseExpand,
-                    headerTopShifted - pulseExpand,
-                    leftMargin + thumbSize + pulseExpand,
-                    headerTopShifted + thumbSize + pulseExpand
+                    leftMargin,
+                    headerTopShifted,
+                    leftMargin + thumbSize,
+                    headerTopShifted + thumbSize
                 )
                 val backColor = (primary and 0x00FFFFFF) or (((headerAlpha * 0.36f).toInt()) shl 24)
                 val backR = thumbSize * 1.15f
@@ -3453,22 +3582,19 @@ class BeatWallService : WallpaperService() {
                 val lineAlpha = (masterAlpha * distFade * mistFactor * pausedScale).toInt().coerceIn(0, 255)
                 if (lineAlpha <= 2) continue
 
-                // Signature Corner-to-Corner Diagonal Lyrics (Bottom-Left -> Dead Center -> Top-Right)
-                // Proportional smooth spine keeps BOTH short and long lines aligned cleanly on the diagonal!
-                val vocalPulse = if (i == approxIdx) (beatReactor.mid * beatReactor.liveMix * 0.035f) else 0f
-                val scale = (1.06f + vocalPulse - 0.50f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.52f, 1.11f)
+                // Exact original corner-to-corner diagonal: Bottom-Left (4%) -> Dead Center -> Top-Right (96%)
+                val scale = (1.06f - 0.56f * smoothstep((stepDist / 3.8f).coerceIn(0f, 1f))).coerceIn(0.46f, 1.06f)
                 val relY = (lineOffset / (clipH * 0.44f)).coerceIn(-1f, 1f)
                 val maxLw = if (i in maxLineWidths.indices) maxLineWidths[i] else 0f
                 val halfScaledW = (maxLw * scale) * 0.5f
                 val layoutCenterX = centerX + layout.width * 0.5f
-                val minDx = (width * 0.05f + halfScaledW) - layoutCenterX
-                val maxDx = (width * 0.95f - halfScaledW) - layoutCenterX
-                val targetDiagDx = when {
-                    relY > 0f -> -width * 0.28f * smoothstep(relY)
-                    relY < 0f -> width * 0.28f * smoothstep(-relY)
+                val leftEdgeDx = (width * 0.04f + halfScaledW) - layoutCenterX
+                val rightEdgeDx = (width * 0.96f - halfScaledW) - layoutCenterX
+                val dx = when {
+                    relY > 0f -> leftEdgeDx * smoothstep(relY)
+                    relY < 0f -> rightEdgeDx * smoothstep(-relY)
                     else -> 0f
                 }
-                val dx = if (minDx <= maxDx) targetDiagDx.coerceIn(minDx, maxDx) else 0f
 
                 canvas.save()
                 canvas.translate(centerX + dx, yPos)

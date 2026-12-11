@@ -1,4 +1,4 @@
-name: Build BeatWall v22.3 APK
+name: Build BeatWall v22.5 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v22.3)
+      - name: Build Signed Release APK (v22.5)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v22.3.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v22.5.apk
 
-      - name: Upload BeatWall v22.3 Release APK Artifact
+      - name: Upload BeatWall v22.5 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v22.3-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v22.3.apk"
+          name: BeatWall-v22.5-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v22.5.apk"
 
-      - name: Publish GitHub Release v22.3
+      - name: Publish GitHub Release v22.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v22.3
-          name: BeatWall v22.3
-          body: "BeatWall v22.3 — Phone-Only Spotify Lock (No-Alexa Hijack) + Decluttered Accordion Settings: Locks Spotify MoodDial playback strictly to your Smartphone Connect device (explicitly ignoring Echo/Alexa/Speakers/TVs/Computers) and declutters Settings by moving Spotify 9-Axis MoodDial to the top, collapsing Wallpaper Sources, API Keys, and Advanced Lyrics Timing into 1-tap accordions, and fixing pill text clipping on One UI."
-          files: "**/app/build/outputs/apk/release/BeatWall-v22.3.apk"
+          tag_name: v22.5
+          name: BeatWall v22.5
+          body: "BeatWall v22.5 — Phone-Only Spotify Lock (No-Alexa Hijack) + Decluttered Accordion Settings: Locks Spotify MoodDial playback strictly to your Smartphone Connect device (explicitly ignoring Echo/Alexa/Speakers/TVs/Computers) and declutters Settings by moving Spotify 9-Axis MoodDial to the top, collapsing Wallpaper Sources, API Keys, and Advanced Lyrics Timing into 1-tap accordions, and fixing pill text clipping on One UI."
+          files: "**/app/build/outputs/apk/release/BeatWall-v22.5.apk"
           fail_on_unmatched_files: false

@@ -31,6 +31,9 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         val mainHandler = Handler(Looper.getMainLooper())
 
         when (intent.action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                refreshAllWidgets(appCtx)
+            }
             ACTION_PLAYER_TOGGLE -> {
                 val targetId = intent.getIntExtra(EXTRA_PLAYER_ID, MoodPlayerPref.SPOTIFY.id)
                 val target = MoodPlayerPref.fromId(targetId)

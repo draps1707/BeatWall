@@ -871,6 +871,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         refreshUi()
         refreshSkyCard()
         refreshGalleryCard()
+        MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
         updateBeatAudioUi()
         updateScriptPills()
         updateSmartSenseUi()
