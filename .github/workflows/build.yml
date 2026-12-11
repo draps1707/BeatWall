@@ -1,4 +1,4 @@
-name: Build BeatWall v21.7 APK
+name: Build BeatWall v21.9 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v21.7)
+      - name: Build Signed Release APK (v21.9)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.7.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.9.apk
 
-      - name: Upload BeatWall v21.7 Release APK Artifact
+      - name: Upload BeatWall v21.9 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v21.7-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v21.7.apk"
+          name: BeatWall-v21.9-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.9.apk"
 
-      - name: Publish GitHub Release v21.7
+      - name: Publish GitHub Release v21.9
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v21.7
-          name: BeatWall v21.7
-          body: "BeatWall v21.7 — Spotify 2026 API Fix + YouTube Music Auto-Player + Sleep-Safe Arc: Migrates Spotify playlist creation/updates to Spotify's February 2026 endpoints (POST /v1/me/playlists and PUT /v1/playlists/{id}/items), adds zero-key YouTube Music 9-Axis instant playback with Smart Auto-Player switching (Auto/Spotify/YT Music), adds ~35-min Sleep Sanctuary auto-end arc, auto-syncs the MoodDial widget on weather/time changes, boosts word-by-word lyrics with Spotify album/duration metadata, and fixes button text clipping on One UI."
-          files: "**/app/build/outputs/apk/release/BeatWall-v21.7.apk"
+          tag_name: v21.9
+          name: BeatWall v21.9
+          body: "BeatWall v21.9 — Personalized 9-Button Transparent Glass MoodDial + Instant Green/Red Tap Highlights: Replaces generic Sufi/Ghazal presets with your exact 9-button taste grid (Energetic, DJ & EDM, Unplugged, Hindi, Odia & East, English, Sacred, Classical including Odissi Ragas, Soothing), adds instant finger-press ripple + active Spotify Green / YouTube Music Red highlight on the tapped mood, and upgrades Auto-Pilot circadian windows to match."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.9.apk"
           fail_on_unmatched_files: false

@@ -98,6 +98,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.beatwall.lyrics.ACTION_MOOD_DIAL_TAP" />
+                <action android:name="com.beatwall.lyrics.ACTION_MOOD_PLAYER_TOGGLE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

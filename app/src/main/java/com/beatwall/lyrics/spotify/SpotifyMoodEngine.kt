@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -174,7 +175,7 @@ object SpotifyMoodEngine {
         val hardExclude = HashSet<String>(recentIds.size + localVaultIds.size + likedIds.size)
         hardExclude.addAll(recentIds)
         hardExclude.addAll(localVaultIds)
-        if (pureExplorer || preset == MoodPreset.BLIND_EXPLORER) {
+        if (pureExplorer) {
             hardExclude.addAll(likedIds)
         }
 
@@ -193,7 +194,7 @@ object SpotifyMoodEngine {
                 if (t.primaryArtistId in usedArtistIds) continue
                 if (t.id in recentIds) continue
                 if (enforceLocalVault && t.id in hardExclude) continue
-                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces)) continue
+                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
                 if (enforcePop && (t.popularity < minPop || t.popularity > maxPop)) continue
                 chosen.add(t)
                 usedTrackIds.add(t.id)
@@ -205,7 +206,7 @@ object SpotifyMoodEngine {
         if (chosen.size < minOf(targetCount, 16)) {
             tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = true)
         }
-        if (!pureExplorer && preset != MoodPreset.BLIND_EXPLORER && likedTracks.isNotEmpty()) {
+        if (!pureExplorer && likedTracks.isNotEmpty()) {
             val forgotten = likedTracks.filter { it.id !in recentIds && it.id !in usedTrackIds }.shuffled().take(4)
             for (fg in forgotten) {
                 if (chosen.size >= targetCount) break
@@ -269,10 +270,22 @@ object SpotifyMoodEngine {
         val sleepNote = if (targetCount == TARGET_TRACKS_SLEEP) " · ~35m Sleep Arc" else ""
         SpotifyPrefsStore.setLastDnaLabel(context, "${plan.dnaSummary}$sleepNote")
 
-        // Step 5: Smart Auto-Play — try silent background playback first, fallback to launching Spotify URI
-        val startedSilently = tryStartPlayback(token, "spotify:playlist:$playlistId")
+        // Step 5: 3-Step 1-Tap Wake & Auto-Play
+        // (1) Try silent Connect playback (active or listed smartphone device_id)
+        // (2) If Spotify is asleep, fire Assistant MEDIA_PLAY_FROM_SEARCH for the playlist to wake & play
+        // (3) Wait 1.6s for Spotify Connect to wake and fire /v1/me/player/play as a guaranteed lock-in
+        val contextUri = "spotify:playlist:$playlistId"
+        val startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
         if (!startedSilently) {
-            launchSpotifyPlaylist(context, playlistId)
+            val wokeViaSearch = launchSpotifyAutoPlayIntent(context)
+            if (!wokeViaSearch) {
+                launchSpotifyPlaylist(context, playlistId)
+            }
+            delay(1600L)
+            if (!tryStartPlaybackWithDeviceDiscovery(token, contextUri)) {
+                delay(1400L)
+                tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+            }
         }
 
         return MoodLaunchResult(
@@ -419,10 +432,58 @@ object SpotifyMoodEngine {
         return Pair(false, "HTTP $itemsCode")
     }
 
-    private fun tryStartPlayback(token: String, contextUri: String): Boolean {
+    private fun tryStartPlaybackWithDeviceDiscovery(token: String, contextUri: String): Boolean {
         val payload = JSONObject().put("context_uri", contextUri).toString()
-        val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play", payload)
-        return code in 200..299
+        val (directCode, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play", payload)
+        if (directCode in 200..299) return true
+
+        val deviceId = findSmartphoneDeviceId(token) ?: return false
+        val encId = try { URLEncoder.encode(deviceId, "UTF-8") } catch (_: Exception) { deviceId }
+        val (devCode, _) = apiSend(
+            token,
+            "PUT",
+            "https://api.spotify.com/v1/me/player/play?device_id=$encId",
+            payload
+        )
+        return devCode in 200..299
+    }
+
+    private fun findSmartphoneDeviceId(token: String): String? {
+        val body = apiGet(token, "https://api.spotify.com/v1/me/player/devices") ?: return null
+        return try {
+            val devices = JSONObject(body).optJSONArray("devices") ?: return null
+            var phoneId: String? = null
+            var fallbackId: String? = null
+            for (i in 0 until devices.length()) {
+                val d = devices.optJSONObject(i) ?: continue
+                if (d.optBoolean("is_restricted", false)) continue
+                val id = d.optString("id", "")
+                if (id.isBlank()) continue
+                if (d.optBoolean("is_active", false)) return id
+                val type = d.optString("type", "")
+                if (type.equals("Smartphone", ignoreCase = true) && phoneId == null) phoneId = id
+                if (fallbackId == null) fallbackId = id
+            }
+            phoneId ?: fallbackId
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun launchSpotifyAutoPlayIntent(context: Context): Boolean {
+        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            setPackage(PKG_SPOTIFY)
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE)
+            putExtra(MediaStore.EXTRA_MEDIA_PLAYLIST, PLAYLIST_NAME)
+            putExtra(SearchManager.QUERY, PLAYLIST_NAME)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun launchSpotifyPlaylist(context: Context, playlistId: String) {

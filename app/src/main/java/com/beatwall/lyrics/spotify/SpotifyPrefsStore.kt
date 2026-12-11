@@ -28,6 +28,7 @@ object SpotifyPrefsStore {
     private const val KEY_PLAYER_PREF = "mood_player_pref"
     private const val KEY_LAST_PLAYER_PKG = "last_player_pkg"
     private const val KEY_LAST_DNA = "last_dna_label"
+    private const val KEY_ACTIVE_MOOD_ID = "active_mood_id"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
     private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
@@ -133,6 +134,13 @@ object SpotifyPrefsStore {
 
     fun setLastDnaLabel(context: Context, label: String) {
         prefs(context).edit().putString(KEY_LAST_DNA, label).apply()
+    }
+
+    fun getActiveMoodId(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_MOOD_ID, MoodPreset.AUTO_PILOT.id).orEmpty()
+
+    fun setActiveMoodId(context: Context, moodId: String) {
+        prefs(context).edit().putString(KEY_ACTIVE_MOOD_ID, moodId).apply()
     }
 
     fun getRecentYtSeeds(context: Context): List<String> {

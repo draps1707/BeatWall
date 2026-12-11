@@ -10,14 +10,16 @@ import java.security.SecureRandom
 import java.util.Calendar
 
 enum class MoodPreset(val id: String, val label: String, val shortLabel: String) {
-    AUTO_PILOT("auto_pilot", "Auto-Pilot (Now)", "Auto Now"),
-    SACRED_STILL("sacred", "Sacred & Still", "Sacred"),
-    STRINGS_SYMPHONIES("classical", "Strings & Symphonies", "Classical"),
-    ROOTS_SOIL("roots", "Roots & Soil", "Roots"),
-    VELVET_MEHFIL("mehfil", "Velvet & Mehfil", "Mehfil"),
-    TIME_MACHINE("timemachine", "Time Machine", "Vintage"),
-    PULSE_SPARK("pulse", "Pulse & Spark", "Pulse"),
-    BLIND_EXPLORER("explorer", "Blind Explorer", "Explorer");
+    AUTO_PILOT("auto_pilot", "Auto-Pilot (Now)", "Auto-Pilot"),
+    ENERGETIC("energetic", "Energetic", "Energetic"),
+    DJ_EDM("dj_edm", "DJ & EDM", "DJ & EDM"),
+    UNPLUGGED("unplugged", "Unplugged", "Unplugged"),
+    HINDI("hindi", "Hindi", "Hindi"),
+    ODIA_EAST("odia_east", "Odia & East", "Odia & East"),
+    ENGLISH("english", "English", "English"),
+    SACRED("sacred", "Sacred", "Sacred"),
+    CLASSICAL("classical", "Classical", "Classical"),
+    SOOTHING("soothing", "Soothing", "Soothing");
 
     companion object {
         fun fromId(id: String?): MoodPreset = values().firstOrNull { it.id == id } ?: AUTO_PILOT
@@ -29,7 +31,7 @@ enum class CircadianWindow(val label: String, val allowLongPieces: Boolean) {
     MORNING_FOCUS("Morning", true),
     AFTERNOON_CRUISE("Afternoon", false),
     EVENING_SURGE("Evening", false),
-    TWILIGHT_MEHFIL("Twilight", false),
+    TWILIGHT_UNPLUGGED("Twilight", false),
     SLEEP_SANCTUARY("Sleep Safe", true)
 }
 
@@ -58,106 +60,109 @@ data class MoodRollPlan(
     val pacingArc: PacingArc,
     val queries: List<DiscoveryQuerySpec>,
     val dnaSummary: String,
-    val allowLongPieces: Boolean
+    val allowLongPieces: Boolean,
+    val allowRemixes: Boolean = false
 )
 
 /**
- * BeatWall v21.6 — 9-Axis Circadian & Weather Anti-Bubble Discovery Matrix
- *
- * Combines:
- * 1. Cultural/Language Orbit   2. Decade Window (`year:`)   3. Popularity Sweet-Spot
- * 4. Musical Texture           5. Discovery Entry Mode      6. Solar/Prahar Gravity
- * 7. Vocal/Instrumental Ratio  8. Pacing Arc                9. Hard Anti-Repetition & Junk Shield
+ * BeatWall v21.9 — Personalized 9-Axis Circadian & Weather Anti-Bubble Engine
+ * Tailored for: Hindi/Bollywood, Odia & Odissi Classical, Sanskrit Stotrams/Mantras/Bhajans,
+ * Indian & Western Classical, Telugu/Tamil/Bengali, English Motivational/Rock/Pop,
+ * Acoustic/MTV Unplugged, Fusions, DJ Mixes & EDM, and Soothing Sleep-Safe Calm.
  */
 object MoodDialMatrix {
 
     private val rng = SecureRandom()
 
     private val DECADES_ALL = listOf(
-        "1960-1974", "1975-1986", "1987-1995", "1996-2003",
-        "2004-2011", "2012-2017", "2018-2022", "2023-2026"
+        "1970-1982", "1983-1993", "1994-2002", "2003-2010",
+        "2011-2016", "2017-2021", "2022-2026"
     )
-    private val DECADES_VINTAGE = listOf("1958-1972", "1973-1984", "1985-1994", "1995-2004")
-    private val DECADES_MODERN = listOf("2010-2016", "2017-2021", "2022-2026")
+    private val DECADES_MODERN = listOf("2012-2017", "2018-2021", "2022-2026")
 
-    // Curated composer/maestro/texture seeds across all 10 cultural orbits
-    private val SEEDS_DAWN_SACRED = listOf(
-        "Sanskrit stotram", "Vedic chant peace", "Raag Bhairav bansuri",
-        "Ahir Bhairav sitar", "Uma Mohan Sanskrit", "Pt Jasraj morning",
-        "Bhikari Bal Odia bhajan", "Arabinda Muduli bhajan", "M S Subbulakshmi suprabhatam",
-        "Hariprasad Chaurasia morning flute", "Rabindra Sangeet morning", "Debussy solo piano calm"
-    )
-
-    private val SEEDS_MORNING_FOCUS = listOf(
-        "Vivaldi concerto strings", "Bach cello solo", "Chopin etude piano",
-        "Shivkumar Sharma santoor", "Amjad Ali Khan sarod", "Carnatic violin instrumental",
-        "Anoushka Shankar sitar", "Amit Trivedi acoustic", "Odia melody Akshaya Mohanty",
-        "Prafulla Kar Odia", "Ludovico Einaudi piano", "Max Richter strings"
+    private val SEEDS_SACRED = listOf(
+        "Sanskrit stotram", "Vedic mantra chant", "Sanskrit sacred song",
+        "Uma Mohan Sanskrit", "M S Subbulakshmi stotram", "Pt Jasraj bhajan",
+        "Bhikari Bal Odia bhajan", "Arabinda Muduli Odia bhajan", "Namita Agrawal Odia bhajan",
+        "Anup Jalota Hindi bhajan", "Hariharan bhajan", "Shankar Mahadevan stotram",
+        "Sounds of Isha Sanskrit", "Shiv tandav stotram classical", "Vishnu sahasranamam"
     )
 
-    private val SEEDS_AFTERNOON_CRUISE = listOf(
-        "Raag Bhimpalasi", "Raag Multani instrumental", "Salil Chowdhury melody",
-        "Madan Mohan classic", "Ilaiyaraaja melody", "M M Keeravani Telugu melody",
-        "Vidyasagar Tamil melody", "Coke Studio acoustic", "Anupam Roy Bengali",
-        "Shantanu Moitra Hindi", "Sikandar Alam Odia", "Nikhil Banerjee sitar"
+    private val SEEDS_CLASSICAL = listOf(
+        "Odissi classical raga", "Bhubaneswari Mishra Odissi", "Raghunath Panigrahi Odissi",
+        "Hariprasad Chaurasia bansuri", "Shivkumar Sharma santoor", "Nikhil Banerjee sitar",
+        "Amjad Ali Khan sarod", "Bismillah Khan shehnai", "L Subramaniam violin",
+        "M S Subbulakshmi Carnatic", "Vivaldi concerto strings", "Bach cello concerto",
+        "Mozart symphony", "Beethoven piano sonata", "Tchaikovsky strings",
+        "Debussy piano", "Chopin nocturne", "Ludovico Einaudi piano", "Max Richter strings"
     )
 
-    private val SEEDS_EVENING_ENERGETIC = listOf(
-        "Agam Carnatic rock", "Thaikkudam Bridge", "Indian Ocean band",
-        "Raghu Dixit folk", "Advaita Indian fusion", "When Chai Met Toast",
-        "The Local Train", "Coke Studio Bharat", "Raag Yaman jugalbandi",
-        "Raag Hamsadhwani", "A R Rahman Tamil energetic", "Devi Sri Prasad Telugu upbeat",
-        "Pritam acoustic rock", "Odia indie modern upbeat", "Bengali folk rock"
+    private val SEEDS_HINDI = listOf(
+        "A R Rahman Hindi melody", "Amit Trivedi Bollywood", "Pritam Bollywood deep",
+        "Shankar Ehsaan Loy Hindi", "Vishal Shekhar Hindi", "Mithoon Bollywood",
+        "R D Burman classic Hindi", "Salil Chowdhury Hindi", "Jatin Lalit 90s Hindi",
+        "Sonu Nigam melody", "KK Bollywood song", "Shreya Ghoshal Hindi",
+        "Mohit Chauhan Hindi", "Shaan Hindi melody", "Arijit Singh album cut"
     )
 
-    private val SEEDS_TWILIGHT_MEHFIL = listOf(
-        "Jagjit Singh ghazal", "Mehdi Hassan ghazal", "Begum Akhtar ghazal",
-        "Nusrat Fateh Ali Khan qawwali", "Abida Parveen sufi", "MTV Unplugged Hindi",
-        "Kaushiki Chakraborty thumri", "Raag Bageshri", "Raag Yaman Kalyan",
-        "Papon acoustic", "Shreya Ghoshal unplugged", "Bengali adhunik night",
-        "Odia romantic classic", "Yo Yo Ma cello solo"
+    private val SEEDS_ODIA_EAST = listOf(
+        "Akshaya Mohanty Odia", "Prafulla Kar Odia", "Sikandar Alam Odia",
+        "Human Sagar Odia melody", "Swayam Padhi Odia", "Odia modern romantic",
+        "Odia evergreen melody", "Rabindra Sangeet Bengali", "Anupam Roy Bengali",
+        "Nachiketa Bengali", "Ilaiyaraaja Tamil melody", "A R Rahman Tamil",
+        "Harris Jayaraj Tamil", "M M Keeravani Telugu", "Devi Sri Prasad Telugu",
+        "Thaman Telugu melody", "Sid Sriram Telugu Tamil"
     )
 
-    private val SEEDS_SLEEP_SANCTUARY = listOf(
-        "Raag Darbari Kanada alap", "Raag Malkauns flute", "Chopin nocturne piano",
-        "Erik Satie gymnopedie", "Claude Debussy clair de lune", "tanpura meditation ambient",
-        "Sanskrit shanti mantra calm", "solo harp sleep classical", "bansuri night alap",
-        "Max Richter sleep", "Nils Frahm soft piano", "Ronu Majumdar night flute"
+    private val SEEDS_ENGLISH = listOf(
+        "English rock classic anthem", "motivational English rock pop", "Imagine Dragons rock pop",
+        "Coldplay melodic rock", "Linkin Park energetic", "OneRepublic pop rock",
+        "Queen classic rock", "Hans Zimmer epic motivational", "Ed Sheeran acoustic pop",
+        "John Mayer acoustic", "Adele pop vocal", "The Script pop rock",
+        "Fall Out Boy energetic", "Avicii melodic pop", "Sia motivational pop"
+    )
+
+    private val SEEDS_ENERGETIC = listOf(
+        "motivational workout rock English", "energetic rock pop anthem", "Indian folk rock fusion",
+        "Agam Carnatic rock", "Thaikkudam Bridge fusion", "Indian Ocean band",
+        "Raghu Dixit energetic", "The Local Train Hindi rock", "Advaita Indian fusion",
+        "A R Rahman energetic Bollywood", "Vishal Shekhar high energy", "Pritam rock Bollywood",
+        "Anirudh Ravichander energetic", "Devi Sri Prasad mass upbeat", "epic orchestral motivation"
+    )
+
+    private val SEEDS_DJ_EDM = listOf(
+        "progressive house EDM", "melodic EDM electronic", "Avicii Martin Garrix EDM",
+        "Alan Walker electronic", "Kygo tropical house", "David Guetta dance mix",
+        "Bollywood DJ remix party", "Nucleya Indian bass EDM", "Ritviz electronic fusion",
+        "DJ Chetas Bollywood mix", "KSHMR Indian EDM", "electronic dance drop",
+        "uplifting trance EDM", "Odia DJ remix dance"
+    )
+
+    private val SEEDS_UNPLUGGED = listOf(
+        "MTV Unplugged India", "Bollywood unplugged acoustic", "Hindi acoustic guitar cover",
+        "Coke Studio India acoustic", "Arijit Singh MTV Unplugged", "Pritam MTV Unplugged",
+        "Shreya Ghoshal unplugged", "Papon acoustic unplugged", "When Chai Met Toast acoustic",
+        "English acoustic unplugged", "MTV Unplugged rock acoustic", "Odia acoustic unplugged",
+        "Tamil acoustic unplugged", "Prateek Kuhad acoustic"
+    )
+
+    private val SEEDS_SOOTHING = listOf(
+        "soothing Indian flute bansuri", "peaceful Bollywood soft melody", "calm Odia soft melody",
+        "Raag Yaman soothing", "Raag Darbari Kanada calm", "Raag Bageshri flute",
+        "Chopin nocturne calm", "Erik Satie soothing piano", "Debussy clair de lune",
+        "soothing acoustic guitar", "peaceful Sanskrit shanti mantra", "relaxing piano strings",
+        "Nils Frahm soft piano", "Ronu Majumdar calm flute"
     )
 
     private val SEEDS_WEATHER_RAIN = listOf(
-        "Raag Megh Malhar", "Miyan Ki Malhar", "Raag Desh monsoon",
-        "monsoon ghazal rain", "Rabindra Sangeet barsha", "Odia barsha song",
-        "Ilaiyaraaja rain melody", "A R Rahman rain acoustic"
-    )
-
-    private val SEEDS_ROOTS_REGIONAL = listOf(
-        "Akshaya Mohanty Odia", "Prafulla Kar Odia", "Sikandar Alam Odia",
-        "Odia indie melody", "Rabindra Sangeet classic", "Chandrabindoo Bengali",
-        "Anupam Roy Bengali", "Ilaiyaraaja Tamil classic", "A R Rahman Tamil deep",
-        "M M Keeravani Telugu", "Veturi Telugu melody", "Carnatic vocal kriti"
-    )
-
-    private val SEEDS_CLASSICAL_EAST_WEST = listOf(
-        "Hariprasad Chaurasia bansuri", "Nikhil Banerjee sitar", "Vilayat Khan sitar",
-        "Shivkumar Sharma santoor", "Bismillah Khan shehnai", "L Subramaniam violin",
-        "M S Subbulakshmi Carnatic", "Bach violin concerto", "Vivaldi four seasons",
-        "Tchaikovsky cello", "Rachmaninoff piano", "Debussy nocturne", "Beethoven sonata"
-    )
-
-    private val SEEDS_BLIND_EXPLORER = listOf(
-        "Japanese city pop 1980", "Persian santoor traditional", "Spanish classical guitar",
-        "Celtic acoustic folk", "Nordic neoclassical piano", "Pakistani indie acoustic",
-        "Bossa nova acoustic guitar", "Turkish oud instrumental", "Carnatic mandolin U Srinivas",
-        "Bengali baul folk", "Assamese folk acoustic", "Afro jazz instrumental",
-        "French chanson acoustic", "Irish fiddle traditional", "Ambient cello solo"
+        "Raag Megh Malhar", "Miyan Ki Malhar", "Bollywood monsoon melody",
+        "Odia barsha song", "Rabindra Sangeet barsha", "Ilaiyaraaja rain melody",
+        "A R Rahman monsoon acoustic"
     )
 
     fun detectLiveWindow(context: Context): CircadianWindow {
         val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
-        val minute = cal.get(Calendar.MINUTE)
-        val mins = hour * 60 + minute
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
 
         val isDnd = try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -168,7 +173,6 @@ object MoodDialMatrix {
             false
         }
 
-        // Sleep-safe DND override after 8:30 PM or before 6:00 AM
         if (isDnd && (mins >= 20 * 60 + 30 || mins < 6 * 60)) {
             return CircadianWindow.SLEEP_SANCTUARY
         }
@@ -178,7 +182,7 @@ object MoodDialMatrix {
             mins in (8 * 60) until (12 * 60 + 30) -> CircadianWindow.MORNING_FOCUS
             mins in (12 * 60 + 30) until (16 * 60 + 30) -> CircadianWindow.AFTERNOON_CRUISE
             mins in (16 * 60 + 30) until (20 * 60 + 30) -> CircadianWindow.EVENING_SURGE
-            mins in (20 * 60 + 30) until (22 * 60 + 30) -> CircadianWindow.TWILIGHT_MEHFIL
+            mins in (20 * 60 + 30) until (22 * 60 + 30) -> CircadianWindow.TWILIGHT_UNPLUGGED
             else -> CircadianWindow.SLEEP_SANCTUARY
         }
     }
@@ -194,12 +198,12 @@ object MoodDialMatrix {
             else -> "Clear"
         }
         val vibe = when (window) {
-            CircadianWindow.DAWN_WAKEUP -> "Raga & Sanskrit"
-            CircadianWindow.MORNING_FOCUS -> "Classical & Crisp Indie"
-            CircadianWindow.AFTERNOON_CRUISE -> "Mid-Tempo Deep Cuts"
-            CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Fusion & Malhar" else "Energetic Fusion"
-            CircadianWindow.TWILIGHT_MEHFIL -> "Ghazal & Unplugged"
-            CircadianWindow.SLEEP_SANCTUARY -> "Sleep-Safe Nocturnes"
+            CircadianWindow.DAWN_WAKEUP -> "Bhajan · Sanskrit · Raga"
+            CircadianWindow.MORNING_FOCUS -> "Classical & Crisp Melodies"
+            CircadianWindow.AFTERNOON_CRUISE -> "Bollywood · Odia · Regional"
+            CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Fusion & Monsoon" else "Energetic · Rock · Fusion"
+            CircadianWindow.TWILIGHT_UNPLUGGED -> "Unplugged & Acoustic"
+            CircadianWindow.SLEEP_SANCTUARY -> "Soothing · Sleep-Safe"
         }
         return "${window.label} · $wTag · $vibe"
     }
@@ -222,102 +226,106 @@ object MoodDialMatrix {
         }
 
         val allowLong = when (preset) {
-            MoodPreset.SACRED_STILL, MoodPreset.STRINGS_SYMPHONIES -> true
+            MoodPreset.SACRED, MoodPreset.CLASSICAL, MoodPreset.SOOTHING -> true
             MoodPreset.AUTO_PILOT -> window.allowLongPieces
             else -> false
         }
+        val allowRemixes = preset == MoodPreset.DJ_EDM ||
+            (preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.EVENING_SURGE)
 
-        // Base seed pool according to preset + biological circadian guardrails
         val pool = ArrayList<String>()
         when (preset) {
             MoodPreset.AUTO_PILOT -> {
                 when (window) {
                     CircadianWindow.DAWN_WAKEUP -> {
-                        pool.addAll(SEEDS_DAWN_SACRED)
-                        if (isSunday) pool.addAll(SEEDS_CLASSICAL_EAST_WEST.take(4))
+                        pool.addAll(SEEDS_SACRED)
+                        pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
+                        if (isSunday) pool.addAll(SEEDS_CLASSICAL.take(4))
                     }
                     CircadianWindow.MORNING_FOCUS -> {
-                        pool.addAll(SEEDS_MORNING_FOCUS)
-                        if (heavyClassicalWeek) pool.addAll(SEEDS_ROOTS_REGIONAL.take(5))
+                        pool.addAll(SEEDS_CLASSICAL)
+                        if (heavyClassicalWeek) {
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_ODIA_EAST.shuffled(rng).take(4))
+                        } else {
+                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                        }
                     }
                     CircadianWindow.AFTERNOON_CRUISE -> {
-                        pool.addAll(SEEDS_AFTERNOON_CRUISE)
-                        pool.addAll(SEEDS_ROOTS_REGIONAL.shuffled(rng).take(4))
+                        pool.addAll(SEEDS_HINDI.shuffled(rng).take(5))
+                        pool.addAll(SEEDS_ODIA_EAST.shuffled(rng).take(5))
+                        pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
                     }
                     CircadianWindow.EVENING_SURGE -> {
-                        pool.addAll(SEEDS_EVENING_ENERGETIC)
+                        pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(6))
+                        pool.addAll(SEEDS_DJ_EDM.shuffled(rng).take(4))
+                        pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
                     }
-                    CircadianWindow.TWILIGHT_MEHFIL -> {
-                        pool.addAll(SEEDS_TWILIGHT_MEHFIL)
+                    CircadianWindow.TWILIGHT_UNPLUGGED -> {
+                        pool.addAll(SEEDS_UNPLUGGED)
+                        pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(4))
+                        pool.addAll(SEEDS_ODIA_EAST.shuffled(rng).take(3))
                     }
                     CircadianWindow.SLEEP_SANCTUARY -> {
-                        pool.addAll(SEEDS_SLEEP_SANCTUARY)
+                        pool.addAll(SEEDS_SOOTHING)
                     }
                 }
                 if (isRain && window != CircadianWindow.SLEEP_SANCTUARY) {
                     pool.addAll(SEEDS_WEATHER_RAIN.shuffled(rng).take(3))
                 }
             }
-            MoodPreset.SACRED_STILL -> pool.addAll(SEEDS_DAWN_SACRED)
-            MoodPreset.STRINGS_SYMPHONIES -> {
-                pool.addAll(SEEDS_CLASSICAL_EAST_WEST)
+            MoodPreset.ENERGETIC -> pool.addAll(SEEDS_ENERGETIC)
+            MoodPreset.DJ_EDM -> pool.addAll(SEEDS_DJ_EDM)
+            MoodPreset.UNPLUGGED -> pool.addAll(SEEDS_UNPLUGGED)
+            MoodPreset.HINDI -> pool.addAll(SEEDS_HINDI)
+            MoodPreset.ODIA_EAST -> pool.addAll(SEEDS_ODIA_EAST)
+            MoodPreset.ENGLISH -> pool.addAll(SEEDS_ENGLISH)
+            MoodPreset.SACRED -> pool.addAll(SEEDS_SACRED)
+            MoodPreset.CLASSICAL -> {
+                pool.addAll(SEEDS_CLASSICAL)
                 if (window == CircadianWindow.DAWN_WAKEUP) pool.add("Raag Bhairav")
                 if (window == CircadianWindow.EVENING_SURGE) pool.add("Raag Yaman")
                 if (window == CircadianWindow.SLEEP_SANCTUARY) pool.add("Raag Darbari Kanada")
             }
-            MoodPreset.ROOTS_SOIL -> pool.addAll(SEEDS_ROOTS_REGIONAL)
-            MoodPreset.VELVET_MEHFIL -> pool.addAll(SEEDS_TWILIGHT_MEHFIL)
-            MoodPreset.TIME_MACHINE -> {
-                pool.addAll(SEEDS_AFTERNOON_CRUISE)
-                pool.addAll(SEEDS_ROOTS_REGIONAL)
-                pool.addAll(SEEDS_TWILIGHT_MEHFIL.take(6))
-            }
-            MoodPreset.PULSE_SPARK -> pool.addAll(SEEDS_EVENING_ENERGETIC)
-            MoodPreset.BLIND_EXPLORER -> pool.addAll(SEEDS_BLIND_EXPLORER)
+            MoodPreset.SOOTHING -> pool.addAll(SEEDS_SOOTHING)
         }
 
         val pickedSeeds = pool.distinct().shuffled(rng).take(6)
 
-        // Axis 3: Anti-Cliché Popularity Tier (strictly avoids 76..100 viral loop)
         val popBandRoll = rng.nextInt(5)
         val (minPop, maxPop, popLabel) = when (popBandRoll) {
-            0 -> Triple(8, 38, "Underground")
-            1 -> Triple(18, 52, "Hidden Gems")
-            2 -> Triple(30, 65, "Cult Cuts")
-            3 -> Triple(15, 68, "Deep Mix")
-            else -> Triple(10, 62, "Fresh Cuts")
+            0 -> Triple(10, 42, "Hidden Gems")
+            1 -> Triple(20, 56, "Fresh Cuts")
+            2 -> Triple(30, 68, "Cult Picks")
+            3 -> Triple(15, 72, "Deep Mix")
+            else -> Triple(12, 65, "Unheard Mix")
         }
 
-        // Axis 8: Pacing Arc
         val pacingArc = when {
             preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.DAWN_WAKEUP -> PacingArc.SUNRISE_BUILD
-            preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.TWILIGHT_MEHFIL -> PacingArc.SUNSET_WINDDOWN
-            preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.SLEEP_SANCTUARY -> PacingArc.STEADY_FLOW
+            preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.TWILIGHT_UNPLUGGED -> PacingArc.SUNSET_WINDDOWN
+            preset == MoodPreset.SOOTHING || (preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.SLEEP_SANCTUARY) -> PacingArc.STEADY_FLOW
             else -> PacingArc.values()[rng.nextInt(PacingArc.values().size)]
         }
 
         val specs = ArrayList<DiscoveryQuerySpec>(pickedSeeds.size)
         var headlineEra = "Multi-Era"
         for ((idx, seed) in pickedSeeds.withIndex()) {
-            // Axis 2 + Axis 5: Roll era filter & deep-offset mining on alternating queries
             val useYearFilter = when (preset) {
-                MoodPreset.TIME_MACHINE -> true
-                MoodPreset.SACRED_STILL, MoodPreset.STRINGS_SYMPHONIES -> false
+                MoodPreset.SACRED, MoodPreset.CLASSICAL, MoodPreset.SOOTHING -> false
                 else -> (idx % 2 == 0)
             }
-            val era = when {
-                preset == MoodPreset.TIME_MACHINE -> DECADES_VINTAGE[rng.nextInt(DECADES_VINTAGE.size)]
-                preset == MoodPreset.PULSE_SPARK -> DECADES_MODERN[rng.nextInt(DECADES_MODERN.size)]
+            val era = when (preset) {
+                MoodPreset.DJ_EDM, MoodPreset.UNPLUGGED -> DECADES_MODERN[rng.nextInt(DECADES_MODERN.size)]
                 else -> DECADES_ALL[rng.nextInt(DECADES_ALL.size)]
             }
             if (idx == 0 && useYearFilter) headlineEra = era
 
             val fullQuery = if (useYearFilter) "$seed year:$era" else seed
-            // Deep-offset mining: jump past top-10 viral hits while staying safely inside catalog depth
             val maxOffset = when (preset) {
-                MoodPreset.ROOTS_SOIL, MoodPreset.SACRED_STILL -> 45
-                MoodPreset.BLIND_EXPLORER -> 90
-                else -> 140
+                MoodPreset.ODIA_EAST, MoodPreset.SACRED -> 40
+                MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> 70
+                else -> 130
             }
             val offset = if (idx == 0) rng.nextInt(20) else 10 + rng.nextInt(maxOffset)
             specs.add(
@@ -342,20 +350,26 @@ object MoodDialMatrix {
             pacingArc = pacingArc,
             queries = specs,
             dnaSummary = dna,
-            allowLongPieces = allowLong
+            allowLongPieces = allowLong,
+            allowRemixes = allowRemixes
         )
     }
 
-    private val JUNK_TITLE_REGEX = Regex(
-        """\b(karaoke|8d\s*audio|slowed|reverb|sped\s*up|lofi\s*flip|ringtone|tribute\s*to|made\s*famous\s*by)\b""",
+    private val HARD_JUNK_REGEX = Regex(
+        """\b(karaoke|8d\s*audio|ringtone|tribute\s*to|made\s*famous\s*by)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SLOWED_REMIX_REGEX = Regex(
+        """\b(slowed|reverb|sped\s*up|lofi\s*flip)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    fun isCleanTrack(name: String, durationMs: Long, allowLongPieces: Boolean): Boolean {
+    fun isCleanTrack(name: String, durationMs: Long, allowLongPieces: Boolean, allowRemixes: Boolean = false): Boolean {
         if (name.isBlank()) return false
-        if (JUNK_TITLE_REGEX.containsMatchIn(name)) return false
+        if (HARD_JUNK_REGEX.containsMatchIn(name)) return false
+        if (!allowRemixes && SLOWED_REMIX_REGEX.containsMatchIn(name)) return false
         if (durationMs < 85_000L) return false
-        val maxDur = if (allowLongPieces) 38L * 60_000L else 11L * 60_000L
+        val maxDur = if (allowLongPieces) 38L * 60_000L else 12L * 60_000L
         if (durationMs > maxDur) return false
         return true
     }
