@@ -1,4 +1,4 @@
-name: Build BeatWall v20.8 APK
+name: Build BeatWall v21.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v20.8)
+      - name: Build Signed Release APK (v21.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v20.8.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v21.0.apk
 
-      - name: Upload BeatWall v20.8 Release APK Artifact
+      - name: Upload BeatWall v21.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v20.8-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v20.8.apk"
+          name: BeatWall-v21.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v21.0.apk"
 
-      - name: Publish GitHub Release v20.8
+      - name: Publish GitHub Release v21.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v20.8
-          name: BeatWall v20.8
-          body: "BeatWall v20.8 — Live Beat & Lyrics Pro Edition: Adds Chorus & Drop Glow (adaptive loudness-baseline aura bloom), Live Tempo-Matched Cover Rim Heartbeat (mini album rim pulses on real drum/tabla hits), True Word-by-Word Karaoke for Enhanced LRC (<mm:ss.xx>) tracks with seamless line fallback, and Smart Script Choice (Auto / Hinglish / Hindi) in Settings with instant track refresh."
-          files: "**/app/build/outputs/apk/release/BeatWall-v20.8.apk"
+          tag_name: v21.0
+          name: BeatWall v21.0
+          body: "BeatWall v21.0 — S23 Ultra Sense & Studio Edition: Adds ambient-light Midnight Velvet night dimming, zero-bloat 3D Floating-Glass Tilt parallax, Do Not Disturb Zen Mode, liquid-light Charging Shimmer, ultrasonic Fingerprint Unlock Ripple, Touch & S Pen Living Canvas (mist/starlight trail, triple-tap Photo Vault cycle, double-tap mini cover Play/Pause), Graceful 12s Pause Melt, End-of-Song Stage Lights fade, Living-Day Mood Blend, Genre-Aware visual personality, NotebookLM Live Studio Voice ribbons, and 100% offline Weekly Music Pulse + Shareable Lyric Cards."
+          files: "**/app/build/outputs/apk/release/BeatWall-v21.0.apk"
           fail_on_unmatched_files: false

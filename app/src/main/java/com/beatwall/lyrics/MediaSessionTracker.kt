@@ -44,8 +44,18 @@ data class ActiveTrackState(
     val playbackSpeed: Float,
     val isNotebookLm: Boolean = false,
     val isFetchingLyrics: Boolean = false,
-    val isArtForCurrentTrack: Boolean = true
+    val isArtForCurrentTrack: Boolean = true,
+    val pausedSinceMs: Long = 0L
 ) {
+    fun isGracefullyPaused(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        return !isPlaying && pausedSinceMs > 0L && (nowElapsedMs - pausedSinceMs) >= 12_000L
+    }
+
+    fun currentLyricLineText(offsetMs: Long = 0L): String {
+        if (lyrics.isEmpty()) return ""
+        val idx = LrcParser.findLineIndex(lyrics, (currentPositionMs() + offsetMs).coerceAtLeast(0L))
+        return if (idx in lyrics.indices) lyrics[idx].text.trim() else ""
+    }
     fun currentPositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
         val raw = if (!isPlaying) {
             basePositionMs.coerceAtLeast(0L)
@@ -142,18 +152,37 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             }
             if (abs(newEst - prevEst) < 80L) return
         }
+        val nextPausedSince = when {
+            freshPlaying -> 0L
+            existing.pausedSinceMs > 0L -> existing.pausedSinceMs
+            else -> SystemClock.elapsedRealtime()
+        }
         val updated = existing.copy(
             isPlaying = freshPlaying,
             basePositionMs = freshPos,
             lastUpdateElapsedMs = freshElapsed,
-            playbackSpeed = freshSpeed
+            playbackSpeed = freshSpeed,
+            pausedSinceMs = nextPausedSince
         )
         currentState = updated
         notifyListeners(updated)
     }
 
+    fun getCurrentState(): ActiveTrackState? = currentState
+
     fun resyncNow() {
         mainHandler.post { resyncPositionFromController(onlyIfDrifted = false) }
+    }
+
+    fun togglePlayPause(): Boolean {
+        val ctrl = activeController ?: return false
+        return try {
+            val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
+            if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun refetchCurrentTrackLyrics() {
@@ -424,8 +453,15 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             return
         }
 
+        val nowPlaying = stateCode == PlaybackState.STATE_PLAYING
+        val nextPausedSince = when {
+            nowPlaying -> 0L
+            existing.pausedSinceMs > 0L -> existing.pausedSinceMs
+            else -> SystemClock.elapsedRealtime()
+        }
         val updated = existing.copy(
-            isPlaying = stateCode == PlaybackState.STATE_PLAYING,
+            isPlaying = nowPlaying,
+            pausedSinceMs = nextPausedSince,
             showLyrics = existing.lyrics.isNotEmpty() &&
                 (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING || stateCode == PlaybackState.STATE_PAUSED),
             basePositionMs = (pb?.position ?: existing.basePositionMs).coerceAtLeast(0L),
@@ -794,6 +830,16 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     }
 
     private fun notifyListeners(state: ActiveTrackState?) {
+        if (state != null && state.isPlaying && state.title.isNotBlank()) {
+            ListeningPulseStore.recordTrackPlay(
+                appContext,
+                state.title,
+                state.artist,
+                state.packageName,
+                state.durationMs,
+                state.isNotebookLm
+            )
+        }
         listeners.toList().forEach { it.onTrackStateChanged(state) }
     }
 

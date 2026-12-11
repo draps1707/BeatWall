@@ -99,13 +99,14 @@ object GalleryPreferences {
     const val KEY_WEATHER_PREVIEW = "gallery_weather_preview"
     const val KEY_LYRICS_OFFSET_MS = "lyrics_sync_offset_ms"
     const val KEY_LYRIC_SCRIPT = "lyrics_script_pref"
+    const val KEY_SMART_SENSE = "s23_smart_sense_enabled"
 
     fun isGalleryWeatherKey(key: String?): Boolean {
         return key == KEY_WEATHER_PLACEMENT || key == KEY_WEATHER_INTENSITY || key == KEY_WEATHER_PREVIEW
     }
 
     fun isLyricsKey(key: String?): Boolean {
-        return key == KEY_LYRICS_OFFSET_MS || key == KEY_LYRIC_SCRIPT
+        return key == KEY_LYRICS_OFFSET_MS || key == KEY_LYRIC_SCRIPT || key == KEY_SMART_SENSE
     }
 
     fun getLyricsOffsetMs(context: Context): Int {
@@ -124,6 +125,17 @@ object GalleryPreferences {
         val id = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getInt(KEY_LYRIC_SCRIPT, LyricScriptPref.AUTO.id)
         return LyricScriptPref.fromId(id)
+    }
+
+    fun getSmartSenseEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SMART_SENSE, true)
+    }
+
+    fun setSmartSenseEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_SMART_SENSE, enabled)
+            .apply()
     }
 
     fun setLyricScriptPref(context: Context, pref: LyricScriptPref) {

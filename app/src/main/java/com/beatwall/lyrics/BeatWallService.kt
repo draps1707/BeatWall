@@ -1,6 +1,7 @@
 package com.beatwall.lyrics
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.WallpaperColors
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -37,6 +38,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.WindowManager
@@ -91,11 +93,31 @@ class BeatWallService : WallpaperService() {
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var lyricsOffsetMs: Long = GalleryPreferences.getLyricsOffsetMs(applicationContext).toLong()
         private var targetPageOffset = 0f
+        private val deviceSense = DeviceSenseEngine(applicationContext)
+        private var smartSenseEnabled: Boolean = GalleryPreferences.getSmartSenseEnabled(applicationContext)
         private var rawTiltX = 0f
         private var rawTiltY = 0f
+        private var smoothTiltX = 0f
+        private var smoothTiltY = 0f
         private var tiltRegistered = false
         private var prevChargingState: Boolean? = null
         private var smoothZoom = 0f
+        private var pauseMeltAlpha = 1f
+
+        // Zero-allocation pooled Touch & S Pen Living Canvas (14 spark slots)
+        private val touchMaxSparks = 14
+        private val touchSparkX = FloatArray(14)
+        private val touchSparkY = FloatArray(14)
+        private val touchSparkAge = FloatArray(14) { 99f }
+        private var touchSparkHead = 0
+        private var lastTouchSpawnMs = 0L
+        private var lastEmptyTapMs = 0L
+        private var emptyTapCount = 0
+        private var lastCoverTapMs = 0L
+        private val senseOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val senseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
 
         private val tiltListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -108,10 +130,19 @@ class BeatWallService : WallpaperService() {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
 
+        private fun hasActiveTouchSparks(): Boolean {
+            for (i in 0 until touchMaxSparks) {
+                if (touchSparkAge[i] < 0.85f) return true
+            }
+            return false
+        }
+
         private fun updateTiltSensor() {
+            val senseActive = smartSenseEnabled && visible && powerManager.isInteractive && !isLowBattery
+            deviceSense.setSensorsActive(senseActive)
             val sm = sensorManager ?: return
-            // v16.0 Ultra-Cool: keep gravity/gyro sensor permanently off to eliminate continuous sensor-hub wakeups & heat
-            val shouldListen = false
+            // Ultra-cool 3D Floating-Glass Tilt: SENSOR_DELAY_NORMAL only while visible, awake, not low-battery, not Zen DND
+            val shouldListen = senseActive && !deviceSense.isZenDnd
             if (shouldListen && !tiltRegistered) {
                 val sensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
                     ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -262,6 +293,8 @@ class BeatWallService : WallpaperService() {
                 }
                 if (GalleryPreferences.isLyricsKey(key)) {
                     lyricsOffsetMs = GalleryPreferences.getLyricsOffsetMs(applicationContext).toLong()
+                    smartSenseEnabled = GalleryPreferences.getSmartSenseEnabled(applicationContext)
+                    updateTiltSensor()
                     if (visible && surfaceReady && powerManager.isInteractive) {
                         snapToCurrentPosition(forceHardSnap = false)
                         updateLoopState()
@@ -551,13 +584,19 @@ class BeatWallService : WallpaperService() {
                             }
                         }
                         Intent.ACTION_USER_PRESENT -> {
-                            // Ensure S23 Ultra ultrasonic fingerprint unlock from screen-off paints fresh photo immediately
+                            if (smartSenseEnabled && !isLowBattery && !deviceSense.isZenDnd) {
+                                deviceSense.triggerUnlockRipple()
+                            }
                             if (visible && surfaceReady) {
                                 drawSingleStaticFrame()
                             }
                         }
                         Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
                         PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updateBatteryFlags(null)
+                        NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                            deviceSense.refreshDndState()
+                            updateTiltSensor()
+                        }
                     }
                     if (visible && powerManager.isInteractive) {
                         snapToCurrentPosition()
@@ -571,7 +610,7 @@ class BeatWallService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
-            setTouchEventsEnabled(false)
+            setTouchEventsEnabled(true)
             tracker.addListener(this)
             auraEngine.addEngineListener(galleryEngineListener)
             val filter = IntentFilter().apply {
@@ -580,6 +619,7 @@ class BeatWallService : WallpaperService() {
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             }
             val stickyBatt = ContextCompat.registerReceiver(
                 this@BeatWallService,
@@ -593,9 +633,58 @@ class BeatWallService : WallpaperService() {
                 .registerOnSharedPreferenceChangeListener(prefsChangeListener)
         }
 
+        override fun onTouchEvent(event: MotionEvent) {
+            if (!smartSenseEnabled || !visible || keyguardManager.isKeyguardLocked || isLowBattery || deviceSense.isZenDnd) {
+                super.onTouchEvent(event)
+                return
+            }
+            val x = event.x
+            val y = event.y
+            val action = event.actionMasked
+            val nowMs = SystemClock.elapsedRealtime()
+            postRender {
+                val st = activeState
+                val musicVisible = st != null && pauseMeltAlpha > 0.35f
+                if (action == MotionEvent.ACTION_DOWN) {
+                    if (musicVisible && miniArtRect.width() > 20f && miniArtRect.contains(x, y)) {
+                        if (nowMs - lastCoverTapMs in 60L..380L) {
+                            lastCoverTapMs = 0L
+                            tracker.togglePlayPause()
+                        } else {
+                            lastCoverTapMs = nowMs
+                        }
+                    } else if (!musicVisible && auraConfig.mode == WallpaperMode.AURA) {
+                        if (nowMs - lastEmptyTapMs <= 420L) {
+                            emptyTapCount++
+                        } else {
+                            emptyTapCount = 1
+                        }
+                        lastEmptyTapMs = nowMs
+                        if (emptyTapCount >= 3) {
+                            emptyTapCount = 0
+                            auraEngine.advanceImmediately()
+                            updateLoopState()
+                        }
+                    }
+                }
+                if (!musicVisible && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE)) {
+                    if (nowMs - lastTouchSpawnMs >= 32L) {
+                        lastTouchSpawnMs = nowMs
+                        touchSparkX[touchSparkHead] = x
+                        touchSparkY[touchSparkHead] = y
+                        touchSparkAge[touchSparkHead] = 0f
+                        touchSparkHead = (touchSparkHead + 1) % touchMaxSparks
+                        updateLoopState()
+                    }
+                }
+            }
+            super.onTouchEvent(event)
+        }
+
         override fun onDestroy() {
             runOnRenderSync {
                 beatReactor.release()
+                deviceSense.release()
                 stopLoop()
                 renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
                 renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
@@ -637,10 +726,13 @@ class BeatWallService : WallpaperService() {
             }
             val wasCharging = prevChargingState
             prevChargingState = isCharging
-            if (wasCharging == false && isCharging && visible && powerManager.isInteractive &&
-                activeState == null && auraConfig.mode == WallpaperMode.AURA && auraConfig.chargingRipple
-            ) {
-                auraEngine.triggerChargingRipple()
+            if (wasCharging == false && isCharging && visible && powerManager.isInteractive) {
+                if (smartSenseEnabled && !deviceSense.isZenDnd) {
+                    deviceSense.triggerChargingShimmer()
+                }
+                if (activeState == null && auraConfig.mode == WallpaperMode.AURA && auraConfig.chargingRipple) {
+                    auraEngine.triggerChargingRipple()
+                }
             }
             updateTiltSensor()
             targetEqAmp = if (activeState?.isPlaying == true && !isLowBattery) 1f else 0f
@@ -968,13 +1060,20 @@ class BeatWallService : WallpaperService() {
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (isCrossfading) return true
+            if (deviceSense.hasActivePulse() || hasActiveTouchSparks()) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
             if (abs(targetEqAmp - eqAmp) > 0.005f || abs(eqVel) > 0.01f) return true
             if (proceduralAnimator.isCoasting() || studioOmega > 0.002) return true
             if (isLowBattery) return false
             val st = activeState
-            if (st != null && !st.isPlaying) return false
+            if (st != null && !st.isPlaying) {
+                // Keep animating briefly while Pause Melt smoothly fades back into the wallpaper
+                if (st.isGracefullyPaused() && pauseMeltAlpha > 0.01f) return true
+                if (!st.isGracefullyPaused() && st.pausedSinceMs > 0L) return true
+                return false
+            }
+            if (deviceSense.isZenDnd && st == null) return false
             // 0-FPS idle on calm midday / OFF; cool ~28 fps when a live Photo Ambient Weather effect is active!
             if (isAuraIdle) {
                 val isLockNow = keyguardManager.isKeyguardLocked
@@ -985,7 +1084,7 @@ class BeatWallService : WallpaperService() {
 
         private fun isHighRateNeeded(): Boolean {
             if (isLowBattery) return false
-            if (isCrossfading) return true
+            if (isCrossfading || deviceSense.hasActivePulse() || hasActiveTouchSparks()) return true
             val targetLock = if (keyguardManager.isKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
@@ -1165,11 +1264,29 @@ class BeatWallService : WallpaperService() {
                     auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom, cachedWeather, getSkySnapshot(isLockNow), isLockNow)
                 }
 
+                // Step S23 Ultra Smart Sense, damped 3D glass tilt, touch sparks, and Graceful Pause Melt
+                deviceSense.step(dtSec, smartSenseEnabled)
+                val tiltK = (dtSec * 5.0f).coerceAtMost(1f)
+                smoothTiltX += (rawTiltX - smoothTiltX) * tiltK
+                smoothTiltY += (rawTiltY - smoothTiltY) * tiltK
+                for (si in 0 until touchMaxSparks) {
+                    if (touchSparkAge[si] < 1f) touchSparkAge[si] += dtSec
+                }
+
                 // Momentum & friction phase integrators for music physics + NotebookLM studio
                 val stNow = activeState
+                val targetPauseMelt = when {
+                    stNow == null -> 1f
+                    stNow.isPlaying -> 1f
+                    stNow.isGracefullyPaused() -> 0f
+                    else -> 1f
+                }
+                pauseMeltAlpha += (targetPauseMelt - pauseMeltAlpha) * (dtSec * 2.8f).coerceAtMost(1f)
+                if (abs(pauseMeltAlpha - targetPauseMelt) < 0.005f) pauseMeltAlpha = targetPauseMelt
+
                 val musicPlayingNow = stNow != null && stNow.isPlaying && !isLowBattery
-                beatReactor.setActive(visible && surfaceReady && powerManager.isInteractive && musicPlayingNow && !stNow.isNotebookLm)
-                beatReactor.step(dtSec, musicPlayingNow && !stNow.isNotebookLm)
+                beatReactor.setActive(visible && surfaceReady && powerManager.isInteractive && musicPlayingNow)
+                beatReactor.step(dtSec, musicPlayingNow)
                 val isFocusNow = stNow != null && stNow.lyrics.isEmpty() &&
                     stNow.durationMs >= 20L * 60L * 1000L &&
                     (stNow.packageName == "com.google.android.youtube" || stNow.packageName == "com.android.chrome")
@@ -1269,14 +1386,86 @@ class BeatWallService : WallpaperService() {
                         drawState(canvas, prevState, isLock, 1f - eased, frameTimeNanos, prevHeaderAlpha)
                         drawState(canvas, activeState, isLock, eased, frameTimeNanos, nextHeaderAlpha)
                     }
+                } else if (activeState != null && pauseMeltAlpha < 0.995f) {
+                    drawState(canvas, null, isLock, 1f, frameTimeNanos, 1f)
+                    if (pauseMeltAlpha > 0.01f) {
+                        drawState(canvas, activeState, isLock, pauseMeltAlpha, frameTimeNanos, pauseMeltAlpha)
+                    }
                 } else {
                     drawState(canvas, activeState, isLock, 1f, frameTimeNanos, 1f)
                 }
+                drawSmartSenseOverlays(canvas, isLock)
             } catch (_: Throwable) {
             } finally {
                 try {
                     holder.unlockCanvasAndPost(canvas)
                 } catch (_: Exception) {
+                }
+            }
+        }
+
+        private fun drawSmartSenseOverlays(canvas: Canvas, isLock: Boolean) {
+            if (!smartSenseEnabled) return
+
+            // 1. Midnight Velvet: silky OLED comfort dimming in pitch-dark rooms or late night
+            val velvet = deviceSense.nightVelvet
+            if (velvet > 0.02f) {
+                val dimA = (velvet * 98f).toInt().coerceIn(0, 108)
+                canvas.drawColor(Color.argb(dimA, 4, 5, 10))
+            }
+
+            // 2. Ultrasonic Fingerprint Unlock Ripple (blooms upward from S23 Ultra bottom-center sensor)
+            val unlockAmt = deviceSense.unlockRipple
+            if (unlockAmt > 0.01f && !isLock) {
+                val prog = deviceSense.unlockProgress()
+                val eased = 1f - (1f - prog) * (1f - prog)
+                val fx = width * 0.50f
+                val fy = height * 0.855f
+                val maxR = width * 0.62f
+                val r = density * 24f + maxR * eased
+                val a = (unlockAmt * 115f).toInt().coerceIn(0, 120)
+                senseRingPaint.color = Color.argb(a, 224, 242, 254)
+                senseRingPaint.strokeWidth = density * (3.2f * unlockAmt + 0.8f)
+                canvas.drawCircle(fx, fy, r, senseRingPaint)
+            }
+
+            // 3. Liquid-Light Charging Shimmer (rises from bottom USB-C port on plug-in)
+            val chargeAmt = deviceSense.chargingShimmer
+            if (chargeAmt > 0.01f) {
+                val prog = deviceSense.chargingProgress()
+                val riseY = height * (1.02f - 0.34f * prog)
+                val glowR = width * (0.34f + 0.24f * prog)
+                val a = (chargeAmt * 135f).toInt().coerceIn(0, 140)
+                senseOverlayPaint.shader = getCachedSoftRadialShader(Color.argb(a, 52, 211, 153))
+                canvas.save()
+                try {
+                    canvas.translate(width * 0.50f, riseY)
+                    canvas.scale(glowR, glowR * 0.52f)
+                    canvas.drawCircle(0f, 0f, 1f, senseOverlayPaint)
+                } finally {
+                    senseOverlayPaint.shader = null
+                    canvas.restore()
+                }
+            }
+
+            // 4. Touch & S Pen Living Canvas subtle mist/starlight sparks
+            if (hasActiveTouchSparks()) {
+                for (i in 0 until touchMaxSparks) {
+                    val age = touchSparkAge[i]
+                    if (age >= 0.85f) continue
+                    val life = 1f - (age / 0.85f)
+                    val a = (life * life * 130f).toInt().coerceIn(0, 135)
+                    val rad = density * (6f + 22f * (1f - life))
+                    senseOverlayPaint.shader = getCachedSoftRadialShader(Color.argb(a, 226, 232, 240))
+                    canvas.save()
+                    try {
+                        canvas.translate(touchSparkX[i], touchSparkY[i])
+                        canvas.scale(rad, rad)
+                        canvas.drawCircle(0f, 0f, 1f, senseOverlayPaint)
+                    } finally {
+                        senseOverlayPaint.shader = null
+                        canvas.restore()
+                    }
                 }
             }
         }
@@ -1394,8 +1583,11 @@ class BeatWallService : WallpaperService() {
             val homeAnimFade = if (state.isNotebookLm) (1f - lockBlend * 0.45f).coerceIn(0.55f, 1f) else (1f - lockBlend).coerceIn(0f, 1f)
             if (homeAnimFade > 0.02f && (state.isPlaying || proceduralAnimator.isCoasting() || state.isNotebookLm) && !isLowBattery) {
                 val lyricCalm = if (state.showLyrics && state.lyrics.isNotEmpty()) 0.80f else 1.00f
+                // End-of-Song Stage Lights: gently exhale aura in the final 7s of a track before the next song blooms
+                val remMs = if (state.durationMs > 15_000L) (state.durationMs - state.currentPositionMs()) else 99_999L
+                val stageFade = if (remMs in 0L..7000L) (0.62f + 0.38f * (remMs / 7000f)) else 1.0f
                 // Chorus & Drop Glow: gently widens/brightens aura during loud choruses/drops and dims softly on quiet verses
-                val chorusScale = 1f + ((beatReactor.chorusIntensity - 0.30f) * 0.34f + beatReactor.bass * 0.22f) * beatReactor.liveMix
+                val chorusScale = (1f + ((beatReactor.chorusIntensity - 0.30f) * 0.34f + beatReactor.bass * 0.22f) * beatReactor.liveMix) * stageFade
                 val animScale = (moodScale * lyricCalm * homeAnimFade * (1f - 0.25f * gapRelaxFactor) * (if (isLongFormFocus) 0.50f else 1.0f) * chorusScale).coerceIn(0f, 1.32f)
                 val animAlpha = (masterAlpha * animScale).toInt().coerceIn(0, 255)
                 proceduralAnimator.draw(
@@ -1432,8 +1624,30 @@ class BeatWallService : WallpaperService() {
             val yScroll = if (isCurrent) springY else prevSpringY
             val clipTop = height * (0.205f + (0.42f - 0.205f) * lb)
             val clipBottom = height * (0.825f + (0.74f - 0.825f) * lb)
-            val centerY = height * (0.512f + (0.572f - 0.512f) * lb)
-            val centerX = width * 0.06f
+            // Living-Day Mood Blend: whisper-subtle morning gold / night indigo tie to the real sky
+            if (smartSenseEnabled && !state.isNotebookLm) {
+                val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val dayTint = when {
+                    hr in 5..9 -> 0x16F59E0B // warm sunrise gold (~8.5%)
+                    hr in 21..23 || hr in 0..4 -> 0x1A1E1B4B // deep night indigo (~10%)
+                    else -> 0
+                }
+                if (dayTint != 0) canvas.drawColor(dayTint)
+            }
+            // 3D Floating-Glass Tilt Parallax (2.8dp depth shift when unlocked & holding phone)
+            val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
+            val tiltPxX = smoothTiltX * density * 3.0f * tiltFactor
+            val tiltPxY = smoothTiltY * density * 2.2f * tiltFactor
+            val centerY = height * (0.512f + (0.572f - 0.512f) * lb) + tiltPxY
+            val centerX = width * 0.06f + tiltPxX
+
+            // Genre-Aware Visual Personality: warm golden-amber whisper for Indian Classical / Ghazal / Sufi
+            val genreMood = if (state === activeState) currentClassicalMood else ClassicalMoodDetector.detect(state.title, state.artist)
+            val displayAccent = when {
+                genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL -> ColorUtils.blendARGB(accent, 0xFFF59E0B.toInt(), 0.28f)
+                genreMood.style == InstrumentalStyle.WESTERN_CLASSICAL -> ColorUtils.blendARGB(accent, 0xFFF8FAFC.toInt(), 0.22f)
+                else -> accent
+            }
 
             if (lyrAlpha > 2 && layouts.isNotEmpty() && centers.isNotEmpty()) {
                 drawWindowedKaraokeLyrics(
@@ -1448,7 +1662,7 @@ class BeatWallService : WallpaperService() {
                     centerY = centerY,
                     clipTop = clipTop,
                     clipBottom = clipBottom,
-                    accentColor = accent,
+                    accentColor = displayAccent,
                     masterAlpha = lyrAlpha,
                     frameTimeNanos = frameTimeNanos
                 )
@@ -1910,7 +2124,8 @@ class BeatWallService : WallpaperService() {
             val cx = width * 0.50f
             val cy = height * (0.50f + (0.56f - 0.50f) * lockBlendVal)
             val p = studioPhase
-            val liveAmp = (0.28f + 0.72f * eqAmp)
+            val voiceBoost = 1f + (beatReactor.mid * 0.52f + beatReactor.overall * 0.34f) * beatReactor.liveMix
+            val liveAmp = ((0.28f + 0.72f * eqAmp) * voiceBoost).coerceIn(0.22f, 1.45f)
 
             // 1. Soft central breathing halo (expands & contracts serenely behind the silk ribbons)
             val breath = 1.0f + 0.09f * sin(p * 0.95).toFloat()

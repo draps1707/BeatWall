@@ -28,6 +28,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
@@ -78,6 +79,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnScriptAuto: Button
     private lateinit var btnScriptRomanized: Button
     private lateinit var btnScriptNative: Button
+    private lateinit var txtSmartSenseStatus: TextView
+    private lateinit var btnToggleSmartSense: Button
+    private lateinit var txtWeeklyPulse: TextView
+    private lateinit var btnSaveLyricLine: Button
+    private lateinit var btnShareLyricCard: Button
     private lateinit var btnSrcBing: Button
     private lateinit var btnSrcSpotlight: Button
     private lateinit var btnSrcWikimedia: Button
@@ -186,6 +192,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnScriptAuto = findViewById(R.id.btnScriptAuto)
         btnScriptRomanized = findViewById(R.id.btnScriptRomanized)
         btnScriptNative = findViewById(R.id.btnScriptNative)
+        txtSmartSenseStatus = findViewById(R.id.txtSmartSenseStatus)
+        btnToggleSmartSense = findViewById(R.id.btnToggleSmartSense)
+        txtWeeklyPulse = findViewById(R.id.txtWeeklyPulse)
+        btnSaveLyricLine = findViewById(R.id.btnSaveLyricLine)
+        btnShareLyricCard = findViewById(R.id.btnShareLyricCard)
         VaultSyncWorker.schedulePeriodicSync(this)
         btnSrcBing = findViewById(R.id.btnSrcBing)
         btnSrcSpotlight = findViewById(R.id.btnSrcSpotlight)
@@ -448,6 +459,60 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnScriptNative.setOnClickListener { selectLyricScript(LyricScriptPref.NATIVE, "Hindi / Native") }
         updateScriptPills()
 
+        btnToggleSmartSense.setOnClickListener {
+            val next = !GalleryPreferences.getSmartSenseEnabled(this)
+            GalleryPreferences.setSmartSenseEnabled(this, next)
+            updateSmartSenseUi()
+            Toast.makeText(
+                this,
+                if (next) "S23 Ultra Smart Sense enabled" else "S23 Ultra Smart Sense paused",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        btnSaveLyricLine.setOnClickListener {
+            val st = MediaSessionTracker.getInstance(applicationContext).getCurrentState()
+            if (st == null || st.title.isBlank()) {
+                Toast.makeText(this, "Play a song first to save a lyric line", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val offsetMs = GalleryPreferences.getLyricsOffsetMs(this).toLong()
+            val line = st.currentLyricLineText(offsetMs).ifBlank { st.title }
+            val accent = st.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
+            if (ListeningPulseStore.saveLyricLine(this, line, st.title, st.artist, accent)) {
+                updateWeeklyPulseUi()
+                Toast.makeText(this, "Saved: "${line.take(48)}"", Toast.LENGTH_SHORT).show()
+            }
+        }
+        btnShareLyricCard.setOnClickListener {
+            val st = MediaSessionTracker.getInstance(applicationContext).getCurrentState()
+            val offsetMs = GalleryPreferences.getLyricsOffsetMs(this).toLong()
+            val liveLine = st?.currentLyricLineText(offsetMs)?.takeIf { it.isNotBlank() }
+            val saved = ListeningPulseStore.getSavedLyrics(this).firstOrNull()
+            val cardLine = liveLine ?: saved?.line
+            val cardTitle = if (liveLine != null) (st?.title ?: "") else (saved?.title ?: "")
+            val cardArtist = if (liveLine != null) (st?.artist ?: "") else (saved?.artist ?: "")
+            val cardAccent = if (liveLine != null) (st?.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()) else (saved?.accentColor ?: 0xFF7DD3FC.toInt())
+            if (cardLine.isNullOrBlank()) {
+                Toast.makeText(this, "Play a song with lyrics or save a line first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            try {
+                val png = ListeningPulseStore.renderLyricCardPng(this, cardLine, cardTitle, cardArtist, cardAccent)
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", png)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TEXT, ""$cardLine" — $cardTitle")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(share, "Share BeatWall Lyric Card"))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "Could not share lyric card", Toast.LENGTH_SHORT).show()
+            }
+        }
+        updateSmartSenseUi()
+        updateWeeklyPulseUi()
+
         // Living Biomes & Sky controls
         findViewById<Button>(R.id.btnDetectCity).setOnClickListener {
             val perm = Manifest.permission.ACCESS_COARSE_LOCATION
@@ -529,6 +594,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         refreshGalleryCard()
         updateBeatAudioUi()
         updateScriptPills()
+        updateSmartSenseUi()
+        updateWeeklyPulseUi()
     }
 
     private fun updateBeatAudioUi() {
@@ -552,6 +619,41 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         stylePill(btnScriptAuto, pref == LyricScriptPref.AUTO)
         stylePill(btnScriptRomanized, pref == LyricScriptPref.ROMANIZED)
         stylePill(btnScriptNative, pref == LyricScriptPref.NATIVE)
+    }
+
+    private fun updateSmartSenseUi() {
+        val on = GalleryPreferences.getSmartSenseEnabled(this)
+        btnToggleSmartSense.text = if (on) "On" else "Off"
+        stylePill(btnToggleSmartSense, on)
+        txtSmartSenseStatus.text = if (on) {
+            "Room-light Velvet · 3D Tilt · Zen DND · S Pen"
+        } else {
+            "Paused · Tap On to restore Smart Sense"
+        }
+    }
+
+    private fun updateWeeklyPulseUi() {
+        val p = ListeningPulseStore.getWeeklySummary(this)
+        val savedCount = ListeningPulseStore.getSavedLyrics(this).size
+        if (p.trackCount == 0) {
+            txtWeeklyPulse.text = if (savedCount > 0) {
+                "$savedCount saved lyric line${if (savedCount == 1) "" else "s"} · Play music to build your 7-day recap."
+            } else {
+                "Play songs on Spotify, YT Music, or NotebookLM to build your private weekly recap."
+            }
+            return
+        }
+        val hrs = p.totalMinutes / 60
+        val mins = p.totalMinutes % 60
+        val durText = if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
+        val parts = mutableListOf<String>()
+        if (p.spotifyCount > 0) parts.add("Spotify ${p.spotifyCount}")
+        if (p.ytMusicCount > 0) parts.add("YT Music ${p.ytMusicCount}")
+        if (p.classicalCount > 0) parts.add("Classical ${p.classicalCount}")
+        if (p.notebookLmCount > 0) parts.add("NotebookLM ${p.notebookLmCount}")
+        val splitLine = if (parts.isNotEmpty()) " · ${parts.joinToString(" · ")}" else ""
+        val savedPart = if (savedCount > 0) " · $savedCount saved" else ""
+        txtWeeklyPulse.text = "${p.trackCount} plays ($durText) · Top: ${p.topArtist}$splitLine$savedPart"
     }
 
     override fun onPause() {
