@@ -50,7 +50,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v7 cache key auto-upgrades cached songs with Smart Script Priority (Devanagari for Sanskrit/Sacred, Odia native, Hinglish/user pref for Bollywood)
-        val cacheKey = sha256("v7|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v8|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -220,7 +220,7 @@ class LrcLibClient(context: Context) {
         }
         val total = allowedLetters + disallowedLetters
         if (total == 0) return false
-        return disallowedLetters * 100 <= total * 15
+        return disallowedLetters == 0
     }
 
     private fun isSanityValid(parsed: List<LyricLine>, durationMs: Long): Boolean {

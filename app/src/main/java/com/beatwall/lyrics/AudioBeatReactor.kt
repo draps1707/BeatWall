@@ -210,27 +210,44 @@ class AudioBeatReactor(private val appContext: Context) {
             var framePeak = 0f
             var rawEnergy = 0f
             val hzPerBin = sampleRateHz / captureSize.toFloat().coerceAtLeast(128f)
-            val melLoBin = (110f / hzPerBin).toInt().coerceIn(2, maxPairs - 4)
-            val melHiBin = (1760f / hzPerBin).toInt().coerceIn(melLoBin + 2, maxPairs - 2)
-            var bestMelBin = melLoBin
-            var bestMelMag = 0f
-
-            for (k in 1 until minOf(maxPairs, 128)) {
+            val scanBins = minOf(maxPairs, 128)
+            val mags = FloatArray(scanBins)
+            for (k in 1 until scanBins) {
                 val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
+                mags[k] = mag
                 rawEnergy += mag
                 if (mag > framePeak) framePeak = mag
-                if (k in melLoBin..melHiBin && mag > bestMelMag) {
-                    bestMelMag = mag
-                    bestMelBin = k
-                }
             }
 
             if (rawEnergy > 1.8f || wavePeak > 0.012f) {
                 lastNonZeroAudioMs = nowMs
             }
 
+            // BeatWall v23.5 — Confidence-Gated Harmonic Product Spectrum (HPS) Pitch Tracking:
+            // Multiplies fundamental * 2nd * 3rd harmonics so bass drums/overtones don't hijack Indian Classical swaras.
+            val melLoBin = (110f / hzPerBin).toInt().coerceIn(2, (scanBins / 3).coerceAtLeast(3))
+            val melHiBin = (1200f / hzPerBin).toInt().coerceIn(melLoBin + 2, (scanBins / 3).coerceAtLeast(melLoBin + 2))
+            var bestMelBin = melLoBin
+            var bestHps = 0f
+            var hpsSum = 0f
+            var hpsCount = 0
+            for (k in melLoBin..melHiBin) {
+                val m1 = mags[k]
+                val m2 = if (2 * k < scanBins) mags[2 * k] else 1f
+                val m3 = if (3 * k < scanBins) mags[3 * k] else 1f
+                val score = m1 * (0.35f + m2) * (0.25f + m3)
+                hpsSum += score
+                hpsCount++
+                if (score > bestHps) {
+                    bestHps = score
+                    bestMelBin = k
+                }
+            }
+            val avgHps = if (hpsCount > 0) hpsSum / hpsCount else 0f
+            val pitchConfident = mags[bestMelBin] > 3.2f && bestHps > avgHps * 2.8f
+
             // Dominant melodic pitch -> Swara (0..11) + octave (0..2) + normalized staff height (0..1)
-            if (bestMelMag > 3.5f) {
+            if (pitchConfident) {
                 val freq = (bestMelBin * hzPerBin).coerceIn(110f, 1760f)
                 val norm = ((ln(freq / 110f) / ln(16f))).coerceIn(0f, 1f)
                 dominantPitchNorm += (norm - dominantPitchNorm) * 0.45f

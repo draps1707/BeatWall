@@ -5,6 +5,7 @@ import java.util.Locale
 enum class InstrumentalStyle {
     GENERAL,
     INDIAN_CLASSICAL,
+    SANSKRIT_DEVOTIONAL,
     WESTERN_CLASSICAL
 }
 
@@ -75,10 +76,15 @@ object ClassicalMoodDetector {
         "kishori amonkar", "kaushiki chakraborty", "anoushka shankar", "amjad ali khan",
         "rashid khan", "jasraj", "balamuralikrishna", "l. subramaniam", "shashank subramanyam",
         "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad ",
-        "odissi", "mardala", "himalaya", "himalayas", "peaceful indian", "om-official", "buddha",
-        "meditation", "shanti", "calming", "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam",
-        "sanskrit", "ashtottaram", "ashtothram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
-        "sahasranamam", "shloka", "sloka", "stuti", "namavali", "vedic", "veda", "upanishad", "gayatri"
+        "odissi", "mardala", "himalaya", "himalayas", "peaceful indian"
+    )
+
+    private val DEVOTIONAL_KEYWORDS = listOf(
+        "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam", "sanskrit",
+        "ashtottaram", "ashtothram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
+        "sahasranamam", "shloka", "sloka", "stuti", "namavali", "vedic", "veda", "upanishad",
+        "gayatri", "rudram", "shiv tandav", "shiva tandava", "hanuman", "vishnu", "lalita",
+        "mahishasura", "om namah", "shanti", "om-official", "buddha", "meditation"
     )
 
     private val WESTERN_FORMS = listOf(
@@ -165,6 +171,15 @@ object ClassicalMoodDetector {
                     moodTintColor = r.tintColor
                 )
             }
+        }
+
+        // 1b. Sanskrit Devotional, Stotrams, Mantras & Sacred Chants (Golden Temple Light atmosphere)
+        if (DEVOTIONAL_KEYWORDS.any { containsWholeWord(hay, it.trim()) }) {
+            return ClassicalMood(
+                style = InstrumentalStyle.SANSKRIT_DEVOTIONAL,
+                badgeLabel = "Sanskrit Devotional",
+                moodTintColor = 0xFFF59E0B.toInt()
+            )
         }
 
         // 2. General Indian Classical instruments & maestros (whole-word)

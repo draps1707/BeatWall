@@ -22,8 +22,8 @@ class VaultSyncWorker(
 
     override fun doWork(): Result {
         return try {
-            PhotoVaultManager.getInstance(applicationContext).syncBlockingForWorker()
-            Result.success()
+            val ok = PhotoVaultManager.getInstance(applicationContext).syncBlockingForWorker()
+            if (ok) Result.success() else Result.retry()
         } catch (_: Throwable) {
             Result.retry()
         }

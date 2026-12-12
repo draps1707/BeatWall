@@ -25,6 +25,7 @@ object SpotifyPrefsStore {
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_PLAYLIST_ID = "playlist_id"
     private const val KEY_CODE_VERIFIER = "pkce_code_verifier"
+    private const val KEY_OAUTH_STATE = "pkce_oauth_state"
     private const val KEY_PURE_EXPLORER = "pure_explorer_mode"
     private const val KEY_PLAYER_PREF = "mood_player_pref"
     private const val KEY_LAST_PLAYER_PKG = "last_player_pkg"
@@ -124,6 +125,17 @@ object SpotifyPrefsStore {
 
     fun setCodeVerifier(context: Context, verifier: String) {
         prefs(context).edit().putString(KEY_CODE_VERIFIER, verifier).apply()
+    }
+
+    fun getOAuthState(context: Context): String =
+        prefs(context).getString(KEY_OAUTH_STATE, "").orEmpty()
+
+    fun setOAuthState(context: Context, state: String) {
+        prefs(context).edit().putString(KEY_OAUTH_STATE, state).apply()
+    }
+
+    fun clearPkceTransient(context: Context) {
+        prefs(context).edit().remove(KEY_CODE_VERIFIER).remove(KEY_OAUTH_STATE).apply()
     }
 
     fun isPureExplorer(context: Context): Boolean =

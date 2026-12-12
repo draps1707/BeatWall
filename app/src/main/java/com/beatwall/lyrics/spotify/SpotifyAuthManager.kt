@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -14,6 +16,7 @@ import java.security.SecureRandom
 
 object SpotifyAuthManager {
     const val REDIRECT_URI = "beatwall://spotify-callback"
+    private val refreshMutex = Mutex()
     private const val AUTH_URL = "https://accounts.spotify.com/authorize"
     private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
     private const val SCOPES =
@@ -31,7 +34,14 @@ object SpotifyAuthManager {
             verifierBytes,
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
+        val stateBytes = ByteArray(24)
+        SecureRandom().nextBytes(stateBytes)
+        val oauthState = Base64.encodeToString(
+            stateBytes,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
         SpotifyPrefsStore.setCodeVerifier(context, verifier)
+        SpotifyPrefsStore.setOAuthState(context, oauthState)
 
         val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
         val challenge = Base64.encodeToString(
@@ -45,21 +55,31 @@ object SpotifyAuthManager {
             .appendQueryParameter("redirect_uri", REDIRECT_URI)
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("code_challenge", challenge)
+            .appendQueryParameter("state", oauthState)
             .appendQueryParameter("scope", SCOPES)
             .build()
     }
 
     suspend fun handleCallbackUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        val expectedState = SpotifyPrefsStore.getOAuthState(context)
+        val returnedState = uri.getQueryParameter("state").orEmpty()
         val error = uri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
+            SpotifyPrefsStore.clearPkceTransient(context)
             return@withContext Result.failure(IllegalStateException("Spotify login cancelled ($error)"))
+        }
+        if (expectedState.isNotBlank() && returnedState != expectedState) {
+            SpotifyPrefsStore.clearPkceTransient(context)
+            return@withContext Result.failure(IllegalStateException("OAuth state mismatch — please try connecting again"))
         }
         val code = uri.getQueryParameter("code")
         if (code.isNullOrBlank()) {
+            SpotifyPrefsStore.clearPkceTransient(context)
             return@withContext Result.failure(IllegalStateException("Missing authorization code"))
         }
         val clientId = SpotifyPrefsStore.getClientId(context)
         val verifier = SpotifyPrefsStore.getCodeVerifier(context)
+        SpotifyPrefsStore.clearPkceTransient(context)
         if (clientId.isBlank() || verifier.isBlank()) {
             return@withContext Result.failure(IllegalStateException("Missing Client ID or PKCE verifier"))
         }
@@ -92,24 +112,31 @@ object SpotifyAuthManager {
         if (current.isNotBlank() && System.currentTimeMillis() < expiresAt - 60_000L) {
             return@withContext current
         }
-        val refresh = SpotifyPrefsStore.getRefreshToken(context)
-        val clientId = SpotifyPrefsStore.getClientId(context)
-        if (refresh.isBlank() || clientId.isBlank()) return@withContext null
+        refreshMutex.withLock {
+            val recheck = SpotifyPrefsStore.getAccessToken(context)
+            val recheckExp = SpotifyPrefsStore.getExpiresAtMs(context)
+            if (recheck.isNotBlank() && System.currentTimeMillis() < recheckExp - 60_000L) {
+                return@withLock recheck
+            }
+            val refresh = SpotifyPrefsStore.getRefreshToken(context)
+            val clientId = SpotifyPrefsStore.getClientId(context)
+            if (refresh.isBlank() || clientId.isBlank()) return@withLock null
 
-        val form = "grant_type=refresh_token" +
-            "&refresh_token=${enc(refresh)}" +
-            "&client_id=${enc(clientId)}"
-        val (httpCode, body) = postForm(TOKEN_URL, form)
-        if (httpCode != 200 || body.isNullOrBlank()) return@withContext null
+            val form = "grant_type=refresh_token" +
+                "&refresh_token=${enc(refresh)}" +
+                "&client_id=${enc(clientId)}"
+            val (httpCode, body) = postForm(TOKEN_URL, form)
+            if (httpCode != 200 || body.isNullOrBlank()) return@withLock null
 
-        val json = JSONObject(body)
-        val newAccess = json.optString("access_token", "")
-        val newRefresh = json.optString("refresh_token", "")
-        val expiresIn = json.optLong("expires_in", 3600L)
-        if (newAccess.isBlank()) return@withContext null
+            val json = JSONObject(body)
+            val newAccess = json.optString("access_token", "")
+            val newRefresh = json.optString("refresh_token", "")
+            val expiresIn = json.optLong("expires_in", 3600L)
+            if (newAccess.isBlank()) return@withLock null
 
-        SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
-        newAccess
+            SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
+            newAccess
+        }
     }
 
     suspend fun testConnection(context: Context): Result<String> = withContext(Dispatchers.IO) {

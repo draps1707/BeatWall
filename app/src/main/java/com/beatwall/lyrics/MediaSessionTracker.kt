@@ -81,7 +81,6 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private val allowedPackages = setOf(
         "com.spotify.music",
         "com.google.android.apps.youtube.music",
-        "com.google.android.youtube",
         "com.google.android.apps.labs.language.tailwind",
         "com.android.chrome",
         "com.google.android.googlequicksearchbox"

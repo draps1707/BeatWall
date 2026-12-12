@@ -512,13 +512,16 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    fun syncBlockingForWorker() {
-        if (isBatteryTooLowForBackgroundSync()) return
-        if (!syncing.compareAndSet(false, true)) return
+    fun syncBlockingForWorker(): Boolean {
+        if (isBatteryTooLowForBackgroundSync()) return true
+        if (!syncing.compareAndSet(false, true)) return true
         lastAutoSyncAtMs = System.currentTimeMillis()
         lastStatusMsg = "Auto-syncing..."
         notifyListeners()
         runSyncInternal(force = false, deepBatch = false)
+        return !lastStatusMsg.contains("offline", ignoreCase = true) &&
+            !lastStatusMsg.contains("error", ignoreCase = true) &&
+            !lastStatusMsg.contains("failed", ignoreCase = true)
     }
 
     fun triggerSync(force: Boolean = false, deepBatch: Boolean = false) {
@@ -1378,7 +1381,21 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 setRequestProperty("User-Agent", USER_AGENT)
             }
             if (conn.responseCode != 200) return null
-            val bytes = BufferedInputStream(conn.inputStream).use { it.readBytes() }
+            val maxBytes = 18 * 1024 * 1024
+            if (conn.contentLengthLong > maxBytes) return null
+            val bytes = BufferedInputStream(conn.inputStream).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16_384)
+                var total = 0
+                while (true) {
+                    val r = input.read(buf)
+                    if (r < 0) break
+                    total += r
+                    if (total > maxBytes) return null
+                    out.write(buf, 0, r)
+                }
+                out.toByteArray()
+            }
             if (bytes.size < 16_000) return null
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

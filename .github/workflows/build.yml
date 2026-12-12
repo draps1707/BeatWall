@@ -1,4 +1,4 @@
-name: Build BeatWall v23.4 APK
+name: Build BeatWall v24.3.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v23.4)
+      - name: Build Signed Release APK (v24.3.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v23.4.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v24.3.1.apk
 
-      - name: Upload BeatWall v23.4 Release APK Artifact
+      - name: Upload BeatWall v24.3.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v23.4-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v23.4.apk"
+          name: BeatWall-v24.3.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v24.3.1.apk"
 
-      - name: Publish GitHub Release v23.4
+      - name: Publish GitHub Release v24.3.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v23.4
-          name: BeatWall v23.4
-          body: "BeatWall v23.4 — Serene OLED Gallery Edition: Unified zero-jump top-left header, living liquid-light mesh, weightless bokeh light motes, still-water ripples, velvet cinema vignette, fingertip touch ripples, calm squiggly progress wave, gliding Indian swaras, and direct YouTube Music song + 50-track radio auto-play."
-          files: "**/app/build/outputs/apk/release/BeatWall-v23.4.apk"
+          tag_name: v24.3.1
+          name: BeatWall v24.3.1
+          body: "BeatWall v24.3.1 Final Edition — Complete 8-Layout Automatic Lyric Gallery + Outro Settling + 6-Environment Dark-OLED Gallery: Diagonal Editorial Flow, Sacred Manuscript, Asymmetric Editorial Margin, Cascading Stanza, Musical Staff Poetry, Raga-Swara Flow (Indian Classical & Odissi vocal), and Monolith Focus (2-line OLED night minimalism), plus universal Refrain Bloom and 6 dark-OLED No-Lyrics environments."
+          files: "**/app/build/outputs/apk/release/BeatWall-v24.3.1.apk"
           fail_on_unmatched_files: false
