@@ -77,7 +77,7 @@ object ClassicalMoodDetector {
         "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad ",
         "odissi", "mardala", "himalaya", "himalayas", "peaceful indian", "om-official", "buddha",
         "meditation", "shanti", "calming", "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam",
-        "sanskrit", "ashtottaram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
+        "sanskrit", "ashtottaram", "ashtothram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
         "sahasranamam", "shloka", "sloka", "stuti", "namavali", "vedic", "veda", "upanishad", "gayatri"
     )
 

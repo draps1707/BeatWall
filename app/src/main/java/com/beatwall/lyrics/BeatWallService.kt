@@ -3,6 +3,7 @@ package com.beatwall.lyrics
 import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.BatteryManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -38,6 +40,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.WindowManager
@@ -355,6 +358,17 @@ class BeatWallService : WallpaperService() {
         private var studioPhase = 0.0
         private var studioOmega = 0.0
         private var calmSwell = 0.25f
+        private var motePhase = 0.0
+        private val waterRippleAge = FloatArray(2) { -1f }
+        private var waterRippleCooldown = 1.6f
+        private val touchRippleX = FloatArray(3)
+        private val touchRippleY = FloatArray(3)
+        private val touchRippleAge = FloatArray(3) { -1f }
+        private var touchRippleCursor = 0
+        private var lastTouchSpawnMs = 0L
+        private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var vignetteW = 0
+        private var vignetteH = 0
 
         private var centeredLayouts: List<StaticLayout> = emptyList()
         private var lyricYCenters: FloatArray = FloatArray(0)
@@ -877,6 +891,46 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun hasActiveTouchRipple(): Boolean {
+            for (i in 0 until 3) if (touchRippleAge[i] >= 0f) return true
+            return false
+        }
+
+        private fun spawnTouchRipple(x: Float, y: Float) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastTouchSpawnMs < 120L) return
+            lastTouchSpawnMs = now
+            val idx = touchRippleCursor % 3
+            touchRippleCursor++
+            touchRippleX[idx] = x
+            touchRippleY[idx] = y
+            touchRippleAge[idx] = 0f
+            if (visible && surfaceReady && powerManager.isInteractive) {
+                updateLoopState()
+            }
+        }
+
+        override fun onCommand(
+            action: String?,
+            x: Int,
+            y: Int,
+            z: Int,
+            extras: Bundle?,
+            resultRequested: Boolean
+        ): Bundle? {
+            if (action == WallpaperManager.COMMAND_TAP) {
+                spawnTouchRipple(x.toFloat(), y.toFloat())
+            }
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
+        override fun onTouchEvent(event: MotionEvent?) {
+            super.onTouchEvent(event)
+            if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
+                spawnTouchRipple(event.x, event.y)
+            }
+        }
+
         override fun onTrackStateChanged(state: ActiveTrackState?) {
             postRender {
             try {
@@ -1078,6 +1132,7 @@ class BeatWallService : WallpaperService() {
             val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (isCrossfading) return true
+            if (hasActiveTouchRipple()) return true
             if (deviceSense.hasActivePulse()) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
@@ -1345,6 +1400,36 @@ class BeatWallService : WallpaperService() {
                 } else 0.08f
                 val swellAlpha = (1f - kotlin.math.exp((-dtSec * 0.85f).toDouble()).toFloat()).coerceIn(0.01f, 0.25f)
                 calmSwell += (targetSwell - calmSwell) * swellAlpha
+                // Weightless motes drift gently while playing and settle into stillness on pause
+                motePhase += dtSec.toDouble() * (0.04 + 0.96 * eqAmp.toDouble())
+
+                // Still-water concentric ripples (spaced 3.4–4.8s apart, zero spam)
+                for (r in 0 until 2) {
+                    if (waterRippleAge[r] >= 0f) {
+                        waterRippleAge[r] += dtSec / 5.4f
+                        if (waterRippleAge[r] >= 1f) waterRippleAge[r] = -1f
+                    }
+                }
+                if (activeState?.isPlaying == true && !isLowBattery) {
+                    waterRippleCooldown -= dtSec
+                    if (waterRippleCooldown <= 0f) {
+                        val slot = if (waterRippleAge[0] < 0f) 0 else if (waterRippleAge[1] < 0f) 1 else -1
+                        if (slot >= 0) {
+                            waterRippleAge[slot] = 0f
+                            waterRippleCooldown = if (calmSwell > 0.45f) 3.4f else 4.6f
+                        } else {
+                            waterRippleCooldown = 1.2f
+                        }
+                    }
+                }
+
+                // Fingertip touch ripples (1.25s graceful bloom & melt)
+                for (t in 0 until 3) {
+                    if (touchRippleAge[t] >= 0f) {
+                        touchRippleAge[t] += dtSec / 1.25f
+                        if (touchRippleAge[t] >= 1f) touchRippleAge[t] = -1f
+                    }
+                }
 
                 val st = activeState
                 if (st != null && st.lyrics.isNotEmpty() && st.showLyrics && lyricYCenters.isNotEmpty()) {
@@ -1658,31 +1743,46 @@ class BeatWallService : WallpaperService() {
                 else -> accent
             }
 
-            // Living Liquid-Light Mesh Atmosphere (slow, non-repeating album-palette color clouds)
+            // Living Liquid-Light Mesh Atmosphere + Velvet Cinema Vignette + Weightless Light Motes
             if (!isLowBattery) {
                 drawLiquidLightMesh(canvas, timeSec, primary, secondary, displayAccent, masterAlpha)
             }
+            drawCinemaVignette(canvas, masterAlpha)
+            if (!isLowBattery) {
+                drawWeightlessLightMotes(canvas, displayAccent, masterAlpha)
+            }
 
-            // Smooth cross-dissolve between Hero Stage and Lyrics Header — ZERO album-art jumping!
+            // Always use the clean Top-Left Compact Header for ALL tracks (with or without lyrics)
+            // Zero layout jump when lyrics load, zero giant center box behind Page-1 widgets!
+            val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
+            val headerFactor = if (state.isPlaying) 1f else 0.50f
+            val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
+            if (headerAlpha > 2) {
+                drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, displayAccent, primary, headerAlpha)
+            }
+
             val lyricModeBlend = if (!state.isNotebookLm && layouts.isNotEmpty() && centers.isNotEmpty()) {
                 (if (isCurrent) lyricsAlpha else prevLyricsAlpha).coerceIn(0f, 1f)
             } else 0f
 
+            // Open serene center stage when track has no lyrics (fades out softly if lyrics arrive)
             if (lyricModeBlend < 0.99f) {
-                val heroAlpha = (masterAlpha * (1f - lyricModeBlend)).toInt().coerceIn(0, 255)
-                if (heroAlpha > 2) {
-                    drawHeroAlbumStage(canvas, state, art, lb, timeSec, displayAccent, primary, heroAlpha, genreMood, isLongFormFocus)
+                val noLyricAlpha = (masterAlpha * (1f - lyricModeBlend)).toInt().coerceIn(0, 255)
+                if (noLyricAlpha > 2) {
+                    val cx = width * 0.50f
+                    val ribbonCy = height * (0.54f + 0.04f * lb)
+                    val vibrant = boostLyricAccent(displayAccent)
+                    val brightTip = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.52f)
+                    val isIndian = !isLongFormFocus && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
+                    drawStillWaterRipples(canvas, cx, ribbonCy, vibrant, brightTip, noLyricAlpha)
+                    if (isIndian) {
+                        drawGlidingSwarasRow(canvas, cx, ribbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
+                    }
+                    drawSereneSilkRibbons(canvas, cx, ribbonCy, vibrant, brightTip, timeSec, noLyricAlpha)
                 }
             }
 
             if (lyricModeBlend > 0.01f) {
-                val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
-                val headerFactor = if (state.isPlaying) 1f else 0.50f
-                val headerAlpha = (headerAlphaFactor * 255f * headerFactor * lyricModeBlend).toInt().coerceIn(0, 255)
-                if (headerAlpha > 2) {
-                    drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, accent, primary, headerAlpha)
-                }
-
                 val clipTop = height * (0.205f + (0.42f - 0.205f) * lb)
                 val clipBottom = height * (0.825f + (0.74f - 0.825f) * lb)
                 val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
@@ -1707,6 +1807,10 @@ class BeatWallService : WallpaperService() {
                     masterAlpha = lyrAlpha,
                     frameTimeNanos = frameTimeNanos
                 )
+            }
+
+            if (hasActiveTouchRipple()) {
+                drawTouchRipples(canvas, displayAccent, masterAlpha)
             }
         }
 
@@ -2740,6 +2844,124 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun drawCinemaVignette(canvas: Canvas, masterAlpha: Int) {
+            if (width <= 0 || height <= 0) return
+            if (vignetteW != width || vignetteH != height) {
+                vignetteW = width
+                vignetteH = height
+                val cx = width * 0.50f
+                val cy = height * 0.46f
+                val radius = kotlin.math.hypot(width.toDouble(), height.toDouble()).toFloat() * 0.62f
+                vignettePaint.shader = RadialGradient(
+                    cx, cy, radius.coerceAtLeast(1f),
+                    intArrayOf(0x00000000, 0x00000000, 0x2605070D, 0x5C04060C),
+                    floatArrayOf(0f, 0.50f, 0.78f, 1.0f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            vignettePaint.alpha = masterAlpha
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignettePaint)
+        }
+
+        private fun drawWeightlessLightMotes(canvas: Canvas, accent: Int, masterAlpha: Int) {
+            // 16 tiny out-of-focus luminous dust motes drifting lazily upward in the song's warm accent
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val warmMote = ColorUtils.blendARGB(accent, Color.WHITE, 0.58f)
+            val moteCount = 16
+            for (i in 0 until moteCount) {
+                val seed = i * 1.61803398875
+                val speed = 0.014 + (i % 5) * 0.0045
+                val progress = ((seed * 0.37 + motePhase * speed) % 1.0 + 1.0) % 1.0
+                val y = h * (1.04f - progress.toFloat() * 1.12f)
+                val baseX = ((seed * 0.73 + (i * 0.19)) % 1.0).toFloat()
+                val driftX = sin(motePhase * (0.28 + (i % 4) * 0.09) + seed * 4.0).toFloat() * (w * 0.035f)
+                val x = w * (0.06f + 0.88f * baseX) + driftX
+
+                // Smooth fade in at bottom & fade out at top so no mote ever pops
+                val edgeFade = sin(progress * PI).toFloat().coerceIn(0f, 1f)
+                val shimmer = 0.70f + 0.30f * sin(motePhase * (0.7 + (i % 3) * 0.25) + i * 2.1).toFloat()
+                val alpha = (masterAlpha * (0.14f + 0.16f * calmSwell) * edgeFade * shimmer).toInt().coerceIn(0, 255)
+                if (alpha < 4) continue
+
+                val radius = density * (3.2f + (i % 5) * 2.4f)
+                orbPaint.shader = getCachedSoftRadialShader((warmMote and 0x00FFFFFF) or (alpha shl 24))
+                canvas.save()
+                try {
+                    canvas.translate(x, y)
+                    canvas.scale(radius, radius)
+                    canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                } finally {
+                    orbPaint.shader = null
+                    canvas.restore()
+                }
+            }
+        }
+
+        private fun drawStillWaterRipples(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            vibrant: Int,
+            brightTip: Int,
+            masterAlpha: Int
+        ) {
+            // 1–2 hair-thin concentric ripples expanding calmly over 5.4s like a single drop on dark water
+            baselinePaint.style = Paint.Style.STROKE
+            baselinePaint.color = ColorUtils.blendARGB(vibrant, brightTip, 0.50f)
+            for (r in 0 until 2) {
+                val p = waterRippleAge[r]
+                if (p < 0f || p >= 1f) continue
+                val easeOut = 1f - (1f - p) * (1f - p)
+                val radius = width * (0.04f + 0.40f * easeOut)
+                val fade = sin(p * PI).toFloat().coerceAtLeast(0f) * (1f - p * 0.65f)
+                val alpha = (masterAlpha * 0.26f * fade).toInt().coerceIn(0, 255)
+                if (alpha < 3) continue
+                baselinePaint.strokeWidth = density * (1.25f - 0.55f * p)
+                baselinePaint.alpha = alpha
+                canvas.drawCircle(cx, cy, radius, baselinePaint)
+            }
+        }
+
+        private fun drawTouchRipples(canvas: Canvas, accent: Int, masterAlpha: Int) {
+            // Soft liquid-light ripple blooming from fingertip tap and melting away over 1.25s
+            val ringCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.45f)
+            baselinePaint.style = Paint.Style.STROKE
+            baselinePaint.color = ringCol
+            for (t in 0 until 3) {
+                val p = touchRippleAge[t]
+                if (p < 0f || p >= 1f) continue
+                val ease = 1f - (1f - p) * (1f - p) * (1f - p)
+                val rx = touchRippleX[t]
+                val ry = touchRippleY[t]
+                val radius = density * 12f + width * 0.28f * ease
+                val fade = (1f - p) * (1f - p)
+
+                // Soft inner glow bloom
+                val glowA = (masterAlpha * 0.22f * fade).toInt().coerceIn(0, 255)
+                if (glowA > 3) {
+                    orbPaint.shader = getCachedSoftRadialShader((accent and 0x00FFFFFF) or (glowA shl 24))
+                    canvas.save()
+                    try {
+                        canvas.translate(rx, ry)
+                        canvas.scale(radius * 0.85f, radius * 0.85f)
+                        canvas.drawCircle(0f, 0f, 1f, orbPaint)
+                    } finally {
+                        orbPaint.shader = null
+                        canvas.restore()
+                    }
+                }
+
+                // Delicate liquid ring
+                val ringA = (masterAlpha * 0.52f * fade).toInt().coerceIn(0, 255)
+                if (ringA > 3) {
+                    baselinePaint.strokeWidth = density * (2.0f - 1.2f * p)
+                    baselinePaint.alpha = ringA
+                    canvas.drawCircle(rx, ry, radius, baselinePaint)
+                }
+            }
+        }
+
         private fun drawSereneSilkRibbons(
             canvas: Canvas,
             cx: Float,
@@ -3456,18 +3678,6 @@ class BeatWallService : WallpaperService() {
 
                 rimPaint.alpha = (headerAlpha * 0.25f).toInt()
                 canvas.drawRoundRect(miniArtRect, radius, radius, rimPaint)
-
-                if (state.durationMs > 0L) {
-                    drawClockwiseCoverProgressRim(
-                        canvas = canvas,
-                        rect = miniArtRect,
-                        radius = radius,
-                        fraction = state.progressFraction(),
-                        accent = accent,
-                        alpha = headerAlpha,
-                        isPlaying = state.isPlaying && !isLowBattery
-                    )
-                }
             }
 
             val textLeft = leftMargin + thumbSize + width * 0.045f
@@ -3500,19 +3710,15 @@ class BeatWallService : WallpaperService() {
                 headerArtistPaint
             )
 
-            // Squiggly reactive progress line right below Artist Name (0% -> current position)
+            // Calm flowing squiggly progress line right below Artist Name (flattens smoothly on pause)
             val progFrac = if (state.durationMs > 0L) state.progressFraction() else 0f
-            val liveWaveAmp = if (state.isPlaying && !state.isNotebookLm) {
-                val live = (0.35f + beatReactor.overall * 1.15f).coerceIn(0.25f, 1.45f)
-                eqAmp * (1f + (live - 1f) * beatReactor.liveMix)
-            } else eqAmp
             drawSquigglyProgressLine(
                 canvas = canvas,
                 startX = textLeft,
                 centerY = artistBaselineY + thumbSize * 0.20f,
                 totalW = maxTextW,
                 progressFrac = progFrac,
-                ampScale = liveWaveAmp,
+                ampScale = eqAmp,
                 accent = accent,
                 alpha = headerAlpha
             )
@@ -3528,23 +3734,7 @@ class BeatWallService : WallpaperService() {
             studioTimerPaint.alpha = (headerAlpha * 0.85f).toInt().coerceIn(0, 255)
             canvas.drawText(timeStr, artCenterX, subArtY, studioTimerPaint)
 
-            if (!state.isNotebookLm) {
-                val noteY = subArtY + width * 0.042f
-                val noteGap = width * 0.036f
-                instNotePaint.textSize = width * 0.034f
-                instNotePaint.color = accent
-                for (n in 0 until 4) {
-                    val nPhase = studioPhase * 3.6 - n * 0.85
-                    val binE = beatReactor.bins24[(n * 4 + 2).coerceIn(0, 23)]
-                    val beatKick = (binE * 0.75f + beatReactor.beatHit * 0.55f) * beatReactor.liveMix
-                    val orgBounce = kotlin.math.abs(sin(nPhase)).toFloat() * 0.55f
-                    val lift = (orgBounce * (1f - beatReactor.liveMix * 0.65f) + beatKick).coerceIn(0f, 1.35f)
-                    val bounce = -lift * (width * 0.014f) * eqAmp
-                    val nx = artCenterX + (n - 1.5f) * noteGap
-                    instNotePaint.alpha = (headerAlpha * (0.40f + 0.60f * lift.coerceAtMost(1f) * eqAmp)).toInt().coerceIn(24, 255)
-                    canvas.drawText(interludeNotes[n], nx, noteY + bounce, instNotePaint)
-                }
-            }
+
         }
 
         private fun drawSquigglyProgressLine(
@@ -3568,21 +3758,27 @@ class BeatWallService : WallpaperService() {
             baselinePaint.alpha = (alpha * 0.28f).toInt().coerceIn(0, 255)
             canvas.drawLine(startX, centerY, startX + totalW, centerY, baselinePaint)
 
-            // Played portion: calm, sleek precision hairline with soft luminous head dot (zero jitter!)
-            if (playedW > 1f) {
-                ribbonPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.40f)
-                ribbonPaint.strokeWidth = density * 2.1f
-                ribbonPaint.alpha = (alpha * 0.88f).toInt().coerceIn(0, 255)
-                canvas.drawLine(startX, centerY, playedEnd, centerY, ribbonPaint)
-
-                val dotHaloA = (alpha * 0.30f).toInt().coerceIn(0, 255)
-                dotPaint.color = accent
-                dotPaint.alpha = dotHaloA
-                canvas.drawCircle(playedEnd, centerY, density * 5.2f, dotPaint)
+            // Played portion: smooth, gentle Material-You squiggly wave (flattens cleanly on pause, zero jitter)
+            if (playedW > 2f) {
+                val smoothAmp = ampScale.coerceIn(0f, 1f)
+                ribbonPaint.color = ColorUtils.blendARGB(accent, Color.WHITE, 0.36f)
+                ribbonPaint.strokeWidth = density * 2.0f
+                ribbonPaint.alpha = (alpha * (0.62f + 0.32f * smoothAmp)).toInt().coerceIn(0, 255)
+                val amp = width * 0.0056f * smoothAmp
+                val steps = (playedW / (density * 2.0f)).toInt().coerceIn(16, 160)
+                ribbonPath.reset()
+                for (s in 0..steps) {
+                    val fx = s.toFloat() / steps
+                    val x = startX + playedW * fx
+                    val env = if (fx > 0.92f) ((1f - fx) / 0.08f) else 1f
+                    val y = centerY + sin((x / (width * 0.0072f)) - studioPhase * 3.0).toFloat() * amp * env
+                    if (s == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
+                }
+                canvas.drawPath(ribbonPath, ribbonPaint)
 
                 dotPaint.color = Color.WHITE
                 dotPaint.alpha = (alpha * 0.94f).toInt().coerceIn(0, 255)
-                canvas.drawCircle(playedEnd, centerY, density * 2.4f, dotPaint)
+                canvas.drawCircle(playedEnd, centerY, density * 2.5f, dotPaint)
             }
         }
 
