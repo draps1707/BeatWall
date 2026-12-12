@@ -141,7 +141,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         val freshPos = pb.position.coerceAtLeast(0L)
         val freshElapsed = pb.lastPositionUpdateTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         val freshSpeed = pb.playbackSpeed.takeIf { it > 0f } ?: 1.0f
-        val freshPlaying = stateCode == PlaybackState.STATE_PLAYING
+        val freshPlaying = isActivePlaybackState(stateCode)
         if (onlyIfDrifted && freshPlaying == existing.isPlaying) {
             val now = SystemClock.elapsedRealtime()
             val prevEst = existing.currentPositionMs(now)
@@ -169,8 +169,24 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
     fun getCurrentState(): ActiveTrackState? = currentState
 
+    private fun isActivePlaybackState(code: Int): Boolean {
+        return code == PlaybackState.STATE_PLAYING ||
+            code == PlaybackState.STATE_BUFFERING ||
+            code == PlaybackState.STATE_CONNECTING
+    }
+
     fun resyncNow() {
-        mainHandler.post { resyncPositionFromController(onlyIfDrifted = false) }
+        mainHandler.post {
+            val cur = currentState
+            val ctrl = activeController
+            if (ctrl == null || cur == null || !cur.isPlaying) {
+                // BeatWall v25.3 — Always rescan active media sessions when returning Home without an active playing state
+                // Fixes Spotify recreating its MediaSession token or waking from background within < 60s!
+                refreshActiveSessions()
+            } else {
+                resyncPositionFromController(onlyIfDrifted = false)
+            }
+        }
     }
 
     private fun resolveBestController(): MediaController? {
@@ -179,7 +195,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             if (!MediaListenerService.isEnabled(appContext)) return null
             val list = mediaSessionManager.getActiveSessions(MediaListenerService.componentName(appContext))
             val allowed = list.filter { isAllowedSession(it) }
-            allowed.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            allowed.firstOrNull { isActivePlaybackState(it.playbackState?.state ?: PlaybackState.STATE_NONE) }
                 ?: allowed.firstOrNull()
         } catch (_: Throwable) {
             null
@@ -391,7 +407,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 val cb = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) {
                         val code = state?.state ?: PlaybackState.STATE_NONE
-                        if ((code == PlaybackState.STATE_PLAYING || code == PlaybackState.STATE_BUFFERING) &&
+                        if (isActivePlaybackState(code) &&
                             activeController?.sessionToken != tok
                         ) {
                             mainHandler.post { refreshActiveSessions() }
@@ -399,7 +415,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     }
                     override fun onMetadataChanged(metadata: MediaMetadata?) {
                         val code = ctrl.playbackState?.state ?: PlaybackState.STATE_NONE
-                        if ((code == PlaybackState.STATE_PLAYING || code == PlaybackState.STATE_BUFFERING) &&
+                        if (isActivePlaybackState(code) &&
                             activeController?.sessionToken != tok
                         ) {
                             mainHandler.post { refreshActiveSessions() }
@@ -418,8 +434,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         val allowed = controllers.filter { isAllowedSession(it) }
         syncWatchedControllers(allowed)
         val playing = allowed.firstOrNull {
-            val st = it.playbackState?.state
-            st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            isActivePlaybackState(it.playbackState?.state ?: PlaybackState.STATE_NONE)
         }
         val chosen = playing ?: if (currentState != null) {
             allowed.firstOrNull { it.sessionToken == activeController?.sessionToken }
@@ -458,12 +473,11 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private fun handlePlaybackStateOnly(pb: PlaybackState?) {
         val controller = activeController ?: return
         val stateCode = pb?.state ?: PlaybackState.STATE_NONE
-        val isPlaying = stateCode == PlaybackState.STATE_PLAYING ||
-            stateCode == PlaybackState.STATE_BUFFERING
+        val isPlaying = isActivePlaybackState(stateCode)
 
         if (isPlaying) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
-            if (stateCode == PlaybackState.STATE_BUFFERING) {
+            if (stateCode == PlaybackState.STATE_BUFFERING || stateCode == PlaybackState.STATE_CONNECTING) {
                 scheduleEarlyPositionResync()
             } else {
                 mainHandler.removeCallbacks(periodicResyncRunnable)
@@ -494,7 +508,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             return
         }
 
-        val nowPlaying = stateCode == PlaybackState.STATE_PLAYING
+        val nowPlaying = isActivePlaybackState(stateCode)
         val nextPausedSince = when {
             nowPlaying -> 0L
             existing.pausedSinceMs > 0L -> existing.pausedSinceMs
@@ -530,8 +544,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             return
         }
 
-        val isPlaying = stateCode == PlaybackState.STATE_PLAYING ||
-            stateCode == PlaybackState.STATE_BUFFERING
+        val isPlaying = isActivePlaybackState(stateCode)
         if (!isPlaying && currentState == null) {
             // In Circadian Idle and track is paused: ignore completely until Play is pressed
             return
@@ -625,7 +638,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     durationMs = durationMs,
                     processedArt = if (isNotebook) artProcessor.processNotebookStudioFallback(clean.title) else if (currentState?.isNotebookLm == true) null else currentState?.processedArt,
                     lyrics = emptyList(),
-                    isPlaying = stateCode == PlaybackState.STATE_PLAYING,
+                    isPlaying = isActivePlaybackState(stateCode),
                     showLyrics = false,
                     basePositionMs = basePos,
                     lastUpdateElapsedMs = updateElapsed,
@@ -657,7 +670,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     durationMs = durationMs,
                     processedArt = pendingYouTubeArt?.takeIf { it.first == trackKey }?.second ?: currentState?.processedArt,
                     lyrics = emptyList(),
-                    isPlaying = stateCode == PlaybackState.STATE_PLAYING,
+                    isPlaying = isActivePlaybackState(stateCode),
                     showLyrics = false,
                     basePositionMs = basePos,
                     lastUpdateElapsedMs = updateElapsed,
@@ -720,7 +733,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 durationMs = durationMs,
                 processedArt = null,
                 lyrics = emptyList(),
-                isPlaying = stateCode == PlaybackState.STATE_PLAYING,
+                isPlaying = isActivePlaybackState(stateCode),
                 showLyrics = false,
                 basePositionMs = basePos,
                 lastUpdateElapsedMs = updateElapsed,

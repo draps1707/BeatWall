@@ -2035,28 +2035,36 @@ class BeatWallService : WallpaperService() {
                 1f - ((outroProg - 0.90f) / 0.10f).coerceIn(0f, 1f) * 0.32f
             } else 1f
 
-            // BeatWall v24.4 — True Alpha-Transparent Lower-Stage Art (Sitar / Temple / Piano / Grand Hall)
-            // Drawn BEFORE header & lyrics with ZERO black sky so your vibrant album-art colors shine 100% intact!
+            // BeatWall v25.3 — Living Worlds + Audio-Reactive Lighting + Instrumental Solo Bloom
+            val activeWorldAsset = selectBackdropAsset(state, genreMood)
             val isArchwayLyrics = (lyricComp == LyricComposition.GOLDEN_ARCHWAY_POETRY && lyricModeBlend > 0.04f)
+            val soloBloom = if (isCurrent && rawLyricAlpha > 0.1f) (1f - vocalStageBlend).coerceIn(0f, 1f) else 0f
             if (!isLongFormFocus && (noLyricAlpha > 4 || lyricModeBlend > 0.04f)) {
-                val noLyricB = if (isLateNight) (noLyricAlpha * 0.72f) else (noLyricAlpha * 0.90f)
+                val beatLightLift = (1f + (calmBass * 0.14f + calmSwell * 0.08f)).coerceIn(0.95f, 1.18f)
+                val noLyricB = (if (isLateNight) (noLyricAlpha * 0.74f) else (noLyricAlpha * 0.92f)) * beatLightLift
                 val lyricOverlayB = if (lyricModeBlend > 0.04f) {
-                    val mult = if (isArchwayLyrics) 0.34f else 0.22f
+                    val baseMult = if (isArchwayLyrics) 0.34f else 0.22f
+                    val mult = baseMult + soloBloom * 0.38f
                     masterAlpha * (if (isLateNight) mult * 0.78f else mult) * lyricModeBlend
                 } else 0f
-                val backdropAlpha = (maxOf(noLyricB, lyricOverlayB) * outroCalm).toInt().coerceIn(0, 235)
+                val backdropAlpha = (maxOf(noLyricB, lyricOverlayB) * outroCalm).toInt().coerceIn(0, 242)
                 if (backdropAlpha > 3) {
-                    val overrideAsset = if (isArchwayLyrics && selectBackdropAsset(state, genreMood) == null) {
+                    val overrideAsset = if (isArchwayLyrics && activeWorldAsset == null) {
                         "golden_grand_hall.webp"
                     } else null
                     drawGenreArtBackdrop(canvas, state, genreMood, timeSec, backdropAlpha, overrideAsset)
+                    // Audio-reactive warm/vibrant focal spotlight bloom over the active world
+                    if (!isLowBattery && noLyricAlpha > 14) {
+                        drawAudioReactiveWorldGlow(canvas, activeWorldAsset, vibrant, brightTip, (noLyricAlpha * outroCalm).toInt())
+                    }
                 }
             }
 
-            // Subtle Upper-Sky Aurora Curtains (instrumental / interlude moments only)
+            // Stronger Album-Art Color Harmony in Upper-Sky Aurora Curtains (No-Lyrics & Instrumental Solos)
             if (!isLowBattery && noLyricAlpha > 4) {
-                val auroraAlpha = if (isLateNight) (noLyricAlpha * 0.72f).toInt() else noLyricAlpha
-                drawUpperAuroraCurtains(canvas, timeSec, secondary, displayAccent, auroraAlpha)
+                val auroraAlpha = if (isLateNight) (noLyricAlpha * 0.76f).toInt() else noLyricAlpha
+                val harmonizedSky = ColorUtils.blendARGB(secondary, primary, 0.42f)
+                drawUpperAuroraCurtains(canvas, timeSec, harmonizedSky, displayAccent, auroraAlpha)
             }
 
             // Always draw Top-Left Compact Header ON TOP of transparent art so title & cover art are 100% crisp!
@@ -2067,11 +2075,18 @@ class BeatWallService : WallpaperService() {
                 drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, displayAccent, primary, headerAlpha)
             }
 
-            // Open serene center stage when track has no lyrics (fades out softly if lyrics arrive)
-            if (noLyricAlpha > 2) {
-                val isIndian = !isLongFormFocus && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
+            // BeatWall v25.3 — Open serene center stage for No-Lyrics: Editorial Mood Caption + Indian Swaras + World Micro-Atmosphere
+            if (noLyricAlpha > 4 && !isLongFormFocus) {
+                val isIndian = genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
                 if (isIndian) {
                     drawGlidingSwarasRow(canvas, cx, baseRibbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
+                }
+                val captionAlpha = (noLyricAlpha * (1f - lb) * outroCalm).toInt().coerceIn(0, 225)
+                if (captionAlpha > 6) {
+                    drawNoLyricEditorialCaption(canvas, cx, height * 0.345f, genreMood, activeWorldAsset, vibrant, brightTip, captionAlpha)
+                }
+                if (!isLowBattery) {
+                    drawWorldMicroAtmosphere(canvas, activeWorldAsset, vibrant, brightTip, timeSec, (noLyricAlpha * outroCalm).toInt())
                 }
             }
 
@@ -3439,6 +3454,187 @@ class BeatWallService : WallpaperService() {
                             h < 90 -> "cosmic_drift.webp"
                             else -> "seasonal_mood.webp"
                         }
+                    }
+                }
+            }
+        }
+
+        private fun drawAudioReactiveWorldGlow(
+            canvas: Canvas,
+            worldAsset: String?,
+            vibrant: Int,
+            brightTip: Int,
+            alpha: Int
+        ) {
+            if (alpha < 10) return
+            val beatPulse = (0.35f + calmBass * 0.45f + calmSwell * 0.20f).coerceIn(0.25f, 1.0f)
+            val isWarmTemple = (worldAsset == "sanskrit_temple.webp" || worldAsset == "indian_sitar.webp" ||
+                worldAsset == "golden_bansuri.webp" || worldAsset == "golden_grand_hall.webp")
+            val glowRgb = if (isWarmTemple) {
+                ColorUtils.blendARGB(0xFFF59E0B.toInt(), brightTip, 0.25f) and 0x00FFFFFF
+            } else {
+                ColorUtils.blendARGB(vibrant, brightTip, 0.30f) and 0x00FFFFFF
+            }
+            val glowA = ((alpha * 0.22f * beatPulse).toInt().coerceIn(0, 72)) and 0xF0
+            if (glowA <= 0) return
+            val gx = width * 0.50f
+            val gy = height * (if (isWarmTemple) 0.72f else 0.58f)
+            val rad = width * (0.48f + 0.14f * beatPulse)
+            orbPaint.shader = getCachedSoftRadialShader(glowRgb or (glowA shl 24))
+            canvas.save()
+            try {
+                canvas.translate(gx, gy)
+                canvas.scale(rad, rad)
+                canvas.drawCircle(0f, 0f, 1f, orbPaint)
+            } finally {
+                orbPaint.shader = null
+                canvas.restore()
+            }
+        }
+
+        private fun drawNoLyricEditorialCaption(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            genreMood: ClassicalMood,
+            worldAsset: String?,
+            vibrant: Int,
+            brightTip: Int,
+            alpha: Int
+        ) {
+            val label = genreMood.badgeLabel.ifBlank {
+                when (worldAsset) {
+                    "golden_bansuri.webp" -> "Bansuri · Serene Melody"
+                    "indian_sitar.webp" -> "Indian Classical · Resonance"
+                    "sanskrit_temple.webp" -> "Sacred Chant · Sanctuary"
+                    "western_piano.webp" -> "Grand Piano · Nocturne"
+                    "golden_grand_hall.webp" -> "Orchestral · Concert Hall"
+                    "rainy_vibes.webp" -> "Rainy Mood · Quiet Drift"
+                    "sacred_grove.webp" -> "Sacred Grove · Stillness"
+                    "moonlit_water.webp" -> "Moonlit Water · Calm"
+                    "lotus_resonance.webp" -> "Lotus · Tranquil Flow"
+                    "aurora_skies.webp" -> "Aurora · Ambient Horizon"
+                    "cosmic_drift.webp" -> "Cosmic Drift · Deep Space"
+                    "neon_electric_pulse.webp" -> "Electric Pulse · Energy"
+                    "seasonal_mood.webp" -> "Acoustic · Warm Echo"
+                    else -> "Instrumental · Pure Sound"
+                }
+            }
+            val prevTf = swaraPaint.typeface
+            val prevSz = swaraPaint.textSize
+            swaraPaint.typeface = fontEditorialItalic
+            swaraPaint.textSize = width * 0.040f
+            swaraPaint.color = ColorUtils.blendARGB(brightTip, 0xFFFFF8E7.toInt(), 0.65f)
+            swaraPaint.alpha = (alpha * 0.72f).toInt().coerceIn(0, 195)
+            val textW = swaraPaint.measureText(label)
+            canvas.drawText(label, cx, cy, swaraPaint)
+
+            // Whisper-thin editorial hairline accents flanking the caption
+            val lineGap = density * 12f
+            val lineLen = width * 0.075f
+            val lineY = cy - swaraPaint.textSize * 0.28f
+            ribbonPaint.style = Paint.Style.STROKE
+            ribbonPaint.strokeCap = Paint.Cap.ROUND
+            ribbonPaint.strokeWidth = density * 0.9f
+            ribbonPaint.color = ColorUtils.blendARGB(vibrant, 0xFFFFE082.toInt(), 0.45f)
+            ribbonPaint.alpha = (alpha * 0.36f).toInt().coerceIn(0, 96)
+            val leftEnd = cx - textW * 0.5f - lineGap
+            val rightStart = cx + textW * 0.5f + lineGap
+            if (leftEnd - lineLen > width * 0.06f) {
+                canvas.drawLine(leftEnd - lineLen, lineY, leftEnd, lineY, ribbonPaint)
+                canvas.drawLine(rightStart, lineY, rightStart + lineLen, lineY, ribbonPaint)
+            }
+            swaraPaint.typeface = prevTf
+            swaraPaint.textSize = prevSz
+        }
+
+        private fun drawWorldMicroAtmosphere(
+            canvas: Canvas,
+            worldAsset: String?,
+            vibrant: Int,
+            brightTip: Int,
+            timeSec: Double,
+            alpha: Int
+        ) {
+            if (alpha < 10) return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            when (worldAsset) {
+                "rainy_vibes.webp" -> {
+                    // Delicate diagonal warm-bokeh rain streaks drifting down the glass
+                    val count = if (cachedThermalThrottled) 10 else 16
+                    ribbonPaint.style = Paint.Style.STROKE
+                    ribbonPaint.strokeCap = Paint.Cap.ROUND
+                    ribbonPaint.color = ColorUtils.blendARGB(brightTip, 0xFFFFEDD5.toInt(), 0.55f)
+                    for (i in 0 until count) {
+                        val speed = 0.26 + (i % 4) * 0.07
+                        val p = ((timeSec * speed + i * 0.193) % 1.0).toFloat()
+                        val sx = w * (0.08f + ((i * 37) % 86) / 100f) - p * w * 0.06f
+                        val sy = h * (0.14f + p * 0.78f)
+                        val len = density * (14f + (i % 3) * 8f)
+                        val env = sin(p * PI).toFloat().coerceIn(0f, 1f)
+                        ribbonPaint.strokeWidth = density * (0.85f + (i % 2) * 0.35f)
+                        ribbonPaint.alpha = (alpha * 0.30f * env).toInt().coerceIn(0, 82)
+                        canvas.drawLine(sx, sy, sx - len * 0.18f, sy + len, ribbonPaint)
+                    }
+                }
+                "sanskrit_temple.webp" -> {
+                    // Slow rising golden diya embers from the lower sanctuary
+                    val count = if (cachedThermalThrottled) 8 else 14
+                    motePaint.style = Paint.Style.FILL
+                    for (i in 0 until count) {
+                        val p = ((timeSec * (0.09 + (i % 3) * 0.025) + i * 0.271) % 1.0).toFloat()
+                        val env = sin(p * PI).toFloat().coerceIn(0f, 1f)
+                        val sway = sin(timeSec * 1.4 + i * 1.7).toFloat() * w * 0.032f
+                        val x = w * (0.24f + ((i * 29) % 52) / 100f) + sway
+                        val y = h * (0.84f - p * 0.36f)
+                        val r = density * (1.4f + (i % 3) * 0.75f)
+                        motePaint.color = if (i % 2 == 0) 0xFFFFD54F.toInt() else 0xFFFF9800.toInt()
+                        motePaint.alpha = (alpha * 0.65f * env).toInt().coerceIn(0, 175)
+                        canvas.drawCircle(x, y, r, motePaint)
+                    }
+                }
+                "sacred_grove.webp", "lotus_resonance.webp" -> {
+                    // Drifting golden fireflies & soft lotus light-petals
+                    val count = if (cachedThermalThrottled) 7 else 12
+                    val isLotus = (worldAsset == "lotus_resonance.webp")
+                    motePaint.style = Paint.Style.FILL
+                    for (i in 0 until count) {
+                        val p = ((timeSec * (0.065 + (i % 3) * 0.018) + i * 0.31) % 1.0).toFloat()
+                        val pulse = 0.45f + 0.55f * sin(timeSec * 2.1 + i * 1.9).toFloat()
+                        val env = sin(p * PI).toFloat().coerceIn(0f, 1f) * pulse
+                        val x = w * (0.10f + ((i * 41) % 80) / 100f) + sin(timeSec * 0.9 + i).toFloat() * w * 0.045f
+                        val y = h * (0.82f - p * 0.46f)
+                        val r = density * (1.8f + (i % 3) * 0.8f)
+                        motePaint.color = if (isLotus) 0xFFFBCFE8.toInt() else 0xFFFDE68A.toInt()
+                        motePaint.alpha = (alpha * 0.60f * env).toInt().coerceIn(0, 165)
+                        canvas.drawCircle(x, y, r, motePaint)
+                    }
+                }
+                "cosmic_drift.webp", "aurora_skies.webp" -> {
+                    // Twinkling micro-starlight + 1 graceful shooting star every ~9 seconds
+                    val count = if (cachedThermalThrottled) 9 else 15
+                    motePaint.style = Paint.Style.FILL
+                    motePaint.color = ColorUtils.blendARGB(brightTip, Color.WHITE, 0.72f)
+                    for (i in 0 until count) {
+                        val twinkle = (0.25f + 0.75f * sin(timeSec * (1.3 + (i % 4) * 0.4) + i * 2.3).toFloat().coerceAtLeast(0f))
+                        val x = w * (0.08f + ((i * 53) % 84) / 100f)
+                        val y = h * (0.16f + ((i * 31) % 44) / 100f)
+                        motePaint.alpha = (alpha * 0.52f * twinkle).toInt().coerceIn(0, 145)
+                        canvas.drawCircle(x, y, density * (1.1f + (i % 2) * 0.6f), motePaint)
+                    }
+                    val meteorCycle = (timeSec % 9.5).toFloat()
+                    if (meteorCycle < 0.95f) {
+                        val mp = meteorCycle / 0.95f
+                        val env = sin(mp * PI).toFloat().coerceIn(0f, 1f)
+                        val mx = w * (0.18f + mp * 0.64f)
+                        val my = h * (0.20f + mp * 0.16f)
+                        ribbonPaint.style = Paint.Style.STROKE
+                        ribbonPaint.strokeCap = Paint.Cap.ROUND
+                        ribbonPaint.strokeWidth = density * 1.4f
+                        ribbonPaint.color = 0xFFFFFDF8.toInt()
+                        ribbonPaint.alpha = (alpha * 0.62f * env).toInt().coerceIn(0, 168)
+                        canvas.drawLine(mx, my, mx - w * 0.085f, my - h * 0.022f, ribbonPaint)
                     }
                 }
             }

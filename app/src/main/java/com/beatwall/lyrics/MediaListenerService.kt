@@ -11,6 +11,12 @@ class MediaListenerService : NotificationListenerService() {
         MediaSessionTracker.getInstance(applicationContext).onListenerConnected()
     }
 
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        // BeatWall v25.3 — Auto-rebind immediately if Samsung One UI memory trim disconnects the listener
+        requestRebindSafe(applicationContext)
+    }
+
     companion object {
         fun componentName(context: Context): ComponentName =
             ComponentName(context, MediaListenerService::class.java)
