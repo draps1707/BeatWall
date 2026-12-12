@@ -907,11 +907,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         stylePill(btnToggleSmartSense, on)
         val healthStrip = "${BeatWallHealthSnapshot.thermalTierLabel} · Vault: ${PhotoVaultManager.getInstance(this).getSyncNetworkSummary()} · Style: ${BeatWallHealthSnapshot.activeLyricStyleLabel}"
         txtSmartSenseStatus.text = if (on) {
-            "Midnight Velvet · 3D Tilt · OLED Safe
-$healthStrip"
+            "Midnight Velvet · 3D Tilt · OLED Safe\n$healthStrip"
         } else {
-            "Paused · Tap On to restore Smart Sense
-$healthStrip"
+            "Paused · Tap On to restore Smart Sense\n$healthStrip"
         }
     }
 
