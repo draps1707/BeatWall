@@ -5,9 +5,10 @@ import java.util.Locale
 object TitleSanitizer {
     // Only strip true upload/video noise — preserve version modifiers (Live, Acoustic, Unplugged, Reprise, Slowed, Remix, Lofi)
     private val BRACKET_NOISE = Regex(
-        """[\(\[\{][^\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|odia\s*song|telugu\s*song|tamil\s*song|bengali\s*song|sanskrit|full\s*bhajan|from\s*["'].*?["'])[^\)\]\}]*?[\)\]\}]""",
+        """[\(\[\{][^\(\[\{\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|odia\s*song|telugu\s*song|tamil\s*song|bengali\s*song|sanskrit|full\s*bhajan|from\s*["'].*?["'])[^\(\[\{\)\]\}]*?[\)\]\}]""",
         RegexOption.IGNORE_CASE
     )
+    private val EMPTY_BRACKETS = Regex("""\(\s*\)|\[\s*\]|\{\s*\}""")
     private val ALBUM_NOISE = Regex(
         """[\(\[\{][^\)\]\}]*?(?:original\s*motion\s*picture|soundtrack|deluxe|expanded|anniversary|remaster(?:ed)?|edition|single|ep)[^\)\]\}]*?[\)\]\}]|\s*-\s*(?:single|ep)$""",
         RegexOption.IGNORE_CASE
@@ -48,6 +49,7 @@ object TitleSanitizer {
         return rawAlbum
             .replace(ALBUM_NOISE, "")
             .replace(PIPE_SUFFIX, "")
+            .replace(Regex("""\s+([\)\]\}])"""), "$1")
             .replace(MULTI_SPACE, " ")
             .trim()
     }
@@ -56,11 +58,19 @@ object TitleSanitizer {
         val versionTag = extractVersionTag(rawTitle)
 
         var title = rawTitle
-            .replace(BRACKET_NOISE, "")
+        repeat(3) {
+            val next = title.replace(BRACKET_NOISE, "").replace(EMPTY_BRACKETS, "")
+            if (next == title) return@repeat
+            title = next
+        }
+        title = title
             .replace(PIPE_SUFFIX, "")
             .replace(FEAT_SUFFIX, "")
+            .replace(EMPTY_BRACKETS, "")
             .replace(MULTI_SPACE, " ")
             .trim()
+        // Strip any orphan unbalanced trailing/leading brackets (e.g. stray ')' from malformed source tags)
+        title = stripUnbalancedBrackets(title)
 
         var artist = rawArtist
             .replace(SMART_SHUFFLE_SUFFIX, "")
@@ -96,5 +106,48 @@ object TitleSanitizer {
             versionTag = versionTag,
             allArtists = allArtists
         )
+    }
+
+    private fun stripUnbalancedBrackets(input: String): String {
+        var s = input.trim()
+        val pairs = listOf('(' to ')', '[' to ']', '{' to '}')
+        for ((openCh, closeCh) in pairs) {
+            val opens = s.count { it == openCh }
+            val closes = s.count { it == closeCh }
+            if (closes > opens) {
+                var extra = closes - opens
+                val sb = StringBuilder(s.length)
+                var depth = 0
+                for (ch in s) {
+                    if (ch == openCh) {
+                        depth++
+                        sb.append(ch)
+                    } else if (ch == closeCh) {
+                        if (depth > 0) {
+                            depth--
+                            sb.append(ch)
+                        } else if (extra > 0) {
+                            extra--
+                        }
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+                s = sb.toString()
+            } else if (opens > closes) {
+                var extra = opens - closes
+                val sb = StringBuilder(s.length)
+                for (i in s.lastIndex downTo 0) {
+                    val ch = s[i]
+                    if (ch == openCh && extra > 0) {
+                        extra--
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+                s = sb.reverse().toString()
+            }
+        }
+        return s.replace(MULTI_SPACE, " ").trim()
     }
 }

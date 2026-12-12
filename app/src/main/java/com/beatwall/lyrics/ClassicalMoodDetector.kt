@@ -84,7 +84,12 @@ object ClassicalMoodDetector {
         "ashtottaram", "ashtothram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
         "sahasranamam", "shloka", "sloka", "stuti", "namavali", "vedic", "veda", "upanishad",
         "gayatri", "rudram", "shiv tandav", "shiva tandava", "hanuman", "vishnu", "lalita",
-        "mahishasura", "om namah", "shanti", "om-official", "buddha", "meditation"
+        "mahishasura", "om namah", "shanti", "om-official", "buddha", "meditation",
+        "vakratunda", "mahakaya", "vasudev", "vasudevaye", "vasudevaya", "paramatman",
+        "paramatmane", "kavan so kaj", "govinda", "narayan", "narayana", "shankar",
+        "shankara", "bholenath", "ganpati", "ganapati", "ganesha", "krishnaye", "krishnaya",
+        "mahadev", "shiva", "shiv", "ram", "rama", "achyutam", "keshavam", "damodara",
+        "radhe", "radha", "krishna", "sai ram", "jagannath", "durga", "lakshmi", "saraswati"
     )
 
     private val WESTERN_FORMS = listOf(
