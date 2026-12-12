@@ -76,7 +76,9 @@ object ClassicalMoodDetector {
         "rashid khan", "jasraj", "balamuralikrishna", "l. subramaniam", "shashank subramanyam",
         "niladri kumar", "rahul sharma", "rakesh chaurasia", "ronu majumdar", "pandit ", "ustad ",
         "odissi", "mardala", "himalaya", "himalayas", "peaceful indian", "om-official", "buddha",
-        "meditation", "shanti", "calming", "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam"
+        "meditation", "shanti", "calming", "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam",
+        "sanskrit", "ashtottaram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
+        "sahasranamam", "shloka", "sloka", "stuti", "namavali", "vedic", "veda", "upanishad", "gayatri"
     )
 
     private val WESTERN_FORMS = listOf(
@@ -186,8 +188,8 @@ object ClassicalMoodDetector {
         }
 
         // 3. Western Classical forms & composers
-        val matchedForm = WESTERN_FORMS.firstOrNull { hay.contains(it.first) }
-        val isWesternComposer = WESTERN_COMPOSERS.any { hay.contains(it) }
+        val matchedForm = WESTERN_FORMS.firstOrNull { containsWholeWord(hay, it.first) }
+        val isWesternComposer = WESTERN_COMPOSERS.any { containsWholeWord(hay, it) }
         if (matchedForm != null || isWesternComposer) {
             val badge = matchedForm?.second ?: "Western Classical"
             return ClassicalMood(
