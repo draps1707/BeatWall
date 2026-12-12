@@ -57,6 +57,17 @@ import kotlin.math.sin
 
 class BeatWallService : WallpaperService() {
 
+    private enum class LyricComposition {
+        DIAGONAL_FLOW,
+        SACRED_MANUSCRIPT,
+        EDITORIAL_MARGIN,
+        CASCADING_STANZA,
+        MUSICAL_STAFF_POETRY,
+        RAGA_SWARA_FLOW,
+        MONOLITH_FOCUS,
+        GOLDEN_ARCHWAY_POETRY
+    }
+
     override fun onCreate() {
         super.onCreate()
         MediaListenerService.requestRebindSafe(this)
@@ -385,17 +396,6 @@ class BeatWallService : WallpaperService() {
         private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var vignetteW = 0
         private var vignetteH = 0
-
-        private enum class LyricComposition {
-            DIAGONAL_FLOW,
-            SACRED_MANUSCRIPT,
-            EDITORIAL_MARGIN,
-            CASCADING_STANZA,
-            MUSICAL_STAFF_POETRY,
-            RAGA_SWARA_FLOW,
-            MONOLITH_FOCUS,
-            GOLDEN_ARCHWAY_POETRY
-        }
 
         private var currentLyricComposition = LyricComposition.DIAGONAL_FLOW
         private var centeredLayouts: List<StaticLayout> = emptyList()
@@ -3375,7 +3375,7 @@ class BeatWallService : WallpaperService() {
 
             // BeatWall v23.9 — Musical Staff Poetry: 3 restrained luminous pitch light-beads gliding on the silk staff
             if (showLightBeads && masterAlpha > 10) {
-                val melodyPos = beatReactor.melodyNorm.coerceIn(0f, 1f)
+                val melodyPos = beatReactor.dominantPitchNorm.coerceIn(0f, 1f)
                 val beadCoreCol = ColorUtils.blendARGB(brightTip, 0xFFFFFDF8.toInt(), 0.72f)
                 motePaint.style = Paint.Style.FILL
                 for (b in 0 until 3) {
