@@ -1,0 +1,73 @@
+package com.beatwall.lyrics.spotify
+
+import android.app.Activity
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * BeatWall v22.6 — Zero-UI Transparent Mood Launch Trampoline
+ *
+ * Android 14/15 (targetSdk 35) silently blocks startActivity() from BroadcastReceivers
+ * (like AppWidgetProvider). Routing widget & Quick Settings mood taps through this
+ * invisible, zero-animation Activity grants foreground Activity-launch privilege so
+ * YouTube Music direct watch+radio URIs (and cold Spotify wake-ups) always auto-play.
+ */
+class MoodLaunchActivity : Activity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        suppressTransitions()
+
+        val appCtx = applicationContext
+        val preset = MoodPreset.fromId(intent?.getStringExtra(MoodDialWidgetProvider.EXTRA_MOOD_ID))
+        val mainHandler = Handler(Looper.getMainLooper())
+
+        SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
+        MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
+
+        scope.launch {
+            try {
+                // Pass Activity context so Android 14/15 grants foreground launch privilege
+                val res = SpotifyMoodEngine.triggerMood(this@MoodLaunchActivity, preset)
+                mainHandler.post {
+                    Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                }
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            } finally {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        finish()
+                        suppressCloseTransition()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun suppressTransitions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun suppressCloseTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+}

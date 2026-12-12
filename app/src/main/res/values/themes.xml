@@ -5,4 +5,14 @@
         <item name="android:navigationBarColor">#07080D</item>
         <item name="android:windowBackground">#07080D</item>
     </style>
+
+    <style name="Theme.BeatWall.Trampoline" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

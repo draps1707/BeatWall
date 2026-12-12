@@ -3,8 +3,13 @@ package com.beatwall.lyrics.spotify
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.provider.MediaStore
+import com.beatwall.lyrics.MediaListenerService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -79,25 +84,97 @@ object SpotifyMoodEngine {
         return@withContext triggerSpotifyMood(context, preset)
     }
 
-    private fun triggerYouTubeMusicMood(context: Context, preset: MoodPreset): MoodLaunchResult {
+    private suspend fun triggerYouTubeMusicMood(context: Context, preset: MoodPreset): MoodLaunchResult {
         val plan = MoodDialMatrix.buildRollPlan(context, preset)
+        val dna = "YT Music · ${plan.dnaSummary}"
+        SpotifyPrefsStore.setLastDnaLabel(context, dna)
+
+        // Step 1: Resolve a real, fresh YouTube Music song videoId (zero API key, zero login)
+        val resolved = YouTubeMusicResolver.resolveFreshTrack(context, plan)
+        if (resolved != null) {
+            val watchUri = Uri.parse(
+                "https://music.youtube.com/watch?v=${resolved.videoId}&list=RDAMVM${resolved.videoId}"
+            )
+
+            // Tier 1: Warm background MediaController (zero UI switch on YT Music Premium)
+            val warmCtrl = findActiveYtMusicController(context)
+            if (warmCtrl != null) {
+                val prevTitle = warmCtrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+                val wasPlaying = warmCtrl.playbackState?.state == PlaybackState.STATE_PLAYING
+                try {
+                    warmCtrl.transportControls.playFromUri(watchUri, null)
+                    delay(1500L)
+                    val afterCtrl = findActiveYtMusicController(context)
+                    val afterState = afterCtrl?.playbackState?.state
+                    val afterTitle = afterCtrl?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+                    val startedInBg = (afterState == PlaybackState.STATE_PLAYING || afterState == PlaybackState.STATE_BUFFERING) &&
+                        (!wasPlaying || (afterTitle.isNotBlank() && afterTitle != prevTitle))
+                    if (startedInBg) {
+                        return MoodLaunchResult(
+                            true,
+                            "YT Music Radio: ${resolved.queryUsed} · ${plan.window.label}",
+                            dna,
+                            1
+                        )
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+
+            // Tier 2: Direct watch+RDAMVM radio URI into YT Music app (immediately auto-plays song + 50-track radio)
+            val watchIntent = Intent(Intent.ACTION_VIEW, watchUri).apply {
+                setPackage(PKG_YT_MUSIC)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val launchedWatch = try {
+                context.startActivity(watchIntent)
+                true
+            } catch (_: Throwable) {
+                try {
+                    val genericWatch = Intent(Intent.ACTION_VIEW, watchUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(genericWatch)
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+
+            if (launchedWatch) {
+                // Gentle auto-play nudge if YT Music opened in paused/stopped state
+                delay(1800L)
+                val ctrl = findActiveYtMusicController(context)
+                val st = ctrl?.playbackState?.state
+                if (ctrl != null && st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) {
+                    try {
+                        ctrl.transportControls.play()
+                    } catch (_: Throwable) {
+                    }
+                }
+                return MoodLaunchResult(
+                    true,
+                    "YT Music Radio: ${resolved.queryUsed} · ${plan.window.label}",
+                    dna,
+                    1
+                )
+            }
+        }
+
+        // Tier 3: Offline / fallback if resolver could not reach YouTube Music
         val recentSeeds = SpotifyPrefsStore.getRecentYtSeeds(context)
             .map { it.lowercase(Locale.US) }
             .toSet()
-
         val freshCandidate = plan.queries
             .map { it.orbitLabel }
             .firstOrNull { it.lowercase(Locale.US) !in recentSeeds }
             ?: plan.queries.firstOrNull()?.orbitLabel
             ?: "Raag Yaman instrumental"
-
         SpotifyPrefsStore.recordYtSeed(context, freshCandidate)
-        val dna = "YT Music · ${plan.dnaSummary}"
-        SpotifyPrefsStore.setLastDnaLabel(context, dna)
 
         val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             setPackage(PKG_YT_MUSIC)
-            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
             putExtra(SearchManager.QUERY, freshCandidate)
             putExtra(Intent.EXTRA_TEXT, freshCandidate)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -126,6 +203,19 @@ object SpotifyMoodEngine {
             MoodLaunchResult(true, "YT Music: $freshCandidate · ${plan.window.label}", dna, 1)
         } else {
             MoodLaunchResult(false, "YouTube Music app not found on device")
+        }
+    }
+
+    private fun findActiveYtMusicController(context: Context): MediaController? {
+        return try {
+            val appCtx = context.applicationContext
+            if (!MediaListenerService.isEnabled(appCtx)) return null
+            val mgr = appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                ?: return null
+            val controllers = mgr.getActiveSessions(MediaListenerService.componentName(appCtx))
+            controllers.firstOrNull { it.packageName == PKG_YT_MUSIC }
+        } catch (_: Throwable) {
+            null
         }
     }
 

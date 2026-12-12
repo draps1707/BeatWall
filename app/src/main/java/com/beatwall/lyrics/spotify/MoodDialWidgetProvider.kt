@@ -182,11 +182,13 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         }
 
         private fun bindTap(context: Context, views: RemoteViews, viewId: Int, preset: MoodPreset, reqCode: Int) {
-            val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
-                action = ACTION_MOOD_TAP
+            // Use invisible foreground trampoline Activity so Android 14/15 grants BAL permission
+            // for YouTube Music direct watch+radio URIs and cold Spotify wake-ups.
+            val intent = Intent(context, MoodLaunchActivity::class.java).apply {
                 putExtra(EXTRA_MOOD_ID, preset.id)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             }
-            val pi = PendingIntent.getBroadcast(
+            val pi = PendingIntent.getActivity(
                 context,
                 reqCode,
                 intent,

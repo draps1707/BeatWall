@@ -34,9 +34,11 @@ object SpotifyPrefsStore {
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
+    private const val KEY_YT_VIDEO_VAULT = "served_yt_videos_v1"
     private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
     private const val MAX_VAULT_ENTRIES = 1200
     private const val MAX_YT_SEEDS = 40
+    private const val MAX_YT_VIDEOS = 120
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -168,6 +170,30 @@ object SpotifyPrefsStore {
         val arr = JSONArray()
         for (s in trimmed) arr.put(s)
         prefs(context).edit().putString(KEY_YT_SEED_VAULT, arr.toString()).apply()
+    }
+
+    fun getRecentYtVideoIds(context: Context): Set<String> {
+        val raw = prefs(context).getString(KEY_YT_VIDEO_VAULT, null) ?: return emptySet()
+        val out = LinkedHashSet<String>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "")
+                if (s.isNotBlank()) out.add(s)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    fun recordYtVideoId(context: Context, videoId: String) {
+        if (videoId.isBlank()) return
+        val list = getRecentYtVideoIds(context).filterNot { it == videoId }.toMutableList()
+        list.add(videoId)
+        val trimmed = if (list.size > MAX_YT_VIDEOS) list.takeLast(MAX_YT_VIDEOS) else list
+        val arr = JSONArray()
+        for (s in trimmed) arr.put(s)
+        prefs(context).edit().putString(KEY_YT_VIDEO_VAULT, arr.toString()).apply()
     }
 
     fun getServedTrackIds(context: Context): Set<String> {

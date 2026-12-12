@@ -1,22 +1,18 @@
 package com.beatwall.lyrics.spotify
 
-import android.os.Handler
-import android.os.Looper
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import android.widget.Toast
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
- * BeatWall v21.6 — Quick Settings Pull-Down Auto-Pilot Tile
- * One tap from any app rolls the 9-Axis Circadian + Weather discovery engine straight into Spotify.
+ * BeatWall v22.6 — Quick Settings Pull-Down Auto-Pilot Tile
+ * One tap from any app rolls the 9-Axis Circadian + Weather discovery engine
+ * via the transparent MoodLaunchActivity trampoline so Android 14/15 grants
+ * full foreground launch permission for YouTube Music & cold Spotify wake-ups.
  */
 class MoodDialTileService : TileService() {
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onStartListening() {
         super.onStartListening()
@@ -25,30 +21,34 @@ class MoodDialTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val appCtx = applicationContext
-        val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.post {
-            Toast.makeText(appCtx, "Rolling 9-Axis Auto-Pilot...", Toast.LENGTH_SHORT).show()
+        val launchIntent = Intent(this, MoodLaunchActivity::class.java).apply {
+            putExtra(MoodDialWidgetProvider.EXTRA_MOOD_ID, MoodPreset.AUTO_PILOT.id)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        scope.launch {
-            val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
-            mainHandler.post {
-                Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
-                refreshTile()
-            }
-            MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val pi = PendingIntent.getActivity(
+                this,
+                301,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            startActivityAndCollapse(pi)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityAndCollapse(launchIntent)
         }
+        refreshTile()
     }
 
     private fun refreshTile() {
         val tile = qsTile ?: return
+        val pref = SpotifyPrefsStore.getPlayerPref(applicationContext)
+        val ready = pref == MoodPlayerPref.YT_MUSIC ||
+            SpotifyPrefsStore.isConnected(applicationContext) ||
+            pref == MoodPlayerPref.AUTO
         tile.label = "MoodDial"
         tile.subtitle = MoodDialMatrix.detectLiveWindow(applicationContext).label
-        tile.state = if (SpotifyPrefsStore.isConnected(applicationContext)) {
-            Tile.STATE_ACTIVE
-        } else {
-            Tile.STATE_INACTIVE
-        }
+        tile.state = if (ready) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }
 }
