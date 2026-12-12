@@ -358,15 +358,14 @@ class BeatWallService : WallpaperService() {
         private var studioPhase = 0.0
         private var studioOmega = 0.0
         private var calmSwell = 0.25f
+        private var calmBass = 0.22f
+        private var calmTreble = 0.20f
         private var motePhase = 0.0
         private var vocalStageBlend = 0f
         private val waterRippleAge = FloatArray(2) { -1f }
         private var waterRippleCooldown = 1.6f
-        private val touchRippleX = FloatArray(3)
-        private val touchRippleY = FloatArray(3)
-        private val touchRippleAge = FloatArray(3) { -1f }
-        private var touchRippleCursor = 0
-        private var lastTouchSpawnMs = 0L
+        private val auroraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val auroraPath = Path()
         private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var vignetteW = 0
         private var vignetteH = 0
@@ -892,46 +891,6 @@ class BeatWallService : WallpaperService() {
             }
         }
 
-        private fun hasActiveTouchRipple(): Boolean {
-            for (i in 0 until 3) if (touchRippleAge[i] >= 0f) return true
-            return false
-        }
-
-        private fun spawnTouchRipple(x: Float, y: Float) {
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastTouchSpawnMs < 120L) return
-            lastTouchSpawnMs = now
-            val idx = touchRippleCursor % 3
-            touchRippleCursor++
-            touchRippleX[idx] = x
-            touchRippleY[idx] = y
-            touchRippleAge[idx] = 0f
-            if (visible && surfaceReady && powerManager.isInteractive) {
-                updateLoopState()
-            }
-        }
-
-        override fun onCommand(
-            action: String?,
-            x: Int,
-            y: Int,
-            z: Int,
-            extras: Bundle?,
-            resultRequested: Boolean
-        ): Bundle? {
-            if (action == WallpaperManager.COMMAND_TAP) {
-                spawnTouchRipple(x.toFloat(), y.toFloat())
-            }
-            return super.onCommand(action, x, y, z, extras, resultRequested)
-        }
-
-        override fun onTouchEvent(event: MotionEvent?) {
-            super.onTouchEvent(event)
-            if (event?.actionMasked == MotionEvent.ACTION_DOWN) {
-                spawnTouchRipple(event.x, event.y)
-            }
-        }
-
         override fun onTrackStateChanged(state: ActiveTrackState?) {
             postRender {
             try {
@@ -1133,7 +1092,6 @@ class BeatWallService : WallpaperService() {
             val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
             if (isCrossfading) return true
-            if (hasActiveTouchRipple()) return true
             if (deviceSense.hasActivePulse()) return true
             if (isAuraIdle && auraEngine.isActivelyAnimatingExtra()) return true
             if (abs(targetLyricsAlpha - lyricsAlpha) > 0.005f || abs(lyricsAlphaVel) > 0.01f) return true
@@ -1401,6 +1359,16 @@ class BeatWallService : WallpaperService() {
                 } else 0.08f
                 val swellAlpha = (1f - kotlin.math.exp((-dtSec * 0.85f).toDouble()).toFloat()).coerceIn(0.01f, 0.25f)
                 calmSwell += (targetSwell - calmSwell) * swellAlpha
+                val targetBass = if (isPlaying) {
+                    val rb = (0.20f + beatReactor.bass * 0.80f).coerceIn(0.16f, 1.0f)
+                    0.30f + (rb - 0.30f) * beatReactor.liveMix
+                } else 0.08f
+                val targetTreble = if (isPlaying) {
+                    val rt = (0.18f + beatReactor.treble * 0.82f).coerceIn(0.14f, 1.0f)
+                    0.26f + (rt - 0.26f) * beatReactor.liveMix
+                } else 0.08f
+                calmBass += (targetBass - calmBass) * swellAlpha
+                calmTreble += (targetTreble - calmTreble) * swellAlpha
                 // Weightless motes drift gently while playing and settle into stillness on pause
                 val dndPace = if (deviceSense.isZenDnd) 0.48 else 1.0
                 motePhase += dtSec.toDouble() * (0.04 + 0.96 * eqAmp.toDouble()) * dndPace
@@ -1425,14 +1393,6 @@ class BeatWallService : WallpaperService() {
                         } else {
                             waterRippleCooldown = 1.2f
                         }
-                    }
-                }
-
-                // Fingertip touch ripples (1.25s graceful bloom & melt)
-                for (t in 0 until 3) {
-                    if (touchRippleAge[t] >= 0f) {
-                        touchRippleAge[t] += dtSec / 1.25f
-                        if (touchRippleAge[t] >= 1f) touchRippleAge[t] = -1f
                     }
                 }
 
@@ -1780,21 +1740,34 @@ class BeatWallService : WallpaperService() {
             } else 0f
             val lyricModeBlend = (if (isCurrent) rawLyricAlpha * vocalStageBlend else rawLyricAlpha).coerceIn(0f, 1f)
 
+            val cx = width * 0.50f
+            val baseRibbonCy = height * (0.54f + 0.04f * lb)
+            val vibrant = boostLyricAccent(displayAccent)
+            val brightTip = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.52f)
+            val wavePhysicsMode = detectWavePhysicsMode(state, genreMood)
+            val noLyricAlpha = (masterAlpha * (1f - lyricModeBlend)).toInt().coerceIn(0, 255)
+
+            // Subtle Upper-Sky Aurora Curtains (instrumental / interlude moments only)
+            if (!isLowBattery && noLyricAlpha > 4) {
+                val auroraAlpha = if (isLateNight) (noLyricAlpha * 0.72f).toInt() else noLyricAlpha
+                drawUpperAuroraCurtains(canvas, timeSec, secondary, displayAccent, auroraAlpha)
+            }
+
             // Open serene center stage when track has no lyrics (fades out softly if lyrics arrive)
-            if (lyricModeBlend < 0.99f) {
-                val noLyricAlpha = (masterAlpha * (1f - lyricModeBlend)).toInt().coerceIn(0, 255)
-                if (noLyricAlpha > 2) {
-                    val cx = width * 0.50f
-                    val ribbonCy = height * (0.54f + 0.04f * lb)
-                    val vibrant = boostLyricAccent(displayAccent)
-                    val brightTip = ColorUtils.blendARGB(vibrant, Color.WHITE, 0.52f)
-                    val isIndian = !isLongFormFocus && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
-                    drawStillWaterRipples(canvas, cx, ribbonCy, vibrant, brightTip, noLyricAlpha)
-                    if (isIndian) {
-                        drawGlidingSwarasRow(canvas, cx, ribbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
-                    }
-                    drawSereneSilkRibbons(canvas, cx, ribbonCy, vibrant, brightTip, timeSec, noLyricAlpha)
+            if (noLyricAlpha > 2) {
+                val isIndian = !isLongFormFocus && genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
+                drawStillWaterRipples(canvas, cx, baseRibbonCy, vibrant, brightTip, noLyricAlpha)
+                if (isIndian) {
+                    drawGlidingSwarasRow(canvas, cx, baseRibbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
                 }
+            }
+
+            // Unified Living Canvas: Silk Ribbons glide lower & stay whisper-quiet (~17%) behind active lyrics
+            val backdropRibbonAlpha = (masterAlpha * 0.17f * lyricModeBlend).toInt().coerceIn(0, 255)
+            val silkAlpha = maxOf(noLyricAlpha, backdropRibbonAlpha)
+            if (silkAlpha > 2) {
+                val sunkRibbonCy = baseRibbonCy + height * 0.09f * lyricModeBlend
+                drawSereneSilkRibbons(canvas, cx, sunkRibbonCy, vibrant, brightTip, timeSec, silkAlpha, wavePhysicsMode)
             }
 
             if (lyricModeBlend > 0.01f) {
@@ -1822,10 +1795,6 @@ class BeatWallService : WallpaperService() {
                     masterAlpha = (lyrAlpha * (if (isCurrent) vocalStageBlend else 1f)).toInt().coerceIn(0, 255),
                     frameTimeNanos = frameTimeNanos
                 )
-            }
-
-            if (hasActiveTouchRipple()) {
-                drawTouchRipples(canvas, displayAccent, masterAlpha)
             }
         }
 
@@ -2969,43 +2938,65 @@ class BeatWallService : WallpaperService() {
             }
         }
 
-        private fun drawTouchRipples(canvas: Canvas, accent: Int, masterAlpha: Int) {
-            // Soft liquid-light ripple blooming from fingertip tap and melting away over 1.25s
-            val ringCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.45f)
-            baselinePaint.style = Paint.Style.STROKE
-            baselinePaint.color = ringCol
-            for (t in 0 until 3) {
-                val p = touchRippleAge[t]
-                if (p < 0f || p >= 1f) continue
-                val ease = 1f - (1f - p) * (1f - p) * (1f - p)
-                val rx = touchRippleX[t]
-                val ry = touchRippleY[t]
-                val radius = density * 12f + width * 0.28f * ease
-                val fade = (1f - p) * (1f - p)
-
-                // Soft inner glow bloom
-                val glowA = (masterAlpha * 0.22f * fade).toInt().coerceIn(0, 255)
-                if (glowA > 3) {
-                    orbPaint.shader = getCachedSoftRadialShader((accent and 0x00FFFFFF) or (glowA shl 24))
-                    canvas.save()
-                    try {
-                        canvas.translate(rx, ry)
-                        canvas.scale(radius * 0.85f, radius * 0.85f)
-                        canvas.drawCircle(0f, 0f, 1f, orbPaint)
-                    } finally {
-                        orbPaint.shader = null
-                        canvas.restore()
-                    }
-                }
-
-                // Delicate liquid ring
-                val ringA = (masterAlpha * 0.52f * fade).toInt().coerceIn(0, 255)
-                if (ringA > 3) {
-                    baselinePaint.strokeWidth = density * (2.0f - 1.2f * p)
-                    baselinePaint.alpha = ringA
-                    canvas.drawCircle(rx, ry, radius, baselinePaint)
+        private fun detectWavePhysicsMode(state: ActiveTrackState, genreMood: ClassicalMood): Int {
+            return when {
+                genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL -> 1
+                genreMood.style == InstrumentalStyle.WESTERN_CLASSICAL -> 2
+                else -> {
+                    val hay = "${state.title} ${state.artist}".lowercase(java.util.Locale.US)
+                    val isEdm = hay.contains("dj ") || hay.contains("edm") || hay.contains("remix") ||
+                        hay.contains("trance") || hay.contains("house") || hay.contains("techno") ||
+                        hay.contains("mashup") || hay.contains("club") || hay.contains("progressive") ||
+                        hay.contains("electronic")
+                    if (isEdm) 3 else 0
                 }
             }
+        }
+
+        private fun drawUpperAuroraCurtains(
+            canvas: Canvas,
+            timeSec: Double,
+            secondary: Int,
+            accent: Int,
+            masterAlpha: Int
+        ) {
+            // BeatWall v23.4 — Subtle Upper-Sky Aurora Curtains (Instrumental Mode Only)
+            // Capped at ultra-low opacity so home screen icons remain effortlessly legible.
+            val dndMult = if (deviceSense.isZenDnd) 0.45 else 1.0
+            val trebleGlow = calmTreble.coerceIn(0.14f, 1.0f)
+            val topY = height * 0.02f
+            val botY = height * 0.46f
+            val colA = ColorUtils.blendARGB(secondary, accent, 0.45f)
+            val colB = ColorUtils.blendARGB(accent, Color.WHITE, 0.25f)
+
+            auroraPaint.style = Paint.Style.FILL
+            for (c in 0 until 3) {
+                val baseX = width * (0.20f + c * 0.30f)
+                val sway = sin(timeSec * (0.22 + c * 0.07) * dndMult + c * 2.1).toFloat() * width * (0.045f + 0.035f * trebleGlow)
+                val cx = baseX + sway
+                val halfW = width * (0.16f + c * 0.03f)
+                val peakAlpha = (masterAlpha * (0.075f + 0.045f * trebleGlow) * (1f - c * 0.14f)).toInt().coerceIn(0, 30)
+                if (peakAlpha < 3) continue
+                val baseCol = if (c == 1) colB else colA
+                val midCol = (baseCol and 0x00FFFFFF) or (peakAlpha shl 24)
+                val edgeCol = baseCol and 0x00FFFFFF
+
+                auroraPaint.shader = LinearGradient(
+                    cx - halfW * 0.25f, topY,
+                    cx + halfW * 0.25f, botY,
+                    intArrayOf(edgeCol, midCol, edgeCol),
+                    floatArrayOf(0f, 0.42f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                auroraPath.reset()
+                auroraPath.moveTo(cx - halfW * 0.7f, topY)
+                auroraPath.quadTo(cx - halfW * 0.3f + sway * 0.4f, (topY + botY) * 0.5f, cx - halfW * 0.9f, botY)
+                auroraPath.lineTo(cx + halfW * 0.9f, botY)
+                auroraPath.quadTo(cx + halfW * 0.3f + sway * 0.4f, (topY + botY) * 0.5f, cx + halfW * 0.7f, topY)
+                auroraPath.close()
+                canvas.drawPath(auroraPath, auroraPaint)
+            }
+            auroraPaint.shader = null
         }
 
         private fun drawSereneSilkRibbons(
@@ -3015,19 +3006,46 @@ class BeatWallService : WallpaperService() {
             vibrant: Int,
             brightTip: Int,
             timeSec: Double,
-            masterAlpha: Int
+            masterAlpha: Int,
+            physicsMode: Int = 0
         ) {
-            // 3 hair-thin overlapping silk waves floating calmly in the open lower space
-            // Tapered softly to zero at both edges; swells gently with 1.2s smoothed calmSwell
+            // BeatWall v23.4 — Genre-Aware Serene Silk Ribbons
+            // 0 = General, 1 = Indian Classical/Sacred (meditative Alap→Jhala),
+            // 2 = Western Classical (high dynamic range), 3 = EDM/DJ (deep locked-in ocean swell)
             val spanW = width * 0.78f
             val startX = cx - spanW * 0.5f
             val steps = 56
             val swell = calmSwell.coerceIn(0.12f, 1.0f)
+            val dndMult = if (deviceSense.isZenDnd) 0.50 else 1.0
+
+            val speedScale = when (physicsMode) {
+                1 -> 0.58 * dndMult
+                2 -> 0.78 * dndMult
+                3 -> 1.24 * dndMult
+                else -> 1.0 * dndMult
+            }
+            val effectiveSwell = when (physicsMode) {
+                1 -> 0.25f + 0.75f * swell
+                2 -> (Math.pow(swell.toDouble(), 1.42).toFloat() * 1.45f).coerceIn(0.10f, 1.30f)
+                3 -> (0.35f + 0.85f * calmBass.coerceIn(0.14f, 1.0f)).coerceIn(0.25f, 1.20f)
+                else -> 0.35f + 0.65f * swell
+            }
+            val harmonicWeight = when (physicsMode) {
+                // Indian Classical: nearly pure single wave in quiet Alap, richer harmonic weave as Tabla builds
+                1 -> 0.14f + 0.42f * swell
+                2 -> 0.26f
+                3 -> 0.30f
+                else -> 0.35f
+            }
 
             val layerAmp = floatArrayOf(width * 0.022f, width * 0.016f, width * 0.011f)
-            val layerFreq = doubleArrayOf(2.15, 2.85, 1.65)
-            val dndMult = if (deviceSense.isZenDnd) 0.50 else 1.0
-            val layerSpeed = doubleArrayOf(0.85 * dndMult, -0.62 * dndMult, 0.48 * dndMult)
+            val layerFreq = when (physicsMode) {
+                1 -> doubleArrayOf(1.95, 2.65, 1.50)
+                2 -> doubleArrayOf(1.75, 2.35, 1.35)
+                3 -> doubleArrayOf(2.45, 3.10, 1.85)
+                else -> doubleArrayOf(2.15, 2.85, 1.65)
+            }
+            val layerSpeed = doubleArrayOf(0.85 * speedScale, -0.62 * speedScale, 0.48 * speedScale)
             val layerPhase = doubleArrayOf(0.0, 1.85, 3.60)
             val layerAlpha = floatArrayOf(0.56f, 0.38f, 0.26f)
             val layerStroke = floatArrayOf(density * 1.65f, density * 1.25f, density * 1.0f)
@@ -3041,14 +3059,14 @@ class BeatWallService : WallpaperService() {
             ribbonPaint.strokeCap = Paint.Cap.ROUND
             for (layer in 0 until 3) {
                 ribbonPath.reset()
-                val amp = layerAmp[layer] * (0.35f + 0.65f * swell)
+                val amp = layerAmp[layer] * effectiveSwell
                 for (s in 0..steps) {
                     val u = s.toFloat() / steps
                     val x = startX + u * spanW
                     val sinU = sin(u * PI).toFloat().coerceAtLeast(0f)
                     val env = sinU * kotlin.math.sqrt(sinU)
                     val w1 = sin(u * PI * layerFreq[layer] - timeSec * layerSpeed[layer] + layerPhase[layer]).toFloat()
-                    val w2 = sin(u * PI * (layerFreq[layer] * 1.7) + timeSec * (layerSpeed[layer] * 0.55) + layerPhase[layer] * 1.3).toFloat() * 0.35f
+                    val w2 = sin(u * PI * (layerFreq[layer] * 1.7) + timeSec * (layerSpeed[layer] * 0.55) + layerPhase[layer] * 1.3).toFloat() * harmonicWeight
                     val y = cy + (w1 + w2) * amp * env
                     if (s == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
                 }
