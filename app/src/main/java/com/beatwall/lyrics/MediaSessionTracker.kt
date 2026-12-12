@@ -208,6 +208,19 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
     }
 
+    fun pauseIfPlaying(): Boolean {
+        val ctrl = resolveBestController() ?: return false
+        return try {
+            val st = ctrl.playbackState?.state
+            if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                ctrl.transportControls.pause()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun refetchCurrentTrackLyrics() {
         scope.launch {
             val tk = currentTrackKey ?: return@launch
@@ -859,19 +872,30 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     }
 
     private var lastWidgetTrackSig: String = ""
+    private var fullListenRecordedTrackKey: String? = null
 
     private fun notifyListeners(state: ActiveTrackState?) {
         val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
+        val wArtist = if (state != null && state.isPlaying && !state.isNotebookLm) state.artist.trim() else ""
         val wPlaying = state != null && state.isPlaying && wTitle.isNotBlank()
         val wAccent = if (wPlaying) (state?.processedArt?.lyricAccentColor ?: 0) else 0
-        val wSig = "$wPlaying|$wTitle|$wAccent"
+        val wSig = "$wPlaying|$wTitle|$wArtist|$wAccent"
         if (wSig != lastWidgetTrackSig) {
             lastWidgetTrackSig = wSig
-            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying, wAccent)
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying, wAccent, wArtist)
             try {
                 com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(appContext)
             } catch (_: Throwable) {
             }
+        }
+        // BeatWall v23.3: Invisible Full-Listen (85%+) Love Boost
+        if (state != null && state.isPlaying && !state.isNotebookLm &&
+            state.artist.isNotBlank() && state.durationMs >= 60_000L &&
+            state.trackKey != fullListenRecordedTrackKey &&
+            state.progressFraction() >= 0.85f
+        ) {
+            fullListenRecordedTrackKey = state.trackKey
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, state.artist)
         }
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, state.packageName)

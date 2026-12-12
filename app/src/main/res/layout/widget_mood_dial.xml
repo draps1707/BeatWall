@@ -6,7 +6,7 @@
     android:orientation="vertical"
     android:padding="4dp">
 
-    <!-- Top Pure Player Selector: Green Spotify vs Red YouTube Music -->
+    <!-- Top Pure Player Selector + 1-Tap Love (♡), More Like This Radio (∞), Sleep Fade (☾) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="30dp"
@@ -16,7 +16,7 @@
             android:id="@+id/btnWidgetToggleSpotify"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_toggle_spotify_active_bg"
             android:gravity="center"
@@ -27,13 +27,14 @@
             android:shadowRadius="2"
             android:text="● Spotify"
             android:textColor="#86EFAC"
-            android:textSize="11sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetToggleYtMusic"
             android:layout_width="0dp"
             android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
@@ -44,6 +45,56 @@
             android:shadowRadius="2"
             android:text="YT Music"
             android:textColor="#D1D1D6"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetLove"
+            android:layout_width="34dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_toggle_inactive_bg"
+            android:gravity="center"
+            android:maxLines="1"
+            android:shadowColor="#B0000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="2"
+            android:text="♡"
+            android:textColor="#E5E5EA"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetRadio"
+            android:layout_width="34dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_toggle_inactive_bg"
+            android:gravity="center"
+            android:maxLines="1"
+            android:shadowColor="#B0000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="2"
+            android:text="∞"
+            android:textColor="#E5E5EA"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetSleep"
+            android:layout_width="38dp"
+            android:layout_height="match_parent"
+            android:background="@drawable/widget_toggle_inactive_bg"
+            android:gravity="center"
+            android:maxLines="1"
+            android:shadowColor="#B0000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="2"
+            android:text="☾"
+            android:textColor="#E5E5EA"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

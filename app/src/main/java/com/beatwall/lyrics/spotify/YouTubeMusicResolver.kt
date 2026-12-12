@@ -14,7 +14,7 @@ data class YtResolvedTrack(
 )
 
 /**
- * BeatWall v22.6 — Zero-Key YouTube Music Track & Radio Resolver
+ * BeatWall v22.6+ — Zero-Key YouTube Music Track & Radio Resolver
  *
  * Resolves a real, fresh YouTube Music song videoId from public YouTube Music
  * search (InnerTube WEB_REMIX) with standard YouTube search HTML fallback,
@@ -77,6 +77,37 @@ object YouTubeMusicResolver {
                 SpotifyPrefsStore.recordYtVideoId(context, pick3)
                 return YtResolvedTrack(pick3, query, "yt_web")
             }
+        }
+        return null
+    }
+
+    /**
+     * BeatWall v23.3 — Resolve a specific song (for "More Like This Song" instant RDAMVM radio).
+     * Picks the top matching song videoId (preferring a fresh adjacent result if exact #1 was just played).
+     */
+    fun resolveSpecificTrack(context: Context, title: String, artist: String): YtResolvedTrack? {
+        val query = listOf(title.trim(), artist.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        if (query.isBlank()) return null
+
+        val ytmSongs = searchYtMusicInnerTube(query, songsOnly = true)
+        val best1 = ytmSongs.firstOrNull()
+        if (best1 != null) {
+            SpotifyPrefsStore.recordYtVideoId(context, best1)
+            return YtResolvedTrack(best1, query, "ytm_radio_seed")
+        }
+
+        val ytmAll = searchYtMusicInnerTube(query, songsOnly = false)
+        val best2 = ytmAll.firstOrNull()
+        if (best2 != null) {
+            SpotifyPrefsStore.recordYtVideoId(context, best2)
+            return YtResolvedTrack(best2, query, "ytm_radio_all")
+        }
+
+        val ytWeb = searchYouTubeWebHtml(query)
+        val best3 = ytWeb.firstOrNull()
+        if (best3 != null) {
+            SpotifyPrefsStore.recordYtVideoId(context, best3)
+            return YtResolvedTrack(best3, query, "yt_radio_web")
         }
         return null
     }

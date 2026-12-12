@@ -12,12 +12,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * BeatWall v22.6 — Zero-UI Transparent Mood Launch Trampoline
+ * BeatWall v22.6+ — Zero-UI Transparent Mood & Radio Launch Trampoline
  *
  * Android 14/15 (targetSdk 35) silently blocks startActivity() from BroadcastReceivers
- * (like AppWidgetProvider). Routing widget & Quick Settings mood taps through this
- * invisible, zero-animation Activity grants foreground Activity-launch privilege so
- * YouTube Music direct watch+radio URIs (and cold Spotify wake-ups) always auto-play.
+ * (like AppWidgetProvider). Routing YT Music mood & radio taps through this invisible,
+ * zero-animation Activity grants foreground Activity-launch privilege so YouTube Music
+ * direct watch+radio URIs always auto-play.
  */
 class MoodLaunchActivity : Activity() {
 
@@ -28,27 +28,47 @@ class MoodLaunchActivity : Activity() {
         suppressTransitions()
 
         val appCtx = applicationContext
-        val preset = MoodPreset.fromId(intent?.getStringExtra(MoodDialWidgetProvider.EXTRA_MOOD_ID))
+        val actionType = intent?.getStringExtra(MoodDialWidgetProvider.EXTRA_ACTION_TYPE)
         val mainHandler = Handler(Looper.getMainLooper())
 
+        if (actionType == MoodDialWidgetProvider.ACTION_TYPE_RADIO) {
+            MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞...")
+            scope.launch {
+                try {
+                    val res = SpotifyMoodEngine.triggerMoreLikeThis(this@MoodLaunchActivity)
+                    mainHandler.post {
+                        Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                    }
+                    MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+                } finally {
+                    finishCleanly(mainHandler)
+                }
+            }
+            return
+        }
+
+        val preset = MoodPreset.fromId(intent?.getStringExtra(MoodDialWidgetProvider.EXTRA_MOOD_ID))
         SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
         MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
 
         scope.launch {
             try {
-                // Pass Activity context so Android 14/15 grants foreground launch privilege
                 val res = SpotifyMoodEngine.triggerMood(this@MoodLaunchActivity, preset)
                 mainHandler.post {
                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             } finally {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        finish()
-                        suppressCloseTransition()
-                    }
-                }
+                finishCleanly(mainHandler)
+            }
+        }
+    }
+
+    private fun finishCleanly(mainHandler: Handler) {
+        mainHandler.post {
+            if (!isFinishing && !isDestroyed) {
+                finish()
+                suppressCloseTransition()
             }
         }
     }

@@ -3,6 +3,7 @@ package com.beatwall.lyrics.spotify
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 enum class MoodPlayerPref(val id: Int) {
     AUTO(0),
@@ -30,13 +31,19 @@ object SpotifyPrefsStore {
     private const val KEY_LAST_DNA = "last_dna_label"
     private const val KEY_ACTIVE_MOOD_ID = "active_mood_id"
     private const val KEY_NOW_PLAYING_TITLE = "now_playing_title"
+    private const val KEY_NOW_PLAYING_ARTIST = "now_playing_artist"
     private const val KEY_NOW_PLAYING_ACTIVE = "now_playing_active"
     private const val KEY_NOW_PLAYING_ACCENT = "now_playing_accent"
     private const val KEY_COOLDOWN_ARTISTS = "cooldown_artists_30d_v1"
+    private const val KEY_LOVED_TRACKS = "loved_tracks_v1"
+    private const val KEY_LOVED_ARTISTS = "loved_artists_boost_v1"
+    private const val KEY_SLEEP_END_MS = "sleep_fade_end_ms_v1"
     private const val KEY_AUDIO_ROUTE = "audio_route_ctx_v1"
     private const val KEY_AUDIO_ROUTE_TS = "audio_route_ts_v1"
     private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
     private const val ROUTE_TTL_MS = 3L * 60L * 60L * 1000L
+    private const val MAX_LOVED_TRACKS = 500
+    private const val MAX_LOVED_ARTISTS = 120
     private const val KEY_BT_DEVICES = "bt_autoplay_devices"
     private const val KEY_BT_LAST_TRIGGER = "bt_last_trigger_ms"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
@@ -156,9 +163,16 @@ object SpotifyPrefsStore {
         prefs(context).edit().putString(KEY_ACTIVE_MOOD_ID, moodId).apply()
     }
 
-    fun setNowPlayingWidgetInfo(context: Context, title: String, isPlaying: Boolean, accentColor: Int = 0) {
+    fun setNowPlayingWidgetInfo(
+        context: Context,
+        title: String,
+        isPlaying: Boolean,
+        accentColor: Int = 0,
+        artist: String = ""
+    ) {
         prefs(context).edit()
             .putString(KEY_NOW_PLAYING_TITLE, title.trim())
+            .putString(KEY_NOW_PLAYING_ARTIST, artist.trim())
             .putBoolean(KEY_NOW_PLAYING_ACTIVE, isPlaying)
             .putInt(KEY_NOW_PLAYING_ACCENT, if (isPlaying) accentColor else 0)
             .apply()
@@ -171,15 +185,140 @@ object SpotifyPrefsStore {
         return t.ifBlank { null }
     }
 
+    fun getNowPlayingWidgetArtist(context: Context): String {
+        return prefs(context).getString(KEY_NOW_PLAYING_ARTIST, "").orEmpty().trim()
+    }
+
     fun getNowPlayingWidgetAccent(context: Context): Int {
         val p = prefs(context)
         if (!p.getBoolean(KEY_NOW_PLAYING_ACTIVE, false)) return 0
         return p.getInt(KEY_NOW_PLAYING_ACCENT, 0)
     }
 
+    fun getSleepTimerEndMs(context: Context): Long =
+        prefs(context).getLong(KEY_SLEEP_END_MS, 0L)
+
+    fun setSleepTimerEndMs(context: Context, endMs: Long) {
+        prefs(context).edit().putLong(KEY_SLEEP_END_MS, endMs.coerceAtLeast(0L)).apply()
+    }
+
+    private fun normalizeArtistPrimary(artistName: String): String =
+        artistName.split(",", "&", "feat.", "ft.", "|")
+            .firstOrNull().orEmpty().trim().lowercase(Locale.US)
+
+    private fun makeLovedTrackKey(title: String, artist: String): String =
+        "${title.trim().lowercase(Locale.US)}|${normalizeArtistPrimary(artist)}"
+
+    fun isTrackLoved(context: Context, title: String, artist: String): Boolean {
+        if (title.isBlank()) return false
+        val key = makeLovedTrackKey(title, artist)
+        val raw = prefs(context).getString(KEY_LOVED_TRACKS, null) ?: return false
+        return try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                if (arr.optString(i, "") == key) return true
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun recordLovedTrack(context: Context, title: String, artist: String, boostWeight: Int = 2) {
+        if (title.isBlank()) return
+        val key = makeLovedTrackKey(title, artist)
+        val list = ArrayList<String>()
+        try {
+            val raw = prefs(context).getString(KEY_LOVED_TRACKS, null)
+            if (!raw.isNullOrBlank()) {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "")
+                    if (s.isNotBlank() && s != key) list.add(s)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        list.add(key)
+        val trimmed = if (list.size > MAX_LOVED_TRACKS) list.takeLast(MAX_LOVED_TRACKS) else list
+        val outArr = JSONArray()
+        for (s in trimmed) outArr.put(s)
+        prefs(context).edit().putString(KEY_LOVED_TRACKS, outArr.toString()).apply()
+
+        if (artist.isNotBlank()) {
+            boostLovedArtist(context, artist, boostWeight)
+        }
+    }
+
+    fun recordFullListenArtist(context: Context, artistName: String) {
+        if (artistName.isBlank()) return
+        boostLovedArtist(context, artistName, 1)
+    }
+
+    private fun boostLovedArtist(context: Context, artistName: String, delta: Int) {
+        val primary = normalizeArtistPrimary(artistName)
+        if (primary.length < 2) return
+
+        // Remove from quick-skip cooldown if user later loves or full-listens to this artist
+        clearCooldownArtist(context, primary)
+
+        val map = LinkedHashMap<String, Int>()
+        try {
+            val raw = prefs(context).getString(KEY_LOVED_ARTISTS, null)
+            if (!raw.isNullOrBlank()) {
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optInt(k, 0)
+                    if (v > 0) map[k] = v
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        val nextVal = ((map[primary] ?: 0) + delta).coerceIn(1, 5)
+        map.remove(primary)
+        map[primary] = nextVal
+        val entries = if (map.size > MAX_LOVED_ARTISTS) {
+            map.entries.toList().takeLast(MAX_LOVED_ARTISTS)
+        } else {
+            map.entries.toList()
+        }
+        val outObj = JSONObject()
+        for ((k, v) in entries) outObj.put(k, v)
+        prefs(context).edit().putString(KEY_LOVED_ARTISTS, outObj.toString()).apply()
+    }
+
+    fun getLovedArtistWeights(context: Context): Map<String, Int> {
+        val raw = prefs(context).getString(KEY_LOVED_ARTISTS, null) ?: return emptyMap()
+        val out = HashMap<String, Int>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optInt(k, 0)
+                if (v > 0) out[k] = v
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun clearCooldownArtist(context: Context, normalizedPrimary: String) {
+        val raw = prefs(context).getString(KEY_COOLDOWN_ARTISTS, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            if (obj.has(normalizedPrimary)) {
+                obj.remove(normalizedPrimary)
+                prefs(context).edit().putString(KEY_COOLDOWN_ARTISTS, obj.toString()).apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun recordQuickSkipArtist(context: Context, artistName: String) {
-        val primary = artistName.split(",", "&", "feat.", "ft.", "|")
-            .firstOrNull().orEmpty().trim().lowercase(java.util.Locale.US)
+        val primary = normalizeArtistPrimary(artistName)
         if (primary.length < 2) return
         val now = System.currentTimeMillis()
         val obj = try {
@@ -346,7 +485,7 @@ object SpotifyPrefsStore {
         prefs(context).getStringSet(KEY_MUTED_ARTISTS, emptySet())?.toSet() ?: emptySet()
 
     fun muteArtist(context: Context, artistName: String) {
-        val clean = artistName.trim().lowercase(java.util.Locale.US)
+        val clean = artistName.trim().lowercase(Locale.US)
         if (clean.isBlank()) return
         val next = getMutedArtists(context).toMutableSet()
         next.add(clean)

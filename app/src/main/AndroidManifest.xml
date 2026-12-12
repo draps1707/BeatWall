@@ -111,6 +111,9 @@
                 <action android:name="com.beatwall.lyrics.ACTION_MOOD_PLAYER_TOGGLE" />
                 <action android:name="com.beatwall.lyrics.ACTION_MOOD_PLAY_PAUSE" />
                 <action android:name="com.beatwall.lyrics.ACTION_MOOD_SKIP_NEXT" />
+                <action android:name="com.beatwall.lyrics.ACTION_MOOD_LOVE_TRACK" />
+                <action android:name="com.beatwall.lyrics.ACTION_MOOD_MORE_LIKE_THIS" />
+                <action android:name="com.beatwall.lyrics.ACTION_MOOD_SLEEP_FADE" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <meta-data

@@ -17,7 +17,7 @@ object SpotifyAuthManager {
     private const val AUTH_URL = "https://accounts.spotify.com/authorize"
     private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
     private const val SCOPES =
-        "user-read-private user-library-read user-read-recently-played " +
+        "user-read-private user-library-read user-library-modify user-read-recently-played " +
             "playlist-read-private playlist-modify-private playlist-modify-public " +
             "user-modify-playback-state user-read-playback-state"
 

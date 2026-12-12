@@ -45,11 +45,12 @@ class LrcLibClient(context: Context) {
         if (clean.title.isBlank()) return@withContext emptyList()
 
         val cleanAlbum = TitleSanitizer.cleanAlbum(rawAlbum)
-        val scriptPref = GalleryPreferences.getLyricScriptPref(appContext)
+        val userScriptPref = GalleryPreferences.getLyricScriptPref(appContext)
+        val scriptPref = resolveSmartScriptPref(userScriptPref, clean, rawTitle, rawArtist, cleanAlbum)
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
-        // v4 cache key auto-upgrades cached line-only songs to the parallel Word-by-Word racing engine
-        val cacheKey = sha256("v6|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        // v7 cache key auto-upgrades cached songs with Smart Script Priority (Devanagari for Sanskrit/Sacred, Odia native, Hinglish/user pref for Bollywood)
+        val cacheKey = sha256("v7|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -392,15 +393,38 @@ class LrcLibClient(context: Context) {
         }
     }
 
+    /**
+     * BeatWall v23.3 — Smart Script Priority:
+     * When set to AUTO, automatically prioritizes Devanagari for Sanskrit/Sacred tracks,
+     * native Odia for Odia tracks, and clean Hinglish/Latin tiebreaker for Hindi/Bollywood & English.
+     */
+    private fun resolveSmartScriptPref(
+        userPref: LyricScriptPref,
+        clean: TitleSanitizer.CleanTrack,
+        rawTitle: String,
+        rawArtist: String,
+        cleanAlbum: String
+    ): LyricScriptPref {
+        if (userPref != LyricScriptPref.AUTO) return userPref
+        val rawAll = "$rawTitle $rawArtist $cleanAlbum"
+        if (rawAll.any { it.code in 0x0900..0x097F || it.code in 0x0B00..0x0B7F }) {
+            return LyricScriptPref.NATIVE
+        }
+        val hay = "${clean.title} ${clean.artist} $cleanAlbum".lowercase(Locale.US)
+        if (SANSKRIT_SACRED_HINTS.any { hay.contains(it) } || ODIA_SCRIPT_HINTS.any { hay.contains(it) }) {
+            return LyricScriptPref.NATIVE
+        }
+        return LyricScriptPref.AUTO
+    }
+
     private fun scriptBonus(syncedLrc: String, pref: LyricScriptPref): Float {
-        if (pref == LyricScriptPref.AUTO) return 0f
         val sample = syncedLrc.take(600)
         val isLatin = LrcParser.isMostlyLatin(sample)
         val hasNative = LrcParser.hasNonLatinLetters(sample)
         return when (pref) {
-            LyricScriptPref.ROMANIZED -> if (isLatin) 14f else -6f
-            LyricScriptPref.NATIVE -> if (hasNative) 14f else -6f
-            LyricScriptPref.AUTO -> 0f
+            LyricScriptPref.ROMANIZED -> if (isLatin) 16f else -6f
+            LyricScriptPref.NATIVE -> if (hasNative) 18f else -6f
+            LyricScriptPref.AUTO -> if (isLatin) 4f else 0f
         }
     }
 
@@ -630,6 +654,19 @@ class LrcLibClient(context: Context) {
             "https://lyricsplus.binimum.org",
             "https://lyricsplus.atomix.one",
             "https://lyricsplus.prjktla.workers.dev"
+        )
+        private val SANSKRIT_SACRED_HINTS = listOf(
+            "sanskrit", "stotram", "stotra", "ashtakam", "ashtottaram", "ashtothram",
+            "mantra", "shloka", "sloka", "chalisa", "aarti", "suprabhatam", "kavacham",
+            "sahasranamam", "stuti", "namavali", "vedic", "upanishad", "gayatri",
+            "bhajan", "kirtan", "vandana", "rudram", "tandava", "mahishasura",
+            "hanuman", "govinda", "narayana", "bhagavad", "shiva", "vishnu"
+        )
+        private val ODIA_SCRIPT_HINTS = listOf(
+            "odia", "oriya", "odissi", "jagannath", "sambalpuri", "kalinga",
+            "human sagar", "humane sagar", "aseema panda", "kuldeep pattnaik",
+            "diptirekha", "sricharan", "swayam padhi", "ira mohanty", "akshaya mohanty",
+            "pranab patnaik", "sikandar alam"
         )
     }
 }

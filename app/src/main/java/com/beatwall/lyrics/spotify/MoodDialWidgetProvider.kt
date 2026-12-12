@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 class MoodDialWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SleepFadeController.ensureResumedIfActive(context)
         for (widgetId in appWidgetIds) {
             updateWidget(context, appWidgetManager, widgetId, null)
         }
@@ -34,6 +35,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
 
         when (intent.action) {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                SleepFadeController.ensureResumedIfActive(appCtx)
                 refreshAllWidgets(appCtx)
             }
             ACTION_PLAYER_TOGGLE -> {
@@ -49,7 +51,6 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             ACTION_MOOD_TAP -> {
                 val preset = MoodPreset.fromId(intent.getStringExtra(EXTRA_MOOD_ID))
                 val pending = goAsync()
-                // Immediately highlight the tapped button in Green (Spotify) or Red (YT Music)!
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
                 refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
 
@@ -65,10 +66,41 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     }
                 }
             }
+            ACTION_LOVE_TRACK -> {
+                val pending = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val res = SpotifyMoodEngine.loveCurrentTrack(appCtx)
+                        mainHandler.post {
+                            Toast.makeText(appCtx, res.message, Toast.LENGTH_SHORT).show()
+                        }
+                        refreshAllWidgets(appCtx)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+            ACTION_MORE_LIKE_THIS -> {
+                val pending = goAsync()
+                refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞...")
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val res = SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
+                        mainHandler.post {
+                            Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                        }
+                        refreshAllWidgets(appCtx)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+            ACTION_SLEEP_FADE -> {
+                SleepFadeController.toggle30Min(appCtx)
+            }
             ACTION_PLAY_PAUSE -> {
                 val handled = MediaSessionTracker.getInstance(appCtx).togglePlayPause()
                 if (!handled) {
-                    // Nothing queued yet — smart resume triggers Auto-Pilot!
                     val pending = goAsync()
                     SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
                     refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
@@ -93,7 +125,6 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 if (cur != null && cur.isPlaying && !cur.isNotebookLm && cur.artist.isNotBlank()) {
                     val pos = cur.currentPositionMs()
                     if (pos in 1_000L..12_000L) {
-                        // Invisible Taste Learning: silently cool down quick-skipped artist for 30 days
                         SpotifyPrefsStore.recordQuickSkipArtist(appCtx, cur.artist)
                     }
                 }
@@ -108,8 +139,13 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         const val ACTION_PLAYER_TOGGLE = "com.beatwall.lyrics.ACTION_MOOD_PLAYER_TOGGLE"
         const val ACTION_PLAY_PAUSE = "com.beatwall.lyrics.ACTION_MOOD_PLAY_PAUSE"
         const val ACTION_SKIP_NEXT = "com.beatwall.lyrics.ACTION_MOOD_SKIP_NEXT"
+        const val ACTION_LOVE_TRACK = "com.beatwall.lyrics.ACTION_MOOD_LOVE_TRACK"
+        const val ACTION_MORE_LIKE_THIS = "com.beatwall.lyrics.ACTION_MOOD_MORE_LIKE_THIS"
+        const val ACTION_SLEEP_FADE = "com.beatwall.lyrics.ACTION_MOOD_SLEEP_FADE"
         const val EXTRA_MOOD_ID = "mood_id"
         const val EXTRA_PLAYER_ID = "player_id"
+        const val EXTRA_ACTION_TYPE = "action_type"
+        const val ACTION_TYPE_RADIO = "radio"
 
         private val PILL_BUTTONS = listOf(
             Triple(R.id.btnWidgetEnergetic, MoodPreset.ENERGETIC, 101),
@@ -147,7 +183,6 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
 
             val basePlayerColor = if (ytActive) Color.parseColor("#FCA5A5") else Color.parseColor("#86EFAC")
             val liveAlbumAccent = SpotifyPrefsStore.getNowPlayingWidgetAccent(context)
-            // Living Album-Color Widget Glow: softly tint active highlight with album art while keeping top player dots green/red
             val activeTextColor = if (liveAlbumAccent != 0) {
                 ColorUtils.blendARGB(liveAlbumAccent, Color.WHITE, 0.44f)
             } else {
@@ -175,6 +210,27 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.btnWidgetToggleYtMusic, Color.parseColor("#D1D1D6"))
             }
 
+            // 1b. Top-Right Smart Actions: Love (♡/♥), More Like This Radio (∞), Gentle Sleep Fade (☾)
+            val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(context)
+            val nowArtist = SpotifyPrefsStore.getNowPlayingWidgetArtist(context)
+            val isLoved = !nowTitle.isNullOrBlank() && SpotifyPrefsStore.isTrackLoved(context, nowTitle, nowArtist)
+            views.setTextViewText(R.id.btnWidgetLove, if (isLoved) "♥" else "♡")
+            views.setTextColor(R.id.btnWidgetLove, if (isLoved) Color.parseColor("#FDA4AF") else Color.parseColor("#E5E5EA"))
+            bindSimpleAction(context, views, R.id.btnWidgetLove, ACTION_LOVE_TRACK, 205)
+
+            views.setTextColor(R.id.btnWidgetRadio, if (!nowTitle.isNullOrBlank()) activeTextColor else Color.parseColor("#E5E5EA"))
+            bindRadioTap(context, views, R.id.btnWidgetRadio, 206, ytActive)
+
+            val sleepMins = SleepFadeController.getRemainingMinutes(context)
+            if (sleepMins > 0) {
+                views.setTextViewText(R.id.btnWidgetSleep, "${sleepMins}m")
+                views.setTextColor(R.id.btnWidgetSleep, Color.parseColor("#A5B4FC"))
+            } else {
+                views.setTextViewText(R.id.btnWidgetSleep, "☾")
+                views.setTextColor(R.id.btnWidgetSleep, Color.parseColor("#E5E5EA"))
+            }
+            bindSimpleAction(context, views, R.id.btnWidgetSleep, ACTION_SLEEP_FADE, 207)
+
             // 2. Hero Auto-Pilot highlight when Auto-Pilot is the active mood
             val autoActive = activeMoodId == MoodPreset.AUTO_PILOT.id || activeMoodId.isBlank()
             views.setInt(
@@ -187,7 +243,6 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 if (autoActive) activeTextColor else Color.WHITE
             )
             val liveSub = statusOverride ?: run {
-                val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(context)
                 if (!nowTitle.isNullOrBlank()) {
                     val shortTitle = if (nowTitle.length > 26) nowTitle.take(25).trimEnd() + "…" else nowTitle
                     "▶ $shortTitle · ${MoodDialMatrix.detectLiveWindow(context).label}"
@@ -217,7 +272,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             bindTap(context, views, R.id.btnWidgetAuto, MoodPreset.AUTO_PILOT, 100, ytActive)
 
             // 4. Compact Play/Pause (live ⏸ / ▶) + Next (⏭) glass buttons beside Auto-Pilot
-            val isCurrentlyPlaying = !SpotifyPrefsStore.getNowPlayingWidgetTitle(context).isNullOrBlank()
+            val isCurrentlyPlaying = !nowTitle.isNullOrBlank()
             views.setTextViewText(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) "⏸" else "▶")
             views.setTextColor(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) activeTextColor else Color.WHITE)
             views.setInt(
@@ -229,6 +284,38 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             bindSimpleAction(context, views, R.id.btnWidgetNext, ACTION_SKIP_NEXT, 204)
 
             mgr.updateAppWidget(widgetId, views)
+        }
+
+        private fun bindRadioTap(
+            context: Context,
+            views: RemoteViews,
+            viewId: Int,
+            reqCode: Int,
+            useActivityTrampoline: Boolean
+        ) {
+            val pi = if (useActivityTrampoline) {
+                val intent = Intent(context, MoodLaunchActivity::class.java).apply {
+                    putExtra(EXTRA_ACTION_TYPE, ACTION_TYPE_RADIO)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                }
+                PendingIntent.getActivity(
+                    context,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
+                    action = ACTION_MORE_LIKE_THIS
+                }
+                PendingIntent.getBroadcast(
+                    context,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+            views.setOnClickPendingIntent(viewId, pi)
         }
 
         private fun bindSimpleAction(context: Context, views: RemoteViews, viewId: Int, actionStr: String, reqCode: Int) {
@@ -266,8 +353,6 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             reqCode: Int,
             useActivityTrampoline: Boolean
         ) {
-            // Spotify uses pure background Broadcast (ZERO window, ZERO One UI black slide-up flash!).
-            // YouTube Music uses the zero-preview trampoline Activity so cold YT Music launches bypass BAL.
             val pi = if (useActivityTrampoline) {
                 val intent = Intent(context, MoodLaunchActivity::class.java).apply {
                     putExtra(EXTRA_MOOD_ID, preset.id)
