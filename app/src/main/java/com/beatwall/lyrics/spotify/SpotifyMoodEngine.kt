@@ -220,7 +220,6 @@ object SpotifyMoodEngine {
         }.distinct()
 
         val mutedArtists = SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context)
-        val lovedArtists = SpotifyPrefsStore.getLovedArtistWeights(context)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
         val (recentIds, rawCandidates) = coroutineScope {
             val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
@@ -483,6 +482,7 @@ object SpotifyMoodEngine {
         val pureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
         val mutedArtists = SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context)
+        val lovedArtists: Map<String, Int> = SpotifyPrefsStore.getLovedArtistWeights(context)
 
         // Step 1: Fetch exclusion lists + 6 parallel 9-Axis Search queries simultaneously
         val (recentIds, likedTracks, rawCandidates) = coroutineScope {
@@ -522,10 +522,10 @@ object SpotifyMoodEngine {
 
         fun tryAdd(list: List<SpotifyTrackCandidate>, enforcePop: Boolean, enforceLocalVault: Boolean) {
             // Subtle Taste Love Boost: loved & full-listened artists rise gently while keeping full randomness
-            val weighted = list.sortedByDescending { cand ->
+            val weighted = list.sortedByDescending { cand: SpotifyTrackCandidate ->
                 val aKey = cand.primaryArtistName.trim().lowercase(Locale.US)
-                val loveWeight = lovedArtists[aKey] ?: 0
-                Random.nextFloat() + (loveWeight * 0.14f)
+                val loveWeight: Int = lovedArtists[aKey] ?: 0
+                Random.nextFloat() + (loveWeight.toFloat() * 0.14f)
             }
             for (t in weighted) {
                 if (chosen.size >= targetCount) break
