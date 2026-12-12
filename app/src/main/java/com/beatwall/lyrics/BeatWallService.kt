@@ -420,6 +420,7 @@ class BeatWallService : WallpaperService() {
         private var prevLyricIsRefrain: BooleanArray = BooleanArray(0)
         private var prevLyricWords: Array<Array<String>> = emptyArray()
         private val velvetHsvBuf = FloatArray(3)
+        private var cachedThermalWarm = false
         private var cachedThermalThrottled = false
         private val trimIdleBackdropsRunnable = Runnable {
             if (!visible) {
@@ -472,9 +473,11 @@ class BeatWallService : WallpaperService() {
                 lastSysStateCheckMs = nowMs
                 cachedKeyguardLocked = keyguardManager.isKeyguardLocked
                 cachedInteractive = powerManager.isInteractive
-                cachedThermalThrottled = try {
-                    powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
-                } catch (_: Throwable) { false }
+                val thermalStatus = try {
+                    powerManager.currentThermalStatus
+                } catch (_: Throwable) { PowerManager.THERMAL_STATUS_NONE }
+                cachedThermalWarm = thermalStatus >= PowerManager.THERMAL_STATUS_LIGHT
+                cachedThermalThrottled = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
             }
             if (force || nowMs - lastHourCheckMs >= 30_000L) {
                 lastHourCheckMs = nowMs
@@ -1429,7 +1432,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun isHighRateNeeded(): Boolean {
-            if (isLowBattery || deviceSense.isHot || cachedThermalThrottled) return false
+            if (isLowBattery || deviceSense.isHot || deviceSense.isWarm || cachedThermalWarm || cachedThermalThrottled) return false
             if (isCrossfading || deviceSense.hasActivePulse()) return true
             val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
@@ -1731,9 +1734,10 @@ class BeatWallService : WallpaperService() {
                 if (isMusicPlaying) {
                     musicVsyncCounter++
                     val vsyncDivisor = when {
-                        highRate -> 1
-                        deviceSense.isHot -> 3
-                        else -> 2 // Exact locked 60.0 Hz on 120 Hz LTPO (zero Handler.postDelayed 3:2 pulldown judder!)
+                        deviceSense.isHot -> 4               // Exact locked 30.0 Hz on 120 Hz LTPO (cool protection)
+                        cachedThermalThrottled -> 3          // Exact locked 40.0 Hz on 120 Hz LTPO (zero judder)
+                        highRate -> 1                        // Native 120 Hz lyric glide only when phone is cool
+                        else -> 2                            // Exact locked 60.0 Hz on 120 Hz LTPO (cool & silky)
                     }
                     if (musicVsyncCounter % vsyncDivisor == 0) {
                         lastDrawNanos = frameTimeNanos

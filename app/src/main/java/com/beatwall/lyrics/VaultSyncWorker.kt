@@ -35,7 +35,7 @@ class VaultSyncWorker(
         fun schedulePeriodicSync(context: Context) {
             try {
                 val constraints = Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(NetworkType.UNMETERED)
                     .setRequiresBatteryNotLow(true)
                     .build()
                 val req = PeriodicWorkRequestBuilder<VaultSyncWorker>(12, TimeUnit.HOURS)
@@ -43,7 +43,7 @@ class VaultSyncWorker(
                     .build()
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                     UNIQUE_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     req
                 )
             } catch (_: Throwable) {

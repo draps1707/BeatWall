@@ -8,6 +8,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.PowerManager
@@ -500,6 +502,28 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         notifyListeners()
     }
 
+    private fun isUnmeteredWifiNetwork(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            if (cm.isActiveNetworkMetered) return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isThermallyWarmForBackgroundSync(): Boolean {
+        return try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun isBatteryTooLowForBackgroundSync(): Boolean {
         return try {
             val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -512,11 +536,18 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun canRunBackgroundAutoSync(): Boolean {
+        if (isBatteryTooLowForBackgroundSync()) return false
+        if (!isUnmeteredWifiNetwork()) return false
+        if (isThermallyWarmForBackgroundSync()) return false
+        return true
+    }
+
     fun syncBlockingForWorker(): Boolean {
-        if (isBatteryTooLowForBackgroundSync()) return true
+        if (!canRunBackgroundAutoSync()) return true
         if (!syncing.compareAndSet(false, true)) return true
         lastAutoSyncAtMs = System.currentTimeMillis()
-        lastStatusMsg = "Auto-syncing..."
+        lastStatusMsg = "Auto-syncing on Wi-Fi..."
         notifyListeners()
         runSyncInternal(force = false, deepBatch = false)
         return !lastStatusMsg.contains("offline", ignoreCase = true) &&
@@ -525,7 +556,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     }
 
     fun triggerSync(force: Boolean = false, deepBatch: Boolean = false) {
-        if (!force && isBatteryTooLowForBackgroundSync()) return
+        if (!force && !canRunBackgroundAutoSync()) return
         if (!syncing.compareAndSet(false, true)) return
         lastAutoSyncAtMs = System.currentTimeMillis()
         lastStatusMsg = if (deepBatch) "Fetching +200 batch..." else "Refreshing photos..."
@@ -622,13 +653,14 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             }
 
             val currentUnseen = synchronized(lock) { metaMap.values.count { !it.seen } }
-            val needed = (260 - currentUnseen).coerceIn(30, 120)
+            val autoNeeded = (180 - currentUnseen).coerceIn(16, 28)
+            val manualNeeded = (260 - currentUnseen).coerceIn(30, 120)
             val targetGoal = when {
                 deepBatch -> 200
-                force -> maxOf(60, needed)
-                else -> needed
+                force -> maxOf(60, manualNeeded)
+                else -> autoNeeded
             }
-            val toDownload = interleaved.take(targetGoal + 40) // extra buffer for sharpness/duplicate rejections
+            val toDownload = interleaved.take(targetGoal + if (force || deepBatch) 40 else 16) // extra buffer for sharpness/duplicate rejections
 
             if (toDownload.isEmpty()) {
                 lastStatusMsg = "Up to date"
@@ -638,7 +670,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             var savedCount = 0
             for (cand in toDownload) {
                 if (savedCount >= targetGoal) break
-                if (!force && isBatteryTooLowForBackgroundSync()) break
+                if (!force && !canRunBackgroundAutoSync()) break
                 val saved = downloadAndProcessCandidate(cand, targetW, targetH)
                 if (saved != null) {
                     var duplicate = false
