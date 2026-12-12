@@ -359,6 +359,7 @@ class BeatWallService : WallpaperService() {
         private var studioOmega = 0.0
         private var calmSwell = 0.25f
         private var motePhase = 0.0
+        private var vocalStageBlend = 0f
         private val waterRippleAge = FloatArray(2) { -1f }
         private var waterRippleCooldown = 1.6f
         private val touchRippleX = FloatArray(3)
@@ -1401,7 +1402,11 @@ class BeatWallService : WallpaperService() {
                 val swellAlpha = (1f - kotlin.math.exp((-dtSec * 0.85f).toDouble()).toFloat()).coerceIn(0.01f, 0.25f)
                 calmSwell += (targetSwell - calmSwell) * swellAlpha
                 // Weightless motes drift gently while playing and settle into stillness on pause
-                motePhase += dtSec.toDouble() * (0.04 + 0.96 * eqAmp.toDouble())
+                val dndPace = if (deviceSense.isZenDnd) 0.48 else 1.0
+                motePhase += dtSec.toDouble() * (0.04 + 0.96 * eqAmp.toDouble()) * dndPace
+                val targetVocalBlend = if (isVocalLineActive(activeState)) 1f else 0f
+                val vAlpha = (1f - kotlin.math.exp((-dtSec * 2.4f).toDouble()).toFloat()).coerceIn(0.02f, 0.35f)
+                vocalStageBlend += (targetVocalBlend - vocalStageBlend) * vAlpha
 
                 // Still-water concentric ripples (spaced 3.4–4.8s apart, zero spam)
                 for (r in 0 until 2) {
@@ -1770,9 +1775,10 @@ class BeatWallService : WallpaperService() {
                 drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, displayAccent, primary, headerAlpha)
             }
 
-            val lyricModeBlend = if (!state.isNotebookLm && layouts.isNotEmpty() && centers.isNotEmpty()) {
+            val rawLyricAlpha = if (!state.isNotebookLm && layouts.isNotEmpty() && centers.isNotEmpty()) {
                 (if (isCurrent) lyricsAlpha else prevLyricsAlpha).coerceIn(0f, 1f)
             } else 0f
+            val lyricModeBlend = (if (isCurrent) rawLyricAlpha * vocalStageBlend else rawLyricAlpha).coerceIn(0f, 1f)
 
             // Open serene center stage when track has no lyrics (fades out softly if lyrics arrive)
             if (lyricModeBlend < 0.99f) {
@@ -1813,7 +1819,7 @@ class BeatWallService : WallpaperService() {
                     clipTop = clipTop,
                     clipBottom = clipBottom,
                     accentColor = displayAccent,
-                    masterAlpha = lyrAlpha,
+                    masterAlpha = (lyrAlpha * (if (isCurrent) vocalStageBlend else 1f)).toInt().coerceIn(0, 255),
                     frameTimeNanos = frameTimeNanos
                 )
             }
@@ -2853,6 +2859,37 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private fun isInstrumentalFillerLine(text: String): Boolean {
+            val cleaned = text.trim()
+            if (cleaned.isEmpty()) return true
+            for (ch in cleaned) {
+                if (ch.isLetterOrDigit()) return false
+            }
+            return true
+        }
+
+        private fun isVocalLineActive(state: ActiveTrackState?): Boolean {
+            if (state == null || state.isNotebookLm || !state.showLyrics || state.lyrics.isEmpty()) return false
+            val lines = state.lyrics
+            val posMs = state.currentPositionMs()
+            val firstVocalIdx = lines.indexOfFirst { !isInstrumentalFillerLine(it.text) }
+            if (firstVocalIdx < 0) return false
+            // Long instrumental intro: show serene silk ribbons + gliding swaras until 1.4s before vocals enter
+            if (posMs < lines[firstVocalIdx].timeMs - 1400L) return false
+
+            var curIdx = -1
+            for (i in lines.indices) {
+                if (lines[i].timeMs <= posMs) curIdx = i else break
+            }
+            if (curIdx < 0) return true
+            if (isInstrumentalFillerLine(lines[curIdx].text)) {
+                // If next vocal line is still >1.4s away, show serene silk ribbons during this instrumental interlude
+                val nextVocal = lines.drop(curIdx + 1).firstOrNull { !isInstrumentalFillerLine(it.text) }
+                if (nextVocal == null || posMs < nextVocal.timeMs - 1400L) return false
+            }
+            return true
+        }
+
         private fun drawCinemaVignette(canvas: Canvas, masterAlpha: Int) {
             if (width <= 0 || height <= 0) return
             if (vignetteW != width || vignetteH != height) {
@@ -2989,7 +3026,8 @@ class BeatWallService : WallpaperService() {
 
             val layerAmp = floatArrayOf(width * 0.022f, width * 0.016f, width * 0.011f)
             val layerFreq = doubleArrayOf(2.15, 2.85, 1.65)
-            val layerSpeed = doubleArrayOf(0.85, -0.62, 0.48)
+            val dndMult = if (deviceSense.isZenDnd) 0.50 else 1.0
+            val layerSpeed = doubleArrayOf(0.85 * dndMult, -0.62 * dndMult, 0.48 * dndMult)
             val layerPhase = doubleArrayOf(0.0, 1.85, 3.60)
             val layerAlpha = floatArrayOf(0.56f, 0.38f, 0.26f)
             val layerStroke = floatArrayOf(density * 1.65f, density * 1.25f, density * 1.0f)

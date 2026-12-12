@@ -234,9 +234,29 @@ object MoodDialMatrix {
             (preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.EVENING_SURGE)
 
         val pool = ArrayList<String>()
+        val isDndFocus = try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val f = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+            f != NotificationManager.INTERRUPTION_FILTER_ALL && f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        } catch (_: Throwable) {
+            false
+        }
+        val audioRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context)
+
         when (preset) {
             MoodPreset.AUTO_PILOT -> {
-                when (window) {
+                if (isDndFocus) {
+                    // Auto Study / Focus Mode synced with Samsung DND: pure calming, classical & soothing focus
+                    pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(5))
+                    pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(5))
+                } else if (audioRoute == "CAR" && window != CircadianWindow.SLEEP_SANCTUARY) {
+                    // Android Auto / Car Drive: upbeat anthems, energetic & rhythmic road melodies
+                    pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(5))
+                    pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                    pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                    pool.addAll(SEEDS_ODIA_EAST.shuffled(rng).take(2))
+                } else {
+                    when (window) {
                     CircadianWindow.DAWN_WAKEUP -> {
                         pool.addAll(SEEDS_SACRED)
                         pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
@@ -269,8 +289,14 @@ object MoodDialMatrix {
                     CircadianWindow.SLEEP_SANCTUARY -> {
                         pool.addAll(SEEDS_SOOTHING)
                     }
+                    }
+                    if (audioRoute == "BUDS" && window != CircadianWindow.SLEEP_SANCTUARY) {
+                        // Galaxy Buds2 Pro: richer unplugged, acoustic & classical immersion
+                        pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
+                        pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(2))
+                    }
                 }
-                if (isRain && window != CircadianWindow.SLEEP_SANCTUARY) {
+                if (isRain && !isDndFocus && window != CircadianWindow.SLEEP_SANCTUARY) {
                     pool.addAll(SEEDS_WEATHER_RAIN.shuffled(rng).take(3))
                 }
             }

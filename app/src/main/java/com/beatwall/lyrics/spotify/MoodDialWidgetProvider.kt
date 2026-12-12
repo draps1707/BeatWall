@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import androidx.core.graphics.ColorUtils
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
@@ -87,7 +88,16 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_SKIP_NEXT -> {
-                MediaSessionTracker.getInstance(appCtx).skipToNext()
+                val tracker = MediaSessionTracker.getInstance(appCtx)
+                val cur = tracker.getCurrentState()
+                if (cur != null && cur.isPlaying && !cur.isNotebookLm && cur.artist.isNotBlank()) {
+                    val pos = cur.currentPositionMs()
+                    if (pos in 1_000L..12_000L) {
+                        // Invisible Taste Learning: silently cool down quick-skipped artist for 30 days
+                        SpotifyPrefsStore.recordQuickSkipArtist(appCtx, cur.artist)
+                    }
+                }
+                tracker.skipToNext()
                 mainHandler.postDelayed({ refreshAllWidgets(appCtx) }, 350L)
             }
         }
@@ -135,7 +145,14 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             val ytActive = isYtMusicActive(context)
             val activeMoodId = SpotifyPrefsStore.getActiveMoodId(context)
 
-            val activeTextColor = if (ytActive) Color.parseColor("#FCA5A5") else Color.parseColor("#86EFAC")
+            val basePlayerColor = if (ytActive) Color.parseColor("#FCA5A5") else Color.parseColor("#86EFAC")
+            val liveAlbumAccent = SpotifyPrefsStore.getNowPlayingWidgetAccent(context)
+            // Living Album-Color Widget Glow: softly tint active highlight with album art while keeping top player dots green/red
+            val activeTextColor = if (liveAlbumAccent != 0) {
+                ColorUtils.blendARGB(liveAlbumAccent, Color.WHITE, 0.44f)
+            } else {
+                basePlayerColor
+            }
             val activePillBg = if (ytActive) R.drawable.widget_pill_active_yt_bg else R.drawable.widget_pill_active_spotify_bg
             val activeHeroBg = if (ytActive) R.drawable.widget_hero_yt_bg else R.drawable.widget_hero_spotify_bg
 

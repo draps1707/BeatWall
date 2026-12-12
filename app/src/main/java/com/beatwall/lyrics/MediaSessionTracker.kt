@@ -863,10 +863,11 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private fun notifyListeners(state: ActiveTrackState?) {
         val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
         val wPlaying = state != null && state.isPlaying && wTitle.isNotBlank()
-        val wSig = "$wPlaying|$wTitle"
+        val wAccent = if (wPlaying) (state?.processedArt?.lyricAccentColor ?: 0) else 0
+        val wSig = "$wPlaying|$wTitle|$wAccent"
         if (wSig != lastWidgetTrackSig) {
             lastWidgetTrackSig = wSig
-            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying)
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying, wAccent)
             try {
                 com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(appContext)
             } catch (_: Throwable) {

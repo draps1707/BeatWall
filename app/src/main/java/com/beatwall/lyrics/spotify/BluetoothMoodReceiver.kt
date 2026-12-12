@@ -84,6 +84,14 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         }
 
         SpotifyPrefsStore.setLastBtAutoTriggerMs(appCtx, now)
+        val isCarDevice = listOf("car", "auto", "toyota", "honda", "hyundai", "kia", "suzuki", "maruti", "tata", "mahindra", "bmw", "audi", "ford", "vw", "skoda", "mg", "handsfree")
+            .any { devLower.contains(it) }
+        val isBudsDevice = listOf("bud", "ear", "headphone", "airpod", "pod", "sony", "bose", "jbl", "sennheiser")
+            .any { devLower.contains(it) }
+        when {
+            isCarDevice -> SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
+            isBudsDevice -> SpotifyPrefsStore.setAudioRouteContext(appCtx, "BUDS")
+        }
         val pending = goAsync()
         val mainHandler = Handler(Looper.getMainLooper())
 

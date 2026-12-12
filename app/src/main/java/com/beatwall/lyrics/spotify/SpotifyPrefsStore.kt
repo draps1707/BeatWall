@@ -31,6 +31,12 @@ object SpotifyPrefsStore {
     private const val KEY_ACTIVE_MOOD_ID = "active_mood_id"
     private const val KEY_NOW_PLAYING_TITLE = "now_playing_title"
     private const val KEY_NOW_PLAYING_ACTIVE = "now_playing_active"
+    private const val KEY_NOW_PLAYING_ACCENT = "now_playing_accent"
+    private const val KEY_COOLDOWN_ARTISTS = "cooldown_artists_30d_v1"
+    private const val KEY_AUDIO_ROUTE = "audio_route_ctx_v1"
+    private const val KEY_AUDIO_ROUTE_TS = "audio_route_ts_v1"
+    private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val ROUTE_TTL_MS = 3L * 60L * 60L * 1000L
     private const val KEY_BT_DEVICES = "bt_autoplay_devices"
     private const val KEY_BT_LAST_TRIGGER = "bt_last_trigger_ms"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
@@ -150,10 +156,11 @@ object SpotifyPrefsStore {
         prefs(context).edit().putString(KEY_ACTIVE_MOOD_ID, moodId).apply()
     }
 
-    fun setNowPlayingWidgetInfo(context: Context, title: String, isPlaying: Boolean) {
+    fun setNowPlayingWidgetInfo(context: Context, title: String, isPlaying: Boolean, accentColor: Int = 0) {
         prefs(context).edit()
             .putString(KEY_NOW_PLAYING_TITLE, title.trim())
             .putBoolean(KEY_NOW_PLAYING_ACTIVE, isPlaying)
+            .putInt(KEY_NOW_PLAYING_ACCENT, if (isPlaying) accentColor else 0)
             .apply()
     }
 
@@ -162,6 +169,64 @@ object SpotifyPrefsStore {
         if (!p.getBoolean(KEY_NOW_PLAYING_ACTIVE, false)) return null
         val t = p.getString(KEY_NOW_PLAYING_TITLE, "").orEmpty().trim()
         return t.ifBlank { null }
+    }
+
+    fun getNowPlayingWidgetAccent(context: Context): Int {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_NOW_PLAYING_ACTIVE, false)) return 0
+        return p.getInt(KEY_NOW_PLAYING_ACCENT, 0)
+    }
+
+    fun recordQuickSkipArtist(context: Context, artistName: String) {
+        val primary = artistName.split(",", "&", "feat.", "ft.", "|")
+            .firstOrNull().orEmpty().trim().lowercase(java.util.Locale.US)
+        if (primary.length < 2) return
+        val now = System.currentTimeMillis()
+        val obj = try {
+            val raw = prefs(context).getString(KEY_COOLDOWN_ARTISTS, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+        val clean = JSONObject()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val exp = obj.optLong(k, 0L)
+            if (exp > now) clean.put(k, exp)
+        }
+        clean.put(primary, now + THIRTY_DAYS_MS)
+        prefs(context).edit().putString(KEY_COOLDOWN_ARTISTS, clean.toString()).apply()
+    }
+
+    fun getCooledDownArtists(context: Context): Set<String> {
+        val raw = prefs(context).getString(KEY_COOLDOWN_ARTISTS, null) ?: return emptySet()
+        val now = System.currentTimeMillis()
+        val out = HashSet<String>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (obj.optLong(k, 0L) > now) out.add(k)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    fun setAudioRouteContext(context: Context, route: String) {
+        prefs(context).edit()
+            .putString(KEY_AUDIO_ROUTE, route)
+            .putLong(KEY_AUDIO_ROUTE_TS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getRecentAudioRouteContext(context: Context): String {
+        val p = prefs(context)
+        val ts = p.getLong(KEY_AUDIO_ROUTE_TS, 0L)
+        if (System.currentTimeMillis() - ts > ROUTE_TTL_MS) return ""
+        return p.getString(KEY_AUDIO_ROUTE, "").orEmpty()
     }
 
     fun getRecentYtSeeds(context: Context): List<String> {

@@ -256,7 +256,7 @@ object SpotifyMoodEngine {
         }
         val pureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
-        val mutedArtists = SpotifyPrefsStore.getMutedArtists(context)
+        val mutedArtists = SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context)
 
         // Step 1: Fetch exclusion lists + 6 parallel 9-Axis Search queries simultaneously
         val (recentIds, likedTracks, rawCandidates) = coroutineScope {
