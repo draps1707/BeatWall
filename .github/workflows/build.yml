@@ -1,4 +1,4 @@
-name: Build BeatWall v24.5 APK
+name: Build BeatWall v25.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v24.5)
+      - name: Build Signed Release APK (v25.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v24.5.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v25.0.apk
 
-      - name: Upload BeatWall v24.5 Release APK Artifact
+      - name: Upload BeatWall v25.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v24.5-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v24.5.apk"
+          name: BeatWall-v25.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v25.0.apk"
 
-      - name: Publish GitHub Release v24.5
+      - name: Publish GitHub Release v25.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v24.5
-          name: BeatWall v24.5
-          body: "BeatWall v24.5 Final Edition — Complete 8-Layout Automatic Lyric Gallery + Outro Settling + 6-Environment Dark-OLED Gallery: Diagonal Editorial Flow, Sacred Manuscript, Asymmetric Editorial Margin, Cascading Stanza, Musical Staff Poetry, Raga-Swara Flow (Indian Classical & Odissi vocal), and Monolith Focus (2-line OLED night minimalism), plus universal Refrain Bloom and 6 dark-OLED No-Lyrics environments."
-          files: "**/app/build/outputs/apk/release/BeatWall-v24.5.apk"
+          tag_name: v25.0
+          name: BeatWall v25.0
+          body: "BeatWall v25.0 Final Edition — Complete 8-Layout Automatic Lyric Gallery + Outro Settling + 6-Environment Dark-OLED Gallery: Diagonal Editorial Flow, Sacred Manuscript, Asymmetric Editorial Margin, Cascading Stanza, Musical Staff Poetry, Raga-Swara Flow (Indian Classical & Odissi vocal), and Monolith Focus (2-line OLED night minimalism), plus universal Refrain Bloom and 6 dark-OLED No-Lyrics environments."
+          files: "**/app/build/outputs/apk/release/BeatWall-v25.0.apk"
           fail_on_unmatched_files: false
