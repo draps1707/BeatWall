@@ -5043,11 +5043,11 @@ class BeatWallService : WallpaperService() {
                     }
 
                     // BeatWall v25.1 — Voice-Aware Duet Duality (Luminous Cyan-Ice <-> Warm Rose-Gold)
-                    val lineSungRgb = if (composition == LyricComposition.DUET_DIALOGUE) {
-                        if (i % 2 == 0) 0xFFE0F2FE else 0xFFFCE7F3
+                    val lineSungRgb: Int = if (composition == LyricComposition.DUET_DIALOGUE) {
+                        if (i % 2 == 0) 0x00E0F2FE else 0x00FCE7F3
                     } else sungRgb
-                    val lineUnsungRgb = if (composition == LyricComposition.DUET_DIALOGUE) {
-                        if (i % 2 == 0) 0xFF7DD3FC else 0xFFF9A8D4
+                    val lineUnsungRgb: Int = if (composition == LyricComposition.DUET_DIALOGUE) {
+                        if (i % 2 == 0) 0x007DD3FC else 0x00F9A8D4
                     } else unsungRgb
                     val lineGlowCol = if (composition == LyricComposition.DUET_DIALOGUE) {
                         val baseVoice = if (i % 2 == 0) 0x0038BDF8 else 0x00F472B6
