@@ -48,47 +48,89 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Playable Hero: Auto-Pilot -->
+    <!-- Playable Hero Row: Auto-Pilot + Compact Play/Pause + Next -->
     <LinearLayout
-        android:id="@+id/btnWidgetAuto"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="6dp"
         android:layout_weight="1.25"
-        android:background="@drawable/widget_hero_spotify_bg"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="5dp">
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/btnWidgetAuto"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_hero_spotify_bg"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingHorizontal="11dp"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:id="@+id/txtWidgetAutoTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#CC000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="3"
+                android:text="✦ Auto-Pilot"
+                android:textColor="#86EFAC"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtWidgetAutoSub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#CC000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="3"
+                android:text="Circadian · 9-Axis Anti-Bubble"
+                android:textColor="#F2F2F7"
+                android:textSize="10.5sp" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/txtWidgetAutoTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:id="@+id/btnWidgetPlayPause"
+            android:layout_width="44dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/widget_glass_pill_bg"
+            android:gravity="center"
             android:maxLines="1"
             android:shadowColor="#CC000000"
             android:shadowDx="0"
             android:shadowDy="1"
             android:shadowRadius="3"
-            android:text="✦ Auto-Pilot · Play Now"
-            android:textColor="#86EFAC"
-            android:textSize="13sp"
+            android:text="▶"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/txtWidgetAutoSub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:ellipsize="end"
+            android:id="@+id/btnWidgetNext"
+            android:layout_width="42dp"
+            android:layout_height="match_parent"
+            android:background="@drawable/widget_glass_pill_bg"
+            android:gravity="center"
             android:maxLines="1"
             android:shadowColor="#CC000000"
             android:shadowDx="0"
             android:shadowDy="1"
             android:shadowRadius="3"
-            android:text="Circadian · 9-Axis Anti-Bubble"
-            android:textColor="#F2F2F7"
-            android:textSize="11sp" />
+            android:text="⏭"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Row 1: Energetic | DJ & EDM | Unplugged -->

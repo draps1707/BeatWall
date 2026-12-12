@@ -29,6 +29,8 @@ object SpotifyPrefsStore {
     private const val KEY_LAST_PLAYER_PKG = "last_player_pkg"
     private const val KEY_LAST_DNA = "last_dna_label"
     private const val KEY_ACTIVE_MOOD_ID = "active_mood_id"
+    private const val KEY_NOW_PLAYING_TITLE = "now_playing_title"
+    private const val KEY_NOW_PLAYING_ACTIVE = "now_playing_active"
     private const val KEY_BT_DEVICES = "bt_autoplay_devices"
     private const val KEY_BT_LAST_TRIGGER = "bt_last_trigger_ms"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
@@ -146,6 +148,20 @@ object SpotifyPrefsStore {
 
     fun setActiveMoodId(context: Context, moodId: String) {
         prefs(context).edit().putString(KEY_ACTIVE_MOOD_ID, moodId).apply()
+    }
+
+    fun setNowPlayingWidgetInfo(context: Context, title: String, isPlaying: Boolean) {
+        prefs(context).edit()
+            .putString(KEY_NOW_PLAYING_TITLE, title.trim())
+            .putBoolean(KEY_NOW_PLAYING_ACTIVE, isPlaying)
+            .apply()
+    }
+
+    fun getNowPlayingWidgetTitle(context: Context): String? {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_NOW_PLAYING_ACTIVE, false)) return null
+        val t = p.getString(KEY_NOW_PLAYING_TITLE, "").orEmpty().trim()
+        return t.ifBlank { null }
     }
 
     fun getRecentYtSeeds(context: Context): List<String> {

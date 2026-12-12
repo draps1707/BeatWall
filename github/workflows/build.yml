@@ -1,4 +1,4 @@
-name: Build BeatWall v22.9 APK
+name: Build BeatWall v23.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v22.9)
+      - name: Build Signed Release APK (v23.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v22.9.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v23.1.apk
 
-      - name: Upload BeatWall v22.9 Release APK Artifact
+      - name: Upload BeatWall v23.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v22.9-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v22.9.apk"
+          name: BeatWall-v23.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v23.1.apk"
 
-      - name: Publish GitHub Release v22.9
+      - name: Publish GitHub Release v23.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v22.9
-          name: BeatWall v22.9
-          body: "BeatWall v22.9 — Serene OLED Gallery Edition: Unified zero-jump top-left header, living liquid-light mesh, weightless bokeh light motes, still-water ripples, velvet cinema vignette, fingertip touch ripples, calm squiggly progress wave, gliding Indian swaras, and direct YouTube Music song + 50-track radio auto-play."
-          files: "**/app/build/outputs/apk/release/BeatWall-v22.9.apk"
+          tag_name: v23.1
+          name: BeatWall v23.1
+          body: "BeatWall v23.1 — Serene OLED Gallery Edition: Unified zero-jump top-left header, living liquid-light mesh, weightless bokeh light motes, still-water ripples, velvet cinema vignette, fingertip touch ripples, calm squiggly progress wave, gliding Indian swaras, and direct YouTube Music song + 50-track radio auto-play."
+          files: "**/app/build/outputs/apk/release/BeatWall-v23.1.apk"
           fail_on_unmatched_files: false

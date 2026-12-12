@@ -174,11 +174,34 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         mainHandler.post { resyncPositionFromController(onlyIfDrifted = false) }
     }
 
+    private fun resolveBestController(): MediaController? {
+        activeController?.let { return it }
+        return try {
+            if (!MediaListenerService.isEnabled(appContext)) return null
+            val list = mediaSessionManager.getActiveSessions(MediaListenerService.componentName(appContext))
+            val allowed = list.filter { isAllowedSession(it) }
+            allowed.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+                ?: allowed.firstOrNull()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun togglePlayPause(): Boolean {
-        val ctrl = activeController ?: return false
+        val ctrl = resolveBestController() ?: return false
         return try {
             val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
             if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun skipToNext(): Boolean {
+        val ctrl = resolveBestController() ?: return false
+        return try {
+            ctrl.transportControls.skipToNext()
             true
         } catch (_: Throwable) {
             false
@@ -835,7 +858,20 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    private var lastWidgetTrackSig: String = ""
+
     private fun notifyListeners(state: ActiveTrackState?) {
+        val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
+        val wPlaying = state != null && state.isPlaying && wTitle.isNotBlank()
+        val wSig = "$wPlaying|$wTitle"
+        if (wSig != lastWidgetTrackSig) {
+            lastWidgetTrackSig = wSig
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying)
+            try {
+                com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(appContext)
+            } catch (_: Throwable) {
+            }
+        }
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, state.packageName)
             ListeningPulseStore.recordTrackPlay(

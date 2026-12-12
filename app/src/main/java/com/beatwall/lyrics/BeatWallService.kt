@@ -1748,8 +1748,17 @@ class BeatWallService : WallpaperService() {
                 drawLiquidLightMesh(canvas, timeSec, primary, secondary, displayAccent, masterAlpha)
             }
             drawCinemaVignette(canvas, masterAlpha)
+            // Smart Late-Night Softening (11 PM – 5 AM): gently dim OLED glow by ~25% in dark rooms
+            val isLateNight = cachedHourOfDay >= 23 || cachedHourOfDay < 5
+            if (isLateNight) {
+                val nightVeilA = (masterAlpha * 0.24f).toInt().coerceIn(0, 72)
+                if (nightVeilA > 2) {
+                    canvas.drawColor(Color.argb(nightVeilA, 3, 5, 12))
+                }
+            }
             if (!isLowBattery) {
-                drawWeightlessLightMotes(canvas, displayAccent, masterAlpha)
+                val moteAlpha = if (isLateNight) (masterAlpha * 0.72f).toInt() else masterAlpha
+                drawWeightlessLightMotes(canvas, displayAccent, moteAlpha)
             }
 
             // Always use the clean Top-Left Compact Header for ALL tracks (with or without lyrics)

@@ -97,14 +97,14 @@ object SpotifyMoodEngine {
             )
 
             // Tier 1: Warm background MediaController (zero UI switch on YT Music Premium)
-            val warmCtrl = findActiveYtMusicController(context)
+            val warmCtrl = findActiveControllerForPackage(context, PKG_YT_MUSIC)
             if (warmCtrl != null) {
                 val prevTitle = warmCtrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
                 val wasPlaying = warmCtrl.playbackState?.state == PlaybackState.STATE_PLAYING
                 try {
                     warmCtrl.transportControls.playFromUri(watchUri, null)
                     delay(1500L)
-                    val afterCtrl = findActiveYtMusicController(context)
+                    val afterCtrl = findActiveControllerForPackage(context, PKG_YT_MUSIC)
                     val afterState = afterCtrl?.playbackState?.state
                     val afterTitle = afterCtrl?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
                     val startedInBg = (afterState == PlaybackState.STATE_PLAYING || afterState == PlaybackState.STATE_BUFFERING) &&
@@ -142,15 +142,20 @@ object SpotifyMoodEngine {
             }
 
             if (launchedWatch) {
-                // Gentle auto-play nudge if YT Music opened in paused/stopped state
+                // Gentle auto-play nudge if YT Music opened in paused/stopped state, then return cleanly to Home
                 delay(1800L)
-                val ctrl = findActiveYtMusicController(context)
+                val ctrl = findActiveControllerForPackage(context, PKG_YT_MUSIC)
                 val st = ctrl?.playbackState?.state
                 if (ctrl != null && st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) {
                     try {
                         ctrl.transportControls.play()
+                        delay(500L)
                     } catch (_: Throwable) {
                     }
+                }
+                val afterSt = findActiveControllerForPackage(context, PKG_YT_MUSIC)?.playbackState?.state
+                if (afterSt == PlaybackState.STATE_PLAYING || afterSt == PlaybackState.STATE_BUFFERING) {
+                    returnToHomeScreen(context)
                 }
                 return MoodLaunchResult(
                     true,
@@ -206,16 +211,27 @@ object SpotifyMoodEngine {
         }
     }
 
-    private fun findActiveYtMusicController(context: Context): MediaController? {
+    private fun findActiveControllerForPackage(context: Context, pkg: String): MediaController? {
         return try {
             val appCtx = context.applicationContext
             if (!MediaListenerService.isEnabled(appCtx)) return null
             val mgr = appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
                 ?: return null
             val controllers = mgr.getActiveSessions(MediaListenerService.componentName(appCtx))
-            controllers.firstOrNull { it.packageName == PKG_YT_MUSIC }
+            controllers.firstOrNull { it.packageName == pkg }
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun returnToHomeScreen(context: Context) {
+        try {
+            val home = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(home)
+        } catch (_: Throwable) {
         }
     }
 
@@ -362,21 +378,47 @@ object SpotifyMoodEngine {
         val sleepNote = if (targetCount == TARGET_TRACKS_SLEEP) " · ~35m Sleep Arc" else ""
         SpotifyPrefsStore.setLastDnaLabel(context, "${plan.dnaSummary}$sleepNote")
 
-        // Step 5: 3-Step 1-Tap Wake & Auto-Play
-        // (1) Try silent Connect playback (active or listed smartphone device_id)
-        // (2) If Spotify is asleep, fire Assistant MEDIA_PLAY_FROM_SEARCH for the playlist to wake & play
-        // (3) Wait 1.6s for Spotify Connect to wake and fire /v1/me/player/play as a guaranteed lock-in
+        // Step 5: True Background 4-Step Wake & Auto-Play (Never pops Spotify open unless completely force-closed!)
         val contextUri = "spotify:playlist:$playlistId"
-        val startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+        var startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+
+        // (2) If Spotify Connect is asleep, wake Spotify silently via its background MediaController (ZERO UI!)
+        if (!startedSilently) {
+            val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
+            if (spCtrl != null) {
+                try {
+                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
+                    delay(1100L)
+                    startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+                    if (!startedSilently) {
+                        val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
+                        if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                            startedSilently = true
+                        } else {
+                            spCtrl.transportControls.play()
+                            delay(1000L)
+                            startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        // (3) Cold-boot fallback only when Spotify was completely force-closed, then auto-return to Home!
         if (!startedSilently) {
             val wokeViaSearch = launchSpotifyAutoPlayIntent(context)
             if (!wokeViaSearch) {
                 launchSpotifyPlaylist(context, playlistId)
             }
-            delay(1600L)
-            if (!tryStartPlaybackWithDeviceDiscovery(token, contextUri)) {
-                delay(1400L)
-                tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+            delay(1500L)
+            var lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+            if (!lockedIn) {
+                delay(1200L)
+                lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+            }
+            if (lockedIn || findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                returnToHomeScreen(context)
             }
         }
 
