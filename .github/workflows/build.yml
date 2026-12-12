@@ -1,4 +1,4 @@
-name: Build BeatWall v25.5 APK
+name: Build BeatWall v25.6 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v25.5)
+      - name: Build Signed Release APK (v25.6)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v25.5.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v25.6.apk
 
-      - name: Upload BeatWall v25.5 Release APK Artifact
+      - name: Upload BeatWall v25.6 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v25.5-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v25.5.apk"
+          name: BeatWall-v25.6-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v25.6.apk"
 
-      - name: Publish GitHub Release v25.5
+      - name: Publish GitHub Release v25.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v25.5
-          name: BeatWall v25.5
-          body: "BeatWall v25.5 Cool-5G & Thermal Discipline Edition — Strict Wi-Fi-only (UNMETERED) automatic Photo Vault sync with thermal brake and lighter 16-28 photo Wi-Fi refills, plus 3-tier Cool-Play vsync pacing (60 Hz steady / 40 Hz moderate / 30 Hz hot) during Spotify playback."
-          files: "**/app/build/outputs/apk/release/BeatWall-v25.5.apk"
+          tag_name: v25.6
+          name: BeatWall v25.6
+          body: "BeatWall v25.6 Stage-Craft & Cool-5G Edition — Liquid 600 ms Track-to-Track Color Morph, ~360 ms Vocal Anticipation Cue, One UI Lock-Screen Clock Breathing Room, Quiet In-App Health Strip, plus v25.5 strict Wi-Fi-only Photo Vault sync and 3-tier Cool-Play vsync pacing."
+          files: "**/app/build/outputs/apk/release/BeatWall-v25.6.apk"
           fail_on_unmatched_files: false

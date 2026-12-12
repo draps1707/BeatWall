@@ -57,6 +57,11 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+object BeatWallHealthSnapshot {
+    @Volatile var thermalTierLabel: String = "Cool · 60/120 Hz"
+    @Volatile var activeLyricStyleLabel: String = "Auto"
+}
+
 class BeatWallService : WallpaperService() {
 
     private enum class LyricComposition {
@@ -478,6 +483,12 @@ class BeatWallService : WallpaperService() {
                 } catch (_: Throwable) { PowerManager.THERMAL_STATUS_NONE }
                 cachedThermalWarm = thermalStatus >= PowerManager.THERMAL_STATUS_LIGHT
                 cachedThermalThrottled = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+                BeatWallHealthSnapshot.thermalTierLabel = when {
+                    deviceSense.isHot -> "Hot · 30 Hz"
+                    cachedThermalThrottled -> "Moderate · 40 Hz"
+                    cachedThermalWarm || deviceSense.isWarm -> "Warm · 60 Hz"
+                    else -> "Cool · 60/120 Hz"
+                }
             }
             if (force || nowMs - lastHourCheckMs >= 30_000L) {
                 lastHourCheckMs = nowMs
@@ -2081,7 +2092,8 @@ class BeatWallService : WallpaperService() {
             // BeatWall v25.4 — Upper vertical aurora bars permanently removed for a clean, pure velvet sky
 
             // Always draw Top-Left Compact Header ON TOP of transparent art so title & cover art are 100% crisp!
-            val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
+            // v25.6: Extra One UI lock-screen clock breathing room (0.345f locked -> 0.085f unlocked)
+            val headerTop = height * (0.085f + (0.345f - 0.085f) * lb)
             val headerFactor = if (state.isPlaying) 1f else 0.50f
             val headerAlpha = (headerAlphaFactor * 255f * headerFactor).toInt().coerceIn(0, 255)
             if (headerAlpha > 2) {
@@ -2160,12 +2172,13 @@ class BeatWallService : WallpaperService() {
             }
 
             if (lyricModeBlend > 0.01f) {
-                val clipTop = height * (0.205f + (0.42f - 0.205f) * lb)
-                val clipBottom = height * (0.825f + (0.74f - 0.825f) * lb)
+                // v25.6: One UI Lock-Screen Clock Breathing Room — clears Samsung lock clock while staying above fingerprint
+                val clipTop = height * (0.205f + (0.455f - 0.205f) * lb)
+                val clipBottom = height * (0.825f + (0.758f - 0.825f) * lb)
                 val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
                 val tiltPxX = smoothTiltX * density * 3.0f * tiltFactor
                 val tiltPxY = smoothTiltY * density * 2.2f * tiltFactor
-                val centerY = height * (0.512f + (0.572f - 0.512f) * lb) + tiltPxY
+                val centerY = height * (0.512f + (0.595f - 0.512f) * lb) + tiltPxY
                 val centerX = width * 0.06f + tiltPxX
 
                 drawWindowedKaraokeLyrics(
@@ -3657,6 +3670,16 @@ class BeatWallService : WallpaperService() {
 
         private var cachedWorldTintColor = 0
         private var cachedWorldTintFilter: android.graphics.LightingColorFilter? = null
+        private var morphedWorldTintR = 255f
+        private var morphedWorldTintG = 255f
+        private var morphedWorldTintB = 255f
+        private var morphedWorldTintInit = false
+        private var lastWorldTintMorphMs = 0L
+        private var morphedInkR = 255f
+        private var morphedInkG = 255f
+        private var morphedInkB = 255f
+        private var morphedInkInit = false
+        private var lastInkMorphMs = 0L
 
         private fun drawGenreArtBackdrop(
             canvas: Canvas,
@@ -3692,7 +3715,29 @@ class BeatWallService : WallpaperService() {
             val isAbstractWorld = (assetFile == "celestial_silk.webp" || assetFile == "neon_electric_pulse.webp" ||
                 assetFile == "aurora_skies.webp" || assetFile == "cosmic_drift.webp")
             if (isAbstractWorld) {
-                val qTint = (ColorUtils.blendARGB(Color.WHITE, albumVibrant, 0.56f) and 0x00F0F0F0) or (0xFF shl 24)
+                // BeatWall v25.6 — Liquid Track-to-Track Color Morph (~600 ms stage-lighting crossfade)
+                val targetTint = ColorUtils.blendARGB(Color.WHITE, albumVibrant, 0.56f)
+                val tr = Color.red(targetTint).toFloat()
+                val tg = Color.green(targetTint).toFloat()
+                val tb = Color.blue(targetTint).toFloat()
+                val nowMorphMs = android.os.SystemClock.elapsedRealtime()
+                if (!morphedWorldTintInit || (nowMorphMs - lastWorldTintMorphMs) > 2500L) {
+                    morphedWorldTintR = tr; morphedWorldTintG = tg; morphedWorldTintB = tb
+                    morphedWorldTintInit = true
+                } else {
+                    val dt = ((nowMorphMs - lastWorldTintMorphMs).coerceIn(1L, 120L)) / 1000f
+                    val step = (1f - kotlin.math.exp((-dt / 0.20f).toDouble()).toFloat()).coerceIn(0.02f, 1f)
+                    morphedWorldTintR += (tr - morphedWorldTintR) * step
+                    morphedWorldTintG += (tg - morphedWorldTintG) * step
+                    morphedWorldTintB += (tb - morphedWorldTintB) * step
+                }
+                lastWorldTintMorphMs = nowMorphMs
+                val smoothTint = Color.rgb(
+                    morphedWorldTintR.toInt().coerceIn(0, 255),
+                    morphedWorldTintG.toInt().coerceIn(0, 255),
+                    morphedWorldTintB.toInt().coerceIn(0, 255)
+                )
+                val qTint = (smoothTint and 0x00F0F0F0) or (0xFF shl 24)
                 if (cachedWorldTintFilter == null || cachedWorldTintColor != qTint) {
                     cachedWorldTintColor = qTint
                     cachedWorldTintFilter = android.graphics.LightingColorFilter(qTint, 0x00000000)
@@ -5018,7 +5063,42 @@ class BeatWallService : WallpaperService() {
             // Strictly 2 shades (Option 2):
             // Shade 1 (Unsung & all outer lines): Soft Translucent Album Color (no plain white stealing brightness)
             // Shade 2 (Active sung sweep): Bright White-Hot Pastel Glow of that same album color
-            val vibrantColor = boostLyricAccent(accentColor)
+            BeatWallHealthSnapshot.activeLyricStyleLabel = when (composition) {
+                LyricComposition.DIAGONAL_FLOW -> "Diagonal Flow"
+                LyricComposition.SACRED_MANUSCRIPT -> "Sacred Manuscript"
+                LyricComposition.EDITORIAL_MARGIN -> "Editorial Margin"
+                LyricComposition.CASCADING_STANZA -> "Cascading Stanza"
+                LyricComposition.MUSICAL_STAFF_POETRY -> "Musical Staff"
+                LyricComposition.RAGA_SWARA_FLOW -> "Raga-Swara Flow"
+                LyricComposition.MONOLITH_FOCUS -> "Monolith Focus"
+                LyricComposition.CALLIGRAPHIC_POETRY -> "Calligraphic Poetry"
+                LyricComposition.EPIC_VERSE -> "Epic Verse"
+                LyricComposition.GOLDEN_ARCHWAY_POETRY -> "Golden Archway"
+                LyricComposition.DRIFTING_WORDS -> "Drifting Words"
+                LyricComposition.KINETIC_SPOTLIGHT -> "Kinetic Spotlight"
+                LyricComposition.DUET_DIALOGUE -> "Duet Dialogue"
+            }
+            val rawVibrant = boostLyricAccent(accentColor)
+            val nowInkMs = android.os.SystemClock.elapsedRealtime()
+            val ir = Color.red(rawVibrant).toFloat()
+            val ig = Color.green(rawVibrant).toFloat()
+            val ib = Color.blue(rawVibrant).toFloat()
+            if (!morphedInkInit || (nowInkMs - lastInkMorphMs) > 2500L) {
+                morphedInkR = ir; morphedInkG = ig; morphedInkB = ib
+                morphedInkInit = true
+            } else {
+                val dtInk = ((nowInkMs - lastInkMorphMs).coerceIn(1L, 120L)) / 1000f
+                val stepInk = (1f - kotlin.math.exp((-dtInk / 0.20f).toDouble()).toFloat()).coerceIn(0.02f, 1f)
+                morphedInkR += (ir - morphedInkR) * stepInk
+                morphedInkG += (ig - morphedInkG) * stepInk
+                morphedInkB += (ib - morphedInkB) * stepInk
+            }
+            lastInkMorphMs = nowInkMs
+            val vibrantColor = Color.rgb(
+                morphedInkR.toInt().coerceIn(0, 255),
+                morphedInkG.toInt().coerceIn(0, 255),
+                morphedInkB.toInt().coerceIn(0, 255)
+            )
             // BeatWall v23.6 — Warm Ivory-White active lyric with subtle album-color halo glow
             val vocalGlow = (0.88f + beatReactor.mid * beatReactor.liveMix * 0.09f).coerceIn(0.88f, 0.97f)
             val ivoryTarget = when (composition) {
@@ -5059,7 +5139,15 @@ class BeatWallService : WallpaperService() {
                     else -> 0.30f
                 }
                 val decayK = if (i < approxIdx) 0.30f else 0.34f
-                val distFade = if (i == approxIdx) 1.0f else (1f / (1f + decayK * stepDist * stepDist)).coerceIn(depthFloor, 0.64f)
+                val baseDistFade = if (i == approxIdx) 1.0f else (1f / (1f + decayK * stepDist * stepDist)).coerceIn(depthFloor, 0.64f)
+                // BeatWall v25.6 — Vocal Anticipation Cue: softly brighten upcoming line ~360 ms before beat lands
+                val distFade = if (isPlaying && i == approxIdx + 1 && i in state.lyrics.indices) {
+                    val msUntil = state.lyrics[i].timeMs - posMs
+                    if (msUntil in 1L..360L) {
+                        val cue = smoothstep(1f - (msUntil / 360f))
+                        baseDistFade + (0.78f - baseDistFade) * cue * 0.62f
+                    } else baseDistFade
+                } else baseDistFade
                 val pausedScale = if (isPlaying) 1.0f else 0.78f
                 val lineAlpha = (masterAlpha * distFade * mistFactor * pausedScale).toInt().coerceIn(0, 255)
                 if (lineAlpha <= 2) continue

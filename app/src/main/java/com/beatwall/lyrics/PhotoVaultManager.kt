@@ -543,6 +543,15 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         return true
     }
 
+    fun getSyncNetworkSummary(): String {
+        return when {
+            isBatteryTooLowForBackgroundSync() -> "Paused (Low Battery)"
+            isThermallyWarmForBackgroundSync() -> "Paused (Warm)"
+            !isUnmeteredWifiNetwork() -> "Paused on 5G/Mobile"
+            else -> "Wi-Fi Ready"
+        }
+    }
+
     fun syncBlockingForWorker(): Boolean {
         if (!canRunBackgroundAutoSync()) return true
         if (!syncing.compareAndSet(false, true)) return true
