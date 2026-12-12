@@ -446,6 +446,7 @@ class BeatWallService : WallpaperService() {
         private var targetY = 0f
         private var lastFrameNanos = 0L
         private var lastDrawNanos = 0L
+        private var musicVsyncCounter = 0
         private var currentRequestedHz = -1f
         private var cachedPreferredHighFrameRate: Float? = null
         private var frameScheduled = false
@@ -1286,14 +1287,11 @@ class BeatWallService : WallpaperService() {
                 return LyricComposition.MUSICAL_STAFF_POETRY
             }
 
-            // 5b. Multi-Artist Duets -> Duet Two-Tone Dialogue (alternating luminous cyan & rose-gold voices)
+            // 5b. Multi-Artist Duet detection (kept tasteful at ~8% in general rotation so Hindi multi-credit songs get full variety!)
             val artistLow = st.artist.lowercase(Locale.US)
             val isDuet = (artistLow.contains(",") || artistLow.contains(" & ") || artistLow.contains(" feat") ||
                 artistLow.contains(" ft.") || artistLow.contains(" with ") || artistLow.contains(" x ")) &&
                 !artistLow.contains("orchestra") && !artistLow.contains("philharmonic")
-            if (isDuet && h < 48) {
-                return LyricComposition.DUET_DIALOGUE
-            }
 
             // 6. Acoustic, Unplugged, Indie, Folk, Emotional Ballads -> Calligraphic / Drifting Words / Cascading / Editorial
             if (hay.contains("unplugged") || hay.contains("acoustic") || hay.contains("indie") ||
@@ -1326,14 +1324,15 @@ class BeatWallService : WallpaperService() {
                 }
             }
 
-            // 8. Default for Bollywood, Hindi, Odia, Pop, Rock, Romantic -> SIGNATURE DIAGONAL FLOW LEADS + Kinetic & Drifting Variety!
+            // 8. BeatWall v25.4 — True Multi-Style Gallery Variety across consecutive songs!
             return when {
-                h < 52 -> LyricComposition.DIAGONAL_FLOW
-                h < 68 -> LyricComposition.KINETIC_SPOTLIGHT
-                h < 78 -> LyricComposition.DRIFTING_WORDS
-                h < 88 -> LyricComposition.CASCADING_STANZA
-                h < 94 -> LyricComposition.EDITORIAL_MARGIN
-                else -> if (!indic) LyricComposition.CALLIGRAPHIC_POETRY else LyricComposition.DIAGONAL_FLOW
+                h < 28 -> LyricComposition.DIAGONAL_FLOW
+                h < 44 -> LyricComposition.KINETIC_SPOTLIGHT
+                h < 60 -> LyricComposition.CALLIGRAPHIC_POETRY
+                h < 72 -> LyricComposition.DRIFTING_WORDS
+                h < 82 -> LyricComposition.EDITORIAL_MARGIN
+                h < 92 -> LyricComposition.CASCADING_STANZA
+                else -> if (isDuet) LyricComposition.DUET_DIALOGUE else LyricComposition.DIAGONAL_FLOW
             }
         }
 
@@ -1728,15 +1727,29 @@ class BeatWallService : WallpaperService() {
                     activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
                     else -> 41L
                 }
-                val minFrameGapNanos = idleGapMs * 1_000_000L
-                if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGapNanos) {
-                    lastDrawNanos = frameTimeNanos
-                    drawFrame(frameTimeNanos)
+                val isMusicPlaying = (activeState?.isPlaying == true)
+                if (isMusicPlaying) {
+                    musicVsyncCounter++
+                    val vsyncDivisor = when {
+                        highRate -> 1
+                        deviceSense.isHot -> 3
+                        else -> 2 // Exact locked 60.0 Hz on 120 Hz LTPO (zero Handler.postDelayed 3:2 pulldown judder!)
+                    }
+                    if (musicVsyncCounter % vsyncDivisor == 0) {
+                        lastDrawNanos = frameTimeNanos
+                        drawFrame(frameTimeNanos)
+                    }
+                } else {
+                    val minFrameGapNanos = idleGapMs * 1_000_000L
+                    if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGapNanos) {
+                        lastDrawNanos = frameTimeNanos
+                        drawFrame(frameTimeNanos)
+                    }
                 }
 
                 if (needsAnimation()) {
                     frameScheduled = true
-                    if (highRate) {
+                    if (highRate || isMusicPlaying) {
                         choreographer.postFrameCallback(this)
                     } else {
                         lowRateCallbackPending = true
@@ -2019,7 +2032,8 @@ class BeatWallService : WallpaperService() {
             val rawLyricAlpha = if (!state.isNotebookLm && layouts.isNotEmpty() && centers.isNotEmpty()) {
                 (if (isCurrent) lyricsAlpha else prevLyricsAlpha).coerceIn(0f, 1f)
             } else 0f
-            val lyricModeBlend = (if (isCurrent) rawLyricAlpha * vocalStageBlend else rawLyricAlpha).coerceIn(0f, 1f)
+            // BeatWall v25.4 — Steady Lyric Stage: never yank lyrics off-screen or jump silk ribbons up during 4s gaps between verses!
+            val lyricModeBlend = rawLyricAlpha
 
             val cx = width * 0.50f
             val baseRibbonCy = height * (0.54f + 0.04f * lb)
@@ -2052,7 +2066,7 @@ class BeatWallService : WallpaperService() {
                     val overrideAsset = if (isArchwayLyrics && activeWorldAsset == null) {
                         "golden_grand_hall.webp"
                     } else null
-                    drawGenreArtBackdrop(canvas, state, genreMood, timeSec, backdropAlpha, overrideAsset)
+                    drawGenreArtBackdrop(canvas, state, genreMood, timeSec, backdropAlpha, overrideAsset, vibrant)
                     // Audio-reactive warm/vibrant focal spotlight bloom over the active world
                     if (!isLowBattery && noLyricAlpha > 14) {
                         drawAudioReactiveWorldGlow(canvas, activeWorldAsset, vibrant, brightTip, (noLyricAlpha * outroCalm).toInt())
@@ -2060,12 +2074,7 @@ class BeatWallService : WallpaperService() {
                 }
             }
 
-            // Stronger Album-Art Color Harmony in Upper-Sky Aurora Curtains (No-Lyrics & Instrumental Solos)
-            if (!isLowBattery && noLyricAlpha > 4) {
-                val auroraAlpha = if (isLateNight) (noLyricAlpha * 0.76f).toInt() else noLyricAlpha
-                val harmonizedSky = ColorUtils.blendARGB(secondary, primary, 0.42f)
-                drawUpperAuroraCurtains(canvas, timeSec, harmonizedSky, displayAccent, auroraAlpha)
-            }
+            // BeatWall v25.4 — Upper vertical aurora bars permanently removed for a clean, pure velvet sky
 
             // Always draw Top-Left Compact Header ON TOP of transparent art so title & cover art are 100% crisp!
             val headerTop = height * (0.085f + (0.305f - 0.085f) * lb)
@@ -2075,8 +2084,9 @@ class BeatWallService : WallpaperService() {
                 drawUnifiedCompactHeader(canvas, state, art, headerTop, timeSec, displayAccent, primary, headerAlpha)
             }
 
-            // BeatWall v25.3 — Open serene center stage for No-Lyrics: Editorial Mood Caption + Indian Swaras + World Micro-Atmosphere
-            if (noLyricAlpha > 4 && !isLongFormFocus) {
+            // BeatWall v25.4 — Open serene center stage strictly for true No-Lyrics tracks (never during lyric tracks or loading!)
+            val isTrueNoLyricTrack = state.lyrics.isEmpty() && !state.isFetchingLyrics
+            if (noLyricAlpha > 4 && !isLongFormFocus && isTrueNoLyricTrack) {
                 val isIndian = genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL
                 if (isIndian) {
                     drawGlidingSwarasRow(canvas, cx, baseRibbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
@@ -2135,7 +2145,7 @@ class BeatWallService : WallpaperService() {
                     val ragaTip = ColorUtils.blendARGB(brightTip, 0xFFFFEDD5.toInt(), 0.50f)
                     drawGlidingSwarasRow(canvas, cx, swaraY, ragaBronze, ragaTip, timeSec, (swaraAlpha * outroCalm).toInt())
                 }
-            } else if (!isMonolith && !isLowBattery) {
+            } else if (isStaffPoetry && !isLowBattery) {
                 val staffAlphaCap = if (isStaffPoetry) 74 else 42
                 val staffAlphaFactor = if (isStaffPoetry) 0.25f else 0.14f
                 val staffAlpha = (masterAlpha * staffAlphaFactor * lyricModeBlend).toInt().coerceIn(0, staffAlphaCap)
@@ -3156,10 +3166,9 @@ class BeatWallService : WallpaperService() {
             val hsv = velvetHsvBuf
             Color.colorToHSV(color, hsv)
             if (hsv[1] < 0.14f) {
-                // Monochrome / B&W / pale grey cover -> rich Midnight Sapphire OLED velvet (zero muddy olive-grey)
-                hsv[0] = 225f
-                hsv[1] = 0.36f
-                hsv[2] = (hsv[2] * valScale).coerceIn(0.10f, 0.22f)
+                // Monochrome / dark charcoal cover -> sleek obsidian velvet preserving natural warmth (zero artificial teal!)
+                hsv[1] = (hsv[1] * 1.10f).coerceIn(0.04f, 0.14f)
+                hsv[2] = (hsv[2] * valScale).coerceIn(0.08f, 0.18f)
             } else {
                 hsv[1] = (hsv[1] * satBoost).coerceIn(0.34f, 0.96f)
                 hsv[2] = (hsv[2] * valScale).coerceIn(0.14f, 0.46f)
@@ -3430,6 +3439,7 @@ class BeatWallService : WallpaperService() {
                             else -> "cosmic_drift.webp"
                         }
                         hay.contains("rain") || hay.contains("barish") || hay.contains("baarish") ||
+                            hay.contains("barsaat") || hay.contains("barsat") ||
                             hay.contains("monsoon") || hay.contains("lofi") || hay.contains("lo-fi") ||
                             hay.contains("chillhop") -> "rainy_vibes.webp"
                         hay.contains("forest") || hay.contains("nature") || hay.contains("grove") ||
@@ -3517,9 +3527,10 @@ class BeatWallService : WallpaperService() {
                     "cosmic_drift.webp" -> "Cosmic Drift · Deep Space"
                     "neon_electric_pulse.webp" -> "Electric Pulse · Energy"
                     "seasonal_mood.webp" -> "Acoustic · Warm Echo"
-                    else -> "Instrumental · Pure Sound"
+                    else -> ""
                 }
             }
+            if (label.isBlank()) return
             val prevTf = swaraPaint.typeface
             val prevSz = swaraPaint.textSize
             swaraPaint.typeface = fontEditorialItalic
@@ -3640,13 +3651,17 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        private var cachedWorldTintColor = 0
+        private var cachedWorldTintFilter: android.graphics.LightingColorFilter? = null
+
         private fun drawGenreArtBackdrop(
             canvas: Canvas,
             state: ActiveTrackState,
             genreMood: ClassicalMood,
             timeSec: Double,
             alpha: Int,
-            overrideAsset: String? = null
+            overrideAsset: String? = null,
+            albumVibrant: Int = Color.WHITE
         ) {
             if (alpha <= 3) return
             val assetFile = overrideAsset ?: selectBackdropAsset(state, genreMood) ?: return
@@ -3669,10 +3684,24 @@ class BeatWallService : WallpaperService() {
             val top = (h - drawH) * 0.5f + driftY
             backdropDstRect.set(left, top, left + drawW, top + drawH)
 
+            // BeatWall v25.4 — Dynamically tint abstract silk/nebula worlds with live album-art color (zero clashing purple smoke!)
+            val isAbstractWorld = (assetFile == "celestial_silk.webp" || assetFile == "neon_electric_pulse.webp" ||
+                assetFile == "aurora_skies.webp" || assetFile == "cosmic_drift.webp")
+            if (isAbstractWorld) {
+                val qTint = (ColorUtils.blendARGB(Color.WHITE, albumVibrant, 0.56f) and 0x00F0F0F0) or (0xFF shl 24)
+                if (cachedWorldTintFilter == null || cachedWorldTintColor != qTint) {
+                    cachedWorldTintColor = qTint
+                    cachedWorldTintFilter = android.graphics.LightingColorFilter(qTint, 0x00000000)
+                }
+                backdropBmpPaint.colorFilter = cachedWorldTintFilter
+            } else {
+                backdropBmpPaint.colorFilter = null
+            }
             backdropBmpPaint.xfermode = screenXfermode
             backdropBmpPaint.alpha = alpha.coerceIn(0, 255)
             canvas.drawBitmap(bmp, null, backdropDstRect, backdropBmpPaint)
             backdropBmpPaint.xfermode = null
+            backdropBmpPaint.colorFilter = null
         }
 
         private fun drawWhisperSilkStaff(
@@ -4097,10 +4126,10 @@ class BeatWallService : WallpaperService() {
             val goldCore = ColorUtils.blendARGB(0xFFFFF7D6.toInt(), brightTip, 0.22f)
             val dustTint = ColorUtils.blendARGB(0xFFFDE68A.toInt(), brightTip, 0.28f)
 
-            // No-Lyrics: rises high (~40% height) & blooms brightly like the Golden Sitar photo
-            // Lyrics Active: rises strictly in the lower ribbon band (~16% height from 85.5% Y -> 69.5% Y, never crossing lyrics)
-            val maxRisePx = height * (0.40f - 0.24f * lyricBlend)
-            val modeAlphaScale = (0.90f - 0.34f * lyricBlend) * refrainLift.coerceIn(0.85f, 1.20f)
+            // BeatWall v25.4 — Full Bottom-to-Top Floating Golden Musical Notes in BOTH No-Lyrics & Lyrics modes!
+            // During lyrics, stays softly translucent (~46%) so notes glide elegantly behind lyrics all the way up!
+            val maxRisePx = height * (0.64f - 0.08f * lyricBlend)
+            val modeAlphaScale = (0.90f - 0.44f * lyricBlend) * refrainLift.coerceIn(0.85f, 1.20f)
             val baseTextSize = width * 0.048f
 
             for (i in 0 until risingNoteCount) {

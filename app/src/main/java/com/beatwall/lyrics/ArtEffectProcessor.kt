@@ -365,13 +365,15 @@ class ArtEffectProcessor {
     fun process(rawCover: Bitmap): ProcessedArt {
         val palette = Palette.from(rawCover).maximumColorCount(16).generate()
 
-        // Score swatches by chromatic vibrancy x sqrt(population) so dominant cover hues (e.g. hot pink)
-        // win over tiny 1% text logos, while keeping jewel richness on dark/neon covers.
+        // BeatWall v25.4 — True Chromatic Accent Scoring:
+        // Vivid cover accents (e.g. crimson red title on pale paper like Barsaat, warm headlights on Paaro)
+        // cleanly beat muddy beige/grey backgrounds while ignoring 1px noise!
         val rankedChromatic = palette.swatches
-            .filter { it.hsl[1] >= 0.22f && it.hsl[2] in 0.12f..0.88f }
+            .filter { it.hsl[1] >= 0.26f && it.hsl[2] in 0.12f..0.86f }
             .sortedByDescending { sw ->
-                val popWeight = kotlin.math.sqrt(sw.population.coerceAtLeast(1).toDouble())
-                popWeight * (0.45 + sw.hsl[1] * 1.35)
+                val popWeight = Math.pow(sw.population.coerceAtLeast(1).toDouble(), 0.30)
+                val sat = sw.hsl[1].toDouble()
+                popWeight * (0.18 + sat * sat * sat * 5.2)
             }
 
         val rawPrimary = rankedChromatic.firstOrNull()?.rgb
@@ -409,8 +411,9 @@ class ArtEffectProcessor {
         if (finalHsv[1] > 0.08f) {
             finalHsv[1] = finalHsv[1].coerceIn(0.76f, 0.98f)
         } else {
-            finalHsv[1] = 0.22f
-            finalHsv[0] = 210f
+            // Keep genuinely monochrome/dark covers sleek warm silver-champagne instead of forcing artificial teal
+            finalHsv[1] = 0.14f
+            finalHsv[0] = 38f
         }
         finalHsv[2] = finalHsv[2].coerceIn(0.92f, 1.0f)
         var accentGlow = Color.HSVToColor(finalHsv)
