@@ -1359,11 +1359,12 @@ class BeatWallService : WallpaperService() {
                 } else 0.08f
                 val swellAlpha = (1f - kotlin.math.exp((-dtSec * 0.85f).toDouble()).toFloat()).coerceIn(0.01f, 0.25f)
                 calmSwell += (targetSwell - calmSwell) * swellAlpha
-                val targetBass = if (isPlaying) {
+                val playingNow = activeState?.isPlaying == true
+                val targetBass = if (playingNow) {
                     val rb = (0.20f + beatReactor.bass * 0.80f).coerceIn(0.16f, 1.0f)
                     0.30f + (rb - 0.30f) * beatReactor.liveMix
                 } else 0.08f
-                val targetTreble = if (isPlaying) {
+                val targetTreble = if (playingNow) {
                     val rt = (0.18f + beatReactor.treble * 0.82f).coerceIn(0.14f, 1.0f)
                     0.26f + (rt - 0.26f) * beatReactor.liveMix
                 } else 0.08f
