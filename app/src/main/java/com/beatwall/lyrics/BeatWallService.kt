@@ -409,6 +409,7 @@ class BeatWallService : WallpaperService() {
         private var lyricYCenters: FloatArray = FloatArray(0)
         private var lyricMaxLineW: FloatArray = FloatArray(0)
         private var lyricIsRefrain: BooleanArray = BooleanArray(0)
+        private var lyricWords: Array<Array<String>> = emptyArray()
         private var avgLineStep = 140f
         private var refrainBloomSmooth = 0f
 
@@ -417,6 +418,19 @@ class BeatWallService : WallpaperService() {
         private var prevLyricYCenters: FloatArray = FloatArray(0)
         private var prevLyricMaxLineW: FloatArray = FloatArray(0)
         private var prevLyricIsRefrain: BooleanArray = BooleanArray(0)
+        private var prevLyricWords: Array<Array<String>> = emptyArray()
+        private val velvetHsvBuf = FloatArray(3)
+        private var cachedThermalThrottled = false
+        private val trimIdleBackdropsRunnable = Runnable {
+            if (!visible) {
+                try { backdropCacheBmp0?.recycle() } catch (_: Throwable) {}
+                try { backdropCacheBmp1?.recycle() } catch (_: Throwable) {}
+                backdropCacheBmp0 = null
+                backdropCacheKey0 = null
+                backdropCacheBmp1 = null
+                backdropCacheKey1 = null
+            }
+        }
         private var prevAvgLineStep = 140f
         private var prevSpringY = 0f
         private var prevLyricsAlpha = 0f
@@ -457,6 +471,9 @@ class BeatWallService : WallpaperService() {
                 lastSysStateCheckMs = nowMs
                 cachedKeyguardLocked = keyguardManager.isKeyguardLocked
                 cachedInteractive = powerManager.isInteractive
+                cachedThermalThrottled = try {
+                    powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+                } catch (_: Throwable) { false }
             }
             if (force || nowMs - lastHourCheckMs >= 30_000L) {
                 lastHourCheckMs = nowMs
@@ -526,6 +543,10 @@ class BeatWallService : WallpaperService() {
         private val fontEditorialBoldItalic: Typeface = loadAssetFont("fonts/cormorant_bold_italic.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
         private val fontEditorialItalic: Typeface = loadAssetFont("fonts/cormorant_italic.ttf", Typeface.create(Typeface.SERIF, Typeface.ITALIC))
         private val fontCalligraphyScript: Typeface = loadAssetFont("fonts/dancing_script_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.ITALIC))
+        private val fontBrushBold: Typeface = loadAssetFont("fonts/pacifico_regular.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
+        private val fontQuillScript: Typeface = loadAssetFont("fonts/pinyon_script_regular.ttf", Typeface.create(Typeface.SERIF, Typeface.ITALIC))
+        private val fontHandwrittenBold: Typeface = loadAssetFont("fonts/caveat_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD))
+        private val fontDisplaySwash: Typeface = loadAssetFont("fonts/playfair_bold_italic.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
         private val fontClassicalSerif: Typeface = loadAssetFont("fonts/cinzel_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD))
         private val fontDevanagariSerif: Typeface = loadAssetFont("fonts/devanagari_serif_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD))
         private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
@@ -929,6 +950,7 @@ class BeatWallService : WallpaperService() {
             postRender {
                 this.visible = visible
                 if (visible) {
+                    renderHandler.removeCallbacks(trimIdleBackdropsRunnable)
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
                     if (activeState == null && auraConfig.mode == WallpaperMode.AURA) {
                         auraEngine.ensurePhotosLoaded()
@@ -968,6 +990,8 @@ class BeatWallService : WallpaperService() {
                     lastHiddenAtMs = SystemClock.elapsedRealtime()
                     renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
                     renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                    renderHandler.removeCallbacks(trimIdleBackdropsRunnable)
+                    renderHandler.postDelayed(trimIdleBackdropsRunnable, 12_000L)
                     updateTiltSensor()
                     stopLoop()
                 }
@@ -997,7 +1021,9 @@ class BeatWallService : WallpaperService() {
                             prevLyricYCenters = lyricYCenters
                             prevLyricMaxLineW = lyricMaxLineW
                     prevLyricIsRefrain = lyricIsRefrain
+                            prevLyricWords = lyricWords
                             prevLyricIsRefrain = lyricIsRefrain
+                            prevLyricWords = lyricWords
                             prevAvgLineStep = avgLineStep
                             prevSpringY = springY
                             prevLyricsAlpha = lyricsAlpha
@@ -1130,17 +1156,35 @@ class BeatWallService : WallpaperService() {
             val isEditorial = (currentLyricComposition == LyricComposition.EDITORIAL_MARGIN)
             val isSacred = (currentLyricComposition == LyricComposition.SACRED_MANUSCRIPT || currentLyricComposition == LyricComposition.EPIC_VERSE)
             val isCalligraphy = (currentLyricComposition == LyricComposition.CALLIGRAPHIC_POETRY)
+            val hFont = (st.trackKey.hashCode() and 0x7FFFFFFF) % 100
+            val nonInterlude = st.lyrics.filter { !it.isInterlude && it.text.isNotBlank() }
+            val avgLineLen = if (nonInterlude.isNotEmpty()) {
+                nonInterlude.sumOf { it.text.length }.toFloat() / nonInterlude.size
+            } else 30f
+            // Smart readability guardrail: ornate calligraphy on short-to-medium poetic lines; crisp serif on dense fast verses
+            val isPoeticShort = avgLineLen <= 34f
             val chosenTypeface = when {
                 indic -> fontDevanagariSerif
-                isCalligraphy -> fontCalligraphyScript
+                isCalligraphy -> if (isPoeticShort && hFont % 2 == 0) fontQuillScript else fontCalligraphyScript
+                currentLyricComposition == LyricComposition.DRIFTING_WORDS -> if (isPoeticShort) fontHandwrittenBold else fontEditorialBoldItalic
+                currentLyricComposition == LyricComposition.KINETIC_SPOTLIGHT -> fontDisplaySwash
+                currentLyricComposition == LyricComposition.CASCADING_STANZA && isPoeticShort && hFont % 3 == 0 -> fontBrushBold
+                currentLyricComposition == LyricComposition.DIAGONAL_FLOW && isPoeticShort && hFont % 5 == 0 -> fontBrushBold
                 currentLyricComposition == LyricComposition.GOLDEN_ARCHWAY_POETRY -> fontClassicalSerif
                 else -> fontEditorialBoldItalic
             }
+            // Subtle hand-inked calligraphic slant on Devanagari sacred/poetic tracks
+            val devanagariSlant = if (indic && (isSacred || currentLyricComposition == LyricComposition.RAGA_SWARA_FLOW || isCalligraphy)) -0.14f else 0f
+            activeLyricPaint.textSkewX = devanagariSlant
+            lyricMeasurePaint.textSkewX = devanagariSlant
             activeLyricPaint.typeface = chosenTypeface
             lyricMeasurePaint.typeface = chosenTypeface
             val contentW = (width * if (isEditorial) 0.74f else 0.88f).toInt().coerceAtLeast(220)
             val sizeBoost = when {
+                chosenTypeface === fontQuillScript -> 1.18f
+                chosenTypeface === fontHandwrittenBold -> 1.14f
                 isCalligraphy -> 1.12f
+                chosenTypeface === fontBrushBold -> 1.04f
                 isSacred -> 1.05f
                 !indic -> 1.08f
                 else -> 1.0f
@@ -1174,6 +1218,11 @@ class BeatWallService : WallpaperService() {
                 (0 until l.lineCount).maxOfOrNull { l.getLineWidth(it) } ?: 0f
             }
             lyricIsRefrain = detectRefrainLines(st.lyrics)
+            lyricWords = Array(st.lyrics.size) { idx ->
+                val raw = st.lyrics[idx].text.trim()
+                if (raw.isEmpty() || st.lyrics[idx].isInterlude) emptyArray()
+                else raw.split(' ').filter { it.isNotEmpty() }.toTypedArray()
+            }
             lyricYCenters = computeYCenters(centeredLayouts, lineGap)
             avgLineStep = if (lyricYCenters.size >= 2) {
                 ((lyricYCenters.last() - lyricYCenters.first()) / (lyricYCenters.size - 1)).coerceAtLeast(width * 0.13f)
@@ -1381,7 +1430,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun isHighRateNeeded(): Boolean {
-            if (isLowBattery || deviceSense.isHot) return false
+            if (isLowBattery || deviceSense.isHot || cachedThermalThrottled) return false
             if (isCrossfading || deviceSense.hasActivePulse()) return true
             val targetLock = if (cachedKeyguardLocked) 1f else 0f
             if (abs(targetLock - lockBlend) > 0.005f || abs(lockVel) > 0.01f) return true
@@ -1518,6 +1567,7 @@ class BeatWallService : WallpaperService() {
                         prevLyricYCenters = FloatArray(0)
                         prevLyricMaxLineW = FloatArray(0)
                         prevLyricIsRefrain = BooleanArray(0)
+                        prevLyricWords = emptyArray()
                     }
                 }
 
@@ -1636,25 +1686,7 @@ class BeatWallService : WallpaperService() {
                 val vAlpha = (1f - kotlin.math.exp((-dtSec * 2.4f).toDouble()).toFloat()).coerceIn(0.02f, 0.35f)
                 vocalStageBlend += (targetVocalBlend - vocalStageBlend) * vAlpha
 
-                // Still-water concentric ripples (spaced 3.4–4.8s apart, zero spam)
-                for (r in 0 until 2) {
-                    if (waterRippleAge[r] >= 0f) {
-                        waterRippleAge[r] += dtSec / 5.4f
-                        if (waterRippleAge[r] >= 1f) waterRippleAge[r] = -1f
-                    }
-                }
-                if (activeState?.isPlaying == true && !isLowBattery) {
-                    waterRippleCooldown -= dtSec
-                    if (waterRippleCooldown <= 0f) {
-                        val slot = if (waterRippleAge[0] < 0f) 0 else if (waterRippleAge[1] < 0f) 1 else -1
-                        if (slot >= 0) {
-                            waterRippleAge[slot] = 0f
-                            waterRippleCooldown = if (calmSwell > 0.45f) 3.4f else 4.6f
-                        } else {
-                            waterRippleCooldown = 1.2f
-                        }
-                    }
-                }
+                // BeatWall v25.2 — Retired still-water ripple stepping removed for clean zero-overhead frame loop
 
                 val st = activeState
                 if (st != null && st.lyrics.isNotEmpty() && st.showLyrics && lyricYCenters.isNotEmpty()) {
@@ -1683,9 +1715,16 @@ class BeatWallService : WallpaperService() {
                 // - Calm Living Biomes idle: ~20 fps (50 ms) — cuts vector landscape CPU/GPU battery draw by ~40%
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
                 // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
+                val isNightCalm = (cachedHourOfDay >= 23 || cachedHourOfDay < 5)
                 val idleGapMs = when {
-                    activeState?.isPlaying == true -> if (deviceSense.isHot) 33L else 16L // Smooth 60 fps steady music (120 Hz on lyric scroll)
-                    deviceSense.isWarm -> 50L // Thermal Guard cools idle ambient wallpapers without lagging music
+                    activeState?.isPlaying == true -> when {
+                        deviceSense.isHot -> 33L                                  // 30 fps thermal protection
+                        cachedThermalThrottled || deviceSense.isWarm -> 22L       // 45 fps thermal governor
+                        isNightCalm && lyricsAlpha < 0.05f -> 22L                 // 45 fps serene late-night ambient
+                        else -> 16L                                               // Smooth 60 fps steady music (120 Hz on active lyric glide)
+                    }
+                    activeState != null && !activeState!!.isPlaying -> 33L        // 30 fps calm paused state
+                    deviceSense.isWarm || cachedThermalThrottled -> 50L
                     activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
                     else -> 41L
                 }
@@ -1880,20 +1919,7 @@ class BeatWallService : WallpaperService() {
                     val breathSec = if (isLongFormFocus) 22.0 else art.moodBreathPeriodSec
                     val breathAmp = if (isLongFormFocus) 0.009f else 0.0175f
                     drawBreathingBackdrop(canvas, art.blurredBackdrop, state.isPlaying && !isLowBattery, timeSec, masterAlpha, breathSec, breathAmp)
-                    // BeatWall v25.1 — Deep Velvet OLED Contrast Veil (eliminates milky grey/olive haze on pale or B&W covers!)
-                    val bgLum = (ColorUtils.calculateLuminance(art.primaryGlowColor) * 0.65 +
-                        ColorUtils.calculateLuminance(art.secondaryGlowColor) * 0.35).toFloat()
-                    Color.colorToHSV(art.primaryGlowColor, nbHslBuf)
-                    val pSat = nbHslBuf[1]
-                    Color.colorToHSV(art.secondaryGlowColor, nbHslBuf)
-                    val avgSat = pSat * 0.65f + nbHslBuf[1] * 0.35f
-                    val paleBoost = ((bgLum - 0.16f) / 0.45f).coerceIn(0f, 1f) * 0.36f
-                    val bwBoost = ((0.24f - avgSat) / 0.24f).coerceIn(0f, 1f) * 0.24f
-                    val veilFrac = (0.38f + maxOf(paleBoost, bwBoost)).coerceIn(0.38f, 0.78f)
-                    val scrimA = (veilFrac * masterAlpha).toInt().coerceIn(0, 212)
-                    if (scrimA > 2) {
-                        canvas.drawColor(Color.argb(scrimA, 5, 6, 13))
-                    }
+                    // BeatWall v25.2 — Velvet OLED Contrast Veil + Radial Cinema Vignette are pre-baked into art.blurredBackdrop (0 per-frame overdraw!)
                 } else if (auraConfig.mode == WallpaperMode.AURA) {
                     // Keep the live Luminous Aura seamlessly visible while incoming cover art loads (zero dark-blue flash!)
                     auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha)
@@ -1976,7 +2002,7 @@ class BeatWallService : WallpaperService() {
             if (!isLowBattery) {
                 drawLiquidLightMesh(canvas, timeSec, primary, secondary, displayAccent, masterAlpha, lyricsShowingNow)
             }
-            drawCinemaVignette(canvas, masterAlpha)
+            if (art == null) drawCinemaVignette(canvas, masterAlpha)
             // Smart Late-Night Softening (11 PM – 5 AM): gently dim OLED glow by ~25% in dark rooms
             val isLateNight = cachedHourOfDay >= 23 || cachedHourOfDay < 5
             if (isLateNight) {
@@ -3112,7 +3138,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun saturateVelvet(color: Int, satBoost: Float = 1.28f, valScale: Float = 0.56f): Int {
-            val hsv = FloatArray(3)
+            val hsv = velvetHsvBuf
             Color.colorToHSV(color, hsv)
             if (hsv[1] < 0.14f) {
                 // Monochrome / B&W / pale grey cover -> rich Midnight Sapphire OLED velvet (zero muddy olive-grey)
@@ -3148,7 +3174,8 @@ class BeatWallService : WallpaperService() {
             val a3 = (masterAlpha * 0.32f).toInt().coerceIn(0, 255)
             val a4 = (masterAlpha * 0.20f).toInt().coerceIn(0, 255)
 
-            for (idx in 0 until 4) {
+            val orbCount = if (lyricsActive || cachedThermalThrottled) 3 else 4
+            for (idx in 0 until orbCount) {
                 val ox: Float
                 val oy: Float
                 val rad: Float
@@ -3330,7 +3357,8 @@ class BeatWallService : WallpaperService() {
             backdropCacheKey0 = assetFile
             return try {
                 applicationContext.assets.open("backdrops/$assetFile").use { stream ->
-                    val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                    // BeatWall v25.2 — RGB_565 cuts backdrop RAM & GPU texture bandwidth by 50% (opaque SCREEN-blended worlds!)
+                    val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
                     val bmp = BitmapFactory.decodeStream(stream, null, opts)
                     backdropCacheBmp0 = bmp
                     bmp
@@ -3617,7 +3645,7 @@ class BeatWallService : WallpaperService() {
             // BeatWall v25.0 — Sweeping 5-Strand Luminous Additive Silk Ribbon (exact poster aesthetic!)
             val spanW = width * 1.06f
             val startX = cx - spanW * 0.5f
-            val steps = 60
+            val steps = if (cachedThermalThrottled) 34 else 44
             val swell = calmSwell.coerceIn(0.18f, 1.0f)
             val dndMult = if (deviceSense.isZenDnd) 0.50 else 1.0
 
@@ -3644,6 +3672,7 @@ class BeatWallService : WallpaperService() {
             ribbonPaint.xfermode = screenXfermode
 
             for (strand in 0 until 5) {
+                if (cachedThermalThrottled && (strand == 1 || strand == 3)) continue
                 ribbonPath.reset()
                 val isHero = (strand == 2)
                 val strandOffset = (strand - 2f) * density * 5.4f
@@ -5031,18 +5060,24 @@ class BeatWallService : WallpaperService() {
                         val nextLineMs = state.lyrics[approxIdx].timeMs
                         (1f - ((posMs - nextLineMs).coerceAtLeast(0L) / 620f)).coerceIn(0f, 1f)
                     } else 0f
-                    val useActiveGlow = (i == approxIdx && !isLowBattery && lineAlpha > 40)
-                    if (useActiveGlow) {
-                        layout.paint.setShadowLayer(activeGlowRadius, 0f, 0f, lineGlowCol)
-                    } else {
-                        layout.paint.clearShadowLayer()
-                    }
+                    // BeatWall v25.2 — Fast GPU Stroke Halo (zero per-frame Skia Gaussian blur!) + Vibrant Two-Tone Chorus Ink
+                    layout.paint.clearShadowLayer()
+                    val useActiveGlow = (i == approxIdx && !isLowBattery && !cachedThermalThrottled && lineAlpha > 40)
+                    val strokeGlowCol = (lineGlowCol and 0x00FFFFFF) or (((lineAlpha * 0.34f).toInt().coerceIn(0, 96)) shl 24)
+                    val isVibrantInkLine = (i == approxIdx && (activeIsRefrain || composition == LyricComposition.CALLIGRAPHIC_POETRY))
+                    val inkEndRgb = if (isVibrantInkLine) {
+                        ColorUtils.blendARGB(vibrantColor, 0xFFFFD56B.toInt(), 0.52f) and 0x00FFFFFF
+                    } else lineSungRgb
+                    val chorusInkTint = inkEndRgb or (lineAlpha shl 24)
 
-                    // BeatWall v25.1 — DRIFTING_WORDS (Cascading angled individual words for the active poetic line)
-                    val rawLineText = state.lyrics[i].text.trim()
+                    val preSplitWords = if (isCurrentTrack) {
+                        if (i in lyricWords.indices) lyricWords[i] else emptyArray()
+                    } else {
+                        if (i in prevLyricWords.indices) prevLyricWords[i] else emptyArray()
+                    }
                     val wordsForDrift = if (composition == LyricComposition.DRIFTING_WORDS && i == approxIdx && lineAlpha > 20) {
-                        rawLineText.split(' ').filter { it.isNotEmpty() }
-                    } else emptyList()
+                        preSplitWords
+                    } else emptyArray()
 
                     if (wordsForDrift.size in 2..9) {
                         val wordCount = wordsForDrift.size
@@ -5079,7 +5114,7 @@ class BeatWallService : WallpaperService() {
                         val prevAlign = wordPaint.textAlign
                         val prevSize = wordPaint.textSize
                         wordPaint.textAlign = Paint.Align.LEFT
-                        val allWords = rawLineText.split(' ').filter { it.isNotEmpty() }
+                        val allWords = preSplitWords
                         if (allWords.size >= 2) {
                             val heroIdx = if (totalSweepFrac < 0.96f) {
                                 (totalSweepFrac * allWords.size).toInt().coerceIn(0, allWords.lastIndex)
@@ -5113,11 +5148,17 @@ class BeatWallService : WallpaperService() {
                                     val isSung = (k.toFloat() / allWords.size) <= totalSweepFrac + 0.04f
                                     wordPaint.textSize = (if (isHero) prevSize * 1.18f else prevSize) * rowFit
                                     if (isHero) {
+                                        if (useActiveGlow) {
+                                            wordPaint.style = Paint.Style.STROKE
+                                            wordPaint.strokeWidth = density * 4.2f
+                                            wordPaint.strokeJoin = Paint.Join.ROUND
+                                            wordPaint.color = goldGlowCol
+                                            canvas.drawText(allWords[k], curX, rowY, wordPaint)
+                                            wordPaint.style = Paint.Style.FILL
+                                        }
                                         wordPaint.color = goldHeroColor
-                                        if (!isLowBattery) wordPaint.setShadowLayer(activeGlowRadius * 1.25f, 0f, 0f, goldGlowCol)
                                     } else {
                                         wordPaint.color = if (isSung) sungTint else unsungTint
-                                        if (useActiveGlow) wordPaint.setShadowLayer(activeGlowRadius * 0.85f, 0f, 0f, lineGlowCol)
                                     }
                                     canvas.drawText(allWords[k], curX, rowY, wordPaint)
                                     curX += wordPaint.measureText(allWords[k]) + spaceW * 1.15f * rowFit
@@ -5140,10 +5181,28 @@ class BeatWallService : WallpaperService() {
                         layout.paint.color = unsungTint
                         layout.draw(canvas)
                     } else if (totalSweepFrac >= 0.995f) {
-                        layout.paint.shader = null
+                        if (useActiveGlow) {
+                            layout.paint.shader = null
+                            layout.paint.style = Paint.Style.STROKE
+                            layout.paint.strokeWidth = density * 3.8f
+                            layout.paint.strokeJoin = Paint.Join.ROUND
+                            layout.paint.color = strokeGlowCol
+                            layout.draw(canvas)
+                        }
                         layout.paint.style = Paint.Style.FILL
-                        layout.paint.color = sungTint
+                        if (isVibrantInkLine && layout.width > 10) {
+                            val inkSh = getCachedSweepShader(sungTint, chorusInkTint)
+                            shaderMatrix.reset()
+                            shaderMatrix.setScale((layout.width * 0.72f).coerceAtLeast(120f), 1f)
+                            shaderMatrix.postTranslate(layout.width * 0.50f, 0f)
+                            inkSh.setLocalMatrix(shaderMatrix)
+                            layout.paint.shader = inkSh
+                        } else {
+                            layout.paint.shader = null
+                            layout.paint.color = sungTint
+                        }
                         layout.draw(canvas)
+                        layout.paint.shader = null
                     } else {
                         val lineCount = layout.lineCount.coerceAtLeast(1)
                         var totalW = 0f
@@ -5154,6 +5213,14 @@ class BeatWallService : WallpaperService() {
                         val sungTargetW = totalW * totalSweepFrac
                         val baseSweepShader = getCachedSweepShader(sungTint, unsungTint)
 
+                        if (useActiveGlow) {
+                            layout.paint.shader = null
+                            layout.paint.style = Paint.Style.STROKE
+                            layout.paint.strokeWidth = density * 3.6f
+                            layout.paint.strokeJoin = Paint.Join.ROUND
+                            layout.paint.color = strokeGlowCol
+                            layout.draw(canvas)
+                        }
                         layout.paint.style = Paint.Style.FILL
                         for (l in 0 until lineCount) {
                             val lw = layout.getLineWidth(l).coerceAtLeast(1f)
