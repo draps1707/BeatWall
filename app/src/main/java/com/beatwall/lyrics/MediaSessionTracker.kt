@@ -889,6 +889,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private var lastObservedPlayArtist = ""
     private var lastObservedPlayPosMs = 0L
     private var lastObservedPlayDurMs = 0L
+    private var lastObservedTrackStartElapsedMs = 0L
 
     private fun notifyListeners(state: ActiveTrackState?) {
         val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
@@ -904,16 +905,27 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             } catch (_: Throwable) {
             }
         }
-        // BeatWall v26.0: Silent Auto-Learning Taste DNA (75%+ Full-Listen Boost + <15s Fast-Skip Cooldown)
+        // BeatWall v26.2: Silent Auto-Learning Taste DNA (75%+ Full-Listen Boost + Accurate <15s Fast-Skip Cooldown)
         if (state != null && state.isPlaying && !state.isNotebookLm) {
+            val nowElapsed = SystemClock.elapsedRealtime()
             val prevKey = lastObservedPlayKey
             val prevArtist = lastObservedPlayArtist
-            if (prevKey.isNotBlank() && prevKey != state.trackKey &&
-                prevArtist.isNotBlank() && lastObservedPlayDurMs >= 45_000L &&
-                lastObservedPlayPosMs in 2_500L..15_000L &&
-                prevKey != fullListenRecordedTrackKey
-            ) {
-                com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
+            if (prevKey.isNotBlank() && prevKey != state.trackKey) {
+                val realElapsedMs = if (lastObservedTrackStartElapsedMs > 0L) {
+                    (nowElapsed - lastObservedTrackStartElapsedMs).coerceAtLeast(0L)
+                } else {
+                    lastObservedPlayPosMs
+                }
+                val effectiveListenMs = maxOf(lastObservedPlayPosMs, realElapsedMs)
+                if (prevArtist.isNotBlank() && lastObservedPlayDurMs >= 45_000L &&
+                    effectiveListenMs in 2_500L..15_000L &&
+                    prevKey != fullListenRecordedTrackKey
+                ) {
+                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
+                }
+                lastObservedTrackStartElapsedMs = nowElapsed
+            } else if (lastObservedTrackStartElapsedMs == 0L) {
+                lastObservedTrackStartElapsedMs = nowElapsed
             }
             lastObservedPlayKey = state.trackKey
             lastObservedPlayArtist = state.artist

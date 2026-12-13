@@ -95,7 +95,7 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val mainHandler = Handler(Looper.getMainLooper())
 
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        SpotifyMoodEngine.appIoScope.launch {
             try {
                 // Wait 1.8s for Android Auto / Galaxy Buds audio route to settle
                 delay(1800L)

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
  */
 class MoodLaunchActivity : Activity() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope get() = SpotifyMoodEngine.appIoScope
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

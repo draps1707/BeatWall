@@ -62,6 +62,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat() {
         serviceScope.cancel()
         mediaSession.isActive = false
         mediaSession.release()
+        for (bmp in iconCache.values) {
+            try { if (!bmp.isRecycled) bmp.recycle() } catch (_: Throwable) {}
+        }
+        iconCache.clear()
         super.onDestroy()
     }
 

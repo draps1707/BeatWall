@@ -148,7 +148,7 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun updateTiltSensor() {
-            val senseActive = smartSenseEnabled && visible && powerManager.isInteractive && !isLowBattery
+            val senseActive = smartSenseEnabled && visible && powerManager.isInteractive && !isLowBattery && !deviceSense.isHot && !cachedThermalThrottled
             deviceSense.setSensorsActive(senseActive)
             val sm = sensorManager ?: return
             // Ultra-cool 3D Floating-Glass Tilt: SENSOR_DELAY_NORMAL only while visible, awake, not low-battery, not Zen DND
@@ -1031,12 +1031,9 @@ class BeatWallService : WallpaperService() {
                             activeLyricPaint = tmpPaint
                             prevState = activeState
                             prevLyricComposition = currentLyricComposition
-                            prevLyricComposition = currentLyricComposition
-                    prevCenteredLayouts = centeredLayouts
+                            prevCenteredLayouts = centeredLayouts
                             prevLyricYCenters = lyricYCenters
                             prevLyricMaxLineW = lyricMaxLineW
-                    prevLyricIsRefrain = lyricIsRefrain
-                            prevLyricWords = lyricWords
                             prevLyricIsRefrain = lyricIsRefrain
                             prevLyricWords = lyricWords
                             prevAvgLineStep = avgLineStep
@@ -1630,7 +1627,7 @@ class BeatWallService : WallpaperService() {
 
                 // Step Luminous Aura fluid shader when idle or crossfading to/from idle
                 if (auraConfig.mode == WallpaperMode.AURA && (activeState == null || prevState == null || activeState?.processedArt == null)) {
-                    val isLockNow = keyguardManager.isKeyguardLocked
+                    val isLockNow = cachedKeyguardLocked
                     auraEngine.step(dtSec, auraConfig, targetPageOffset, rawTiltX, rawTiltY, smoothZoom, cachedWeather, getSkySnapshot(isLockNow), isLockNow)
                 }
 
@@ -1652,7 +1649,7 @@ class BeatWallService : WallpaperService() {
                 if (abs(pauseMeltAlpha - targetPauseMelt) < 0.005f) pauseMeltAlpha = targetPauseMelt
 
                 val musicPlayingNow = stNow != null && stNow.isPlaying && !isLowBattery
-                val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow
+                val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow && !deviceSense.isHot && !cachedThermalThrottled
                 if (wantReactor != lastReactorWanted || wantReactor) {
                     lastReactorWanted = wantReactor
                     beatReactor.setActive(wantReactor)
@@ -1662,7 +1659,7 @@ class BeatWallService : WallpaperService() {
                 stepRisingGoldenNotes(dtSec, musicPlayingNow)
                 val isFocusNow = stNow != null && stNow.lyrics.isEmpty() &&
                     stNow.durationMs >= 20L * 60L * 1000L &&
-                    (stNow.packageName == "com.google.android.youtube" || stNow.packageName == "com.android.chrome")
+                    stNow.packageName == "com.android.chrome"
                 val targetMusicOmega = if (stNow != null && stNow.isPlaying && !isLowBattery) {
                     if (isFocusNow) 0.35 else (0.85 * lyricPaceScale * (1.0 - 0.25 * gapRelaxFactor))
                 } else 0.0
@@ -1742,33 +1739,30 @@ class BeatWallService : WallpaperService() {
                     else -> 41L
                 }
                 val isMusicPlaying = (activeState?.isPlaying == true)
-                if (isMusicPlaying) {
-                    musicVsyncCounter++
-                    val vsyncDivisor = when {
-                        deviceSense.isHot -> 4               // Exact locked 30.0 Hz on 120 Hz LTPO (cool protection)
-                        cachedThermalThrottled -> 3          // Exact locked 40.0 Hz on 120 Hz LTPO (zero judder)
-                        highRate -> 1                        // Native 120 Hz lyric glide only when phone is cool
-                        else -> 2                            // Exact locked 60.0 Hz on 120 Hz LTPO (cool & silky)
-                    }
-                    if (musicVsyncCounter % vsyncDivisor == 0) {
-                        lastDrawNanos = frameTimeNanos
-                        drawFrame(frameTimeNanos)
-                    }
-                } else {
-                    val minFrameGapNanos = idleGapMs * 1_000_000L
-                    if (highRate || (frameTimeNanos - lastDrawNanos) >= minFrameGapNanos) {
-                        lastDrawNanos = frameTimeNanos
-                        drawFrame(frameTimeNanos)
-                    }
+                val minFrameGapNanos = idleGapMs * 1_000_000L
+                if (highRate || (frameTimeNanos - lastDrawNanos) >= (minFrameGapNanos - 2_000_000L)) {
+                    lastDrawNanos = frameTimeNanos
+                    drawFrame(frameTimeNanos)
                 }
 
                 if (needsAnimation()) {
                     frameScheduled = true
-                    if (highRate || isMusicPlaying) {
+                    if (highRate) {
+                        // Native 120 Hz Choreographer strictly during lyric scroll glide, crossfade, or unlock
                         choreographer.postFrameCallback(this)
                     } else {
+                        // BeatWall v26.2 True Cool-Run: sleep render thread between paced frames (60/40/30 Hz) instead of 120 Hz wakeups
+                        val delayMs = if (isMusicPlaying) {
+                            when {
+                                deviceSense.isHot -> 32L
+                                cachedThermalThrottled || deviceSense.isWarm -> 23L
+                                else -> 15L
+                            }
+                        } else {
+                            idleGapMs
+                        }
                         lowRateCallbackPending = true
-                        renderHandler.postDelayed(lowRateFrameRunnable, idleGapMs)
+                        renderHandler.postDelayed(lowRateFrameRunnable, delayMs)
                     }
                 }
             } catch (_: Throwable) {
@@ -1784,7 +1778,7 @@ class BeatWallService : WallpaperService() {
             } ?: return
 
             try {
-                val isLock = keyguardManager.isKeyguardLocked
+                val isLock = cachedKeyguardLocked
                 canvas.drawColor(0xFF05060A.toInt())
 
                 if (isCrossfading && crossfadeProgress < 1f) {

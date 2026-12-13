@@ -214,6 +214,8 @@ class PhotoAmbientWeatherEngine {
     private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val particlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var cachedFlashH = 0
+    private var cachedFlashShader: LinearGradient? = null
     private val nightVignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastVigW = 0
     private var lastVigH = 0
@@ -788,12 +790,17 @@ class PhotoAmbientWeatherEngine {
         val pulse = if (strength > 0.55f) strength else strength * (0.4f + 0.6f * abs(sin(simTime * 28f)))
         val a = (pulse * 125f).toInt().coerceIn(0, 145)
         if (a <= 2) return
-        flashPaint.shader = LinearGradient(
-            0f, 0f, 0f, height * 0.48f,
-            Color.argb(a, 224, 236, 255),
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP
-        )
+        if (cachedFlashShader == null || cachedFlashH != height) {
+            cachedFlashH = height
+            cachedFlashShader = LinearGradient(
+                0f, 0f, 0f, height * 0.48f,
+                Color.rgb(224, 236, 255),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        flashPaint.shader = cachedFlashShader
+        flashPaint.alpha = a
         canvas.drawRect(0f, 0f, width.toFloat(), height * 0.48f, flashPaint)
         flashPaint.shader = null
     }

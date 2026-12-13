@@ -54,7 +54,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
                 refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
 
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.triggerMood(appCtx, preset)
                         mainHandler.post {
@@ -68,7 +68,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             ACTION_LOVE_TRACK -> {
                 val pending = goAsync()
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.loveCurrentTrack(appCtx)
                         mainHandler.post {
@@ -83,7 +83,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             ACTION_MORE_LIKE_THIS -> {
                 val pending = goAsync()
                 refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞...")
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
                         mainHandler.post {
@@ -104,7 +104,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     val pending = goAsync()
                     SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
                     refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    SpotifyMoodEngine.appIoScope.launch {
                         try {
                             val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
                             mainHandler.post {

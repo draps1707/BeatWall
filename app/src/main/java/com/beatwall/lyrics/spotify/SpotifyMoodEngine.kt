@@ -8,11 +8,14 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.util.LruCache
 import android.provider.MediaStore
 import com.beatwall.lyrics.MediaListenerService
 import com.beatwall.lyrics.MediaSessionTracker
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -57,12 +60,15 @@ object SpotifyMoodEngine {
     private const val PKG_SPOTIFY = "com.spotify.music"
     private const val PKG_YT_MUSIC = "com.google.android.apps.youtube.music"
 
-    /** Lightweight in-memory metadata boost for v21.5 word-by-word lyrics lookup. */
-    private val metaCache = ConcurrentHashMap<String, CachedTrackMeta>()
+    /** Shared application-lifetime IO scope for widgets, receivers, and trampoline activities (zero scope leaks). */
+    val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Bounded in-memory metadata cache (max 200 tracks) for word-by-word lyrics lookup. */
+    private val metaCache = LruCache<String, CachedTrackMeta>(200)
 
     fun lookupCachedTrackMeta(title: String): CachedTrackMeta? {
         if (title.isBlank()) return null
-        return metaCache[title.trim().lowercase(Locale.US)]
+        return metaCache.get(title.trim().lowercase(Locale.US))
     }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
@@ -224,7 +230,7 @@ object SpotifyMoodEngine {
 
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache[t.name.trim().lowercase(Locale.US)] = CachedTrackMeta(t.albumName, t.durationMs)
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
             }
         }
         val dnaLabel = "Search · $cleanQ"
@@ -383,7 +389,7 @@ object SpotifyMoodEngine {
 
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache[t.name.trim().lowercase(Locale.US)] = CachedTrackMeta(t.albumName, t.durationMs)
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
             }
         }
         val dnaLabel = "Radio · $shortTitle"
@@ -757,7 +763,7 @@ object SpotifyMoodEngine {
         // Cache exact album & duration metadata for BeatWall v21.5 word-by-word lyrics boost
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache[t.name.trim().lowercase(Locale.US)] = CachedTrackMeta(t.albumName, t.durationMs)
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
             }
         }
 
@@ -1002,6 +1008,7 @@ object SpotifyMoodEngine {
                 ) continue
 
                 val isPhone = type.equals("Smartphone", ignoreCase = true) ||
+                    type.equals("Automobile", ignoreCase = true) ||
                     name.contains("galaxy") || name.contains("samsung") || name.contains("s23")
                 if (isPhone) {
                     if (d.optBoolean("is_active", false)) activePhoneId = id
