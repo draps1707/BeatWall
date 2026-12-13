@@ -39,6 +39,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import com.beatwall.lyrics.spotify.MoodDialMatrix
+import com.beatwall.lyrics.spotify.MoodPreset
+import com.beatwall.lyrics.spotify.SpotifyPrefsStore
 import android.service.wallpaper.WallpaperService
 import android.text.Layout
 import android.text.StaticLayout
@@ -135,6 +140,17 @@ class BeatWallService : WallpaperService() {
         private val senseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
+        private val edgeHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+        private val romanSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        private var lastBeatHapticMs: Long = 0L
+        @Volatile private var cachedRomanSrc: String = ""
+        @Volatile private var cachedRomanOut: String = ""
+        private var lastSoundscapeSyncMs: Long = 0L
 
         private val tiltListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -1526,6 +1542,7 @@ class BeatWallService : WallpaperService() {
             if (lastReactorWanted) {
                 lastReactorWanted = false
                 beatReactor.setActive(false)
+                AmbientSoundscapeEngine.stop()
             }
             frameScheduled = false
             lowRateCallbackPending = false
@@ -1655,6 +1672,32 @@ class BeatWallService : WallpaperService() {
                     beatReactor.setActive(wantReactor)
                 }
                 beatReactor.step(dtSec, musicPlayingNow)
+                // BeatWall v26.6: Optional Beat-Aware Micro-Haptics (S23 Ultra linear motor pulse on strong kick)
+                if (auraConfig.beatHaptics && musicPlayingNow && visible && !cachedKeyguardLocked &&
+                    !deviceSense.isZenDnd && !deviceSense.isHot && beatReactor.beatHit * beatReactor.liveMix > 0.78f
+                ) {
+                    val nowHMs = SystemClock.elapsedRealtime()
+                    if (nowHMs - lastBeatHapticMs >= 280L) {
+                        lastBeatHapticMs = nowHMs
+                        try {
+                            val vib = getSystemService(Vibrator::class.java)
+                            if (vib != null && vib.hasVibrator()) {
+                                vib.vibrate(VibrationEffect.createOneShot(10L, 28))
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                }
+                // BeatWall v26.6: Buds-only Ambient Soundscape sync (throttled to every 1.2s)
+                val nowSsMs = SystemClock.elapsedRealtime()
+                if (nowSsMs - lastSoundscapeSyncMs >= 1_200L) {
+                    lastSoundscapeSyncMs = nowSsMs
+                    AmbientSoundscapeEngine.syncState(
+                        applicationContext,
+                        enabled = auraConfig.ambientSoundscape && !deviceSense.isZenDnd,
+                        visible = visible && cachedInteractive,
+                        musicPlaying = stNow != null && stNow.isPlaying
+                    )
+                }
                 stepLiveNotation(dtSec, musicPlayingNow)
                 stepRisingGoldenNotes(dtSec, musicPlayingNow)
                 val isFocusNow = stNow != null && stNow.lyrics.isEmpty() &&
@@ -1849,6 +1892,23 @@ class BeatWallService : WallpaperService() {
                 senseRingPaint.strokeWidth = density * (3.2f * unlockAmt + 0.8f)
                 canvas.drawCircle(fx, fy, r, senseRingPaint)
             }
+
+            // 3. BeatWall v26.6: Beat-Locked Edge Halo (music-only razor-thin OLED rim)
+            val stEdge = activeState
+            if (auraConfig.edgeHaloEnabled && stEdge != null && stEdge.isPlaying &&
+                !deviceSense.isHot && !isLowBattery && beatReactor.liveMix > 0.05f
+            ) {
+                val pulse = (beatReactor.bass * 0.72f + beatReactor.beatHit * 0.45f) * beatReactor.liveMix
+                val haloAlpha = (pulse * 145f).toInt().coerceIn(0, 155)
+                if (haloAlpha > 6) {
+                    val accent = stEdge.processedArt?.lyricAccentColor ?: 0xFF38BDF8.toInt()
+                    edgeHaloPaint.color = (accent and 0x00FFFFFF) or (haloAlpha shl 24)
+                    edgeHaloPaint.strokeWidth = density * (2.0f + pulse * 2.8f)
+                    val pad = edgeHaloPaint.strokeWidth * 0.5f
+                    val corner = density * 34f
+                    canvas.drawRoundRect(pad, pad, width - pad, height - pad, corner, corner, edgeHaloPaint)
+                }
+            }
         }
 
         private fun drawState(
@@ -1874,7 +1934,12 @@ class BeatWallService : WallpaperService() {
                         prevDoy
                     } else {
                         val cal = Calendar.getInstance()
-                        landscapeEngine.shuffledLiveBiomeDay(cal.get(Calendar.YEAR), cal.get(Calendar.DAY_OF_YEAR))
+                        val baseDay = landscapeEngine.shuffledLiveBiomeDay(cal.get(Calendar.YEAR), cal.get(Calendar.DAY_OF_YEAR))
+                        if (auraConfig.genreMatchedWorld) {
+                            val activePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
+                            val prefBiome = MoodDialMatrix.preferredBiomeForMood(activePreset)
+                            if (prefBiome != null) prefBiome.ordinal + 1 else baseDay
+                        } else baseDay
                     }
                     val (_, effMin) = effectiveTimeMillisAndMinute()
                     cachedMin = effMin
@@ -1882,7 +1947,10 @@ class BeatWallService : WallpaperService() {
                     cachedWeather = WeatherClient.getCachedOrRefresh(applicationContext, cachedLoc.lat, cachedLoc.lon)
                 }
                 if (auraConfig.mode == WallpaperMode.AURA) {
-                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha, cachedWeather, sky, isLock)
+                    val liveBeatMid = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.mid * beatReactor.liveMix) else 0f
+                    val liveBeatBass = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.bass * beatReactor.liveMix) else 0f
+                    val liveBeatHit = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.beatHit * beatReactor.liveMix) else 0f
+                    auraEngine.draw(canvas, width, height, auraConfig, lockBlend, smoothZoom, masterAlpha, cachedWeather, sky, isLock, liveBeatMid, liveBeatBass, liveBeatHit)
                     return
                 }
                 val weatherState = cachedWeather
@@ -2177,7 +2245,11 @@ class BeatWallService : WallpaperService() {
                 val tiltFactor = if (smartSenseEnabled && !isLock && !isLowBattery && !deviceSense.isZenDnd) (1f - lb) else 0f
                 val tiltPxX = smoothTiltX * density * 3.0f * tiltFactor
                 val tiltPxY = smoothTiltY * density * 2.2f * tiltFactor
-                val centerY = height * (0.512f + (0.595f - 0.512f) * lb) + tiltPxY
+                val negSpaceTarget = if (auraConfig.smartNegativeSpaceLyrics && auraConfig.mode == WallpaperMode.AURA) {
+                    auraEngine.currentNegativeSpaceY.coerceIn(0.32f, 0.64f)
+                } else 0.512f
+                val homeAnchor = 0.512f + (negSpaceTarget - 0.512f) * 0.45f
+                val centerY = height * (homeAnchor + (0.595f - homeAnchor) * lb) + tiltPxY
                 val centerX = width * 0.06f + tiltPxX
 
                 drawWindowedKaraokeLyrics(
@@ -3515,6 +3587,7 @@ class BeatWallService : WallpaperService() {
             } finally {
                 orbPaint.shader = null
                 canvas.restore()
+
             }
         }
 
@@ -5607,6 +5680,36 @@ class BeatWallService : WallpaperService() {
                 }
 
                 canvas.restore()
+
+                // BeatWall v26.6: Optional Offline Devanagari / Odia Phonetic Romanization Subtitle
+                if (i == approxIdx && auraConfig.phoneticRomanization && lineAlpha > 28 && i in state.lyrics.indices) {
+                    val rawLine = state.lyrics[i].text.trim()
+                    if (Romanizer.containsIndicScript(rawLine)) {
+                        val roman = if (cachedRomanSrc == rawLine) cachedRomanOut else {
+                            val conv = Romanizer.toPhoneticLatin(rawLine)
+                            cachedRomanSrc = rawLine
+                            cachedRomanOut = conv
+                            conv
+                        }
+                        if (roman.isNotBlank()) {
+                            val subAlpha = (lineAlpha * 0.78f).toInt().coerceIn(0, 205)
+                            romanSubPaint.textSize = (layout.paint.textSize * 0.42f).coerceIn(density * 10.5f, density * 15.5f)
+                            val subText = ellipsize(roman, romanSubPaint, width * 0.86f)
+                            val halfScaledH = (layout.height * 0.5f) * scale
+                            val subY = yPos + (layout.height * 0.5f) + halfScaledH + romanSubPaint.textSize * 1.05f
+                            if (subY < clipBottom - density * 8f) {
+                                romanSubPaint.style = Paint.Style.STROKE
+                                romanSubPaint.strokeWidth = density * 2.6f
+                                romanSubPaint.strokeJoin = Paint.Join.ROUND
+                                romanSubPaint.color = Color.argb((subAlpha * 0.65f).toInt().coerceIn(0, 165), 6, 8, 14)
+                                canvas.drawText(subText, width * 0.50f, subY, romanSubPaint)
+                                romanSubPaint.style = Paint.Style.FILL
+                                romanSubPaint.color = (unsungRgb and 0x00FFFFFF) or (subAlpha shl 24)
+                                canvas.drawText(subText, width * 0.50f, subY, romanSubPaint)
+                            }
+                        }
+                    }
+                }
             }
         }
 

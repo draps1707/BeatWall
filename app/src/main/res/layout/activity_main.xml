@@ -942,6 +942,21 @@
                                 app:cornerRadius="14dp" />
                         </LinearLayout>
 
+                        <Button
+                            android:id="@+id/btnSensoryExtras"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Visual, Beat &amp; Lyrics FX"
+                            android:textAllCaps="false"
+                            android:textColor="#7DD3FC"
+                            android:textSize="11sp"
+                            app:backgroundTint="#2C2C2E"
+                            app:cornerRadius="14dp" />
+
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

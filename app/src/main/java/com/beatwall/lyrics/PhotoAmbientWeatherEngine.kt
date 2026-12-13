@@ -353,7 +353,7 @@ class PhotoAmbientWeatherEngine {
         }
     }
 
-    fun step(dtSec: Float, mode: AmbientAtmosphere?, weather: WeatherState, sky: SkySnapshot) {
+    fun step(dtSec: Float, mode: AmbientAtmosphere?, weather: WeatherState, sky: SkySnapshot, beatBass: Float = 0f, beatMid: Float = 0f, beatHit: Float = 0f) {
         if (mode == null) return
         val dt = dtSec.coerceIn(0.001f, 0.06f)
         simTime += dt
@@ -364,10 +364,11 @@ class PhotoAmbientWeatherEngine {
 
         when (mode) {
             AmbientAtmosphere.DRIZZLE, AmbientAtmosphere.HEAVY_RAIN, AmbientAtmosphere.STORM -> {
+                val bassBoost = 1f + beatBass.coerceIn(0f, 1f) * 0.45f
                 val speedMul = when (mode) {
-                    AmbientAtmosphere.DRIZZLE -> 0.72f
-                    AmbientAtmosphere.STORM -> 1.32f
-                    else -> 1.05f
+                    AmbientAtmosphere.DRIZZLE -> 0.72f * bassBoost
+                    AmbientAtmosphere.STORM -> 1.32f * bassBoost
+                    else -> 1.05f * bassBoost
                 }
                 for (i in 0 until RAIN_COUNT) {
                     rainY[i] += rainSpeed[i] * speedMul * dt
@@ -381,7 +382,7 @@ class PhotoAmbientWeatherEngine {
                 }
                 if (mode == AmbientAtmosphere.STORM) {
                     lightningTimer -= dt
-                    if (lightningTimer <= 0f) {
+                    if (lightningTimer <= 0f || (beatHit > 0.72f && lightningTimer < 2.2f && lightningFlash <= 0.05f)) {
                         lightningFlash = 1.0f
                         lightningTimer = 4.2f + Random.nextFloat() * 7.5f
                     }
@@ -455,7 +456,8 @@ class PhotoAmbientWeatherEngine {
         isDeepSpacePhoto: Boolean = false,
         isPreviewMode: Boolean = false,
         moonIllumination: Float = 0.5f,
-        moonAboveHorizon: Boolean = true
+        moonAboveHorizon: Boolean = true,
+        beatMid: Float = 0f
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
@@ -465,6 +467,7 @@ class PhotoAmbientWeatherEngine {
         val left = (width - dw) * 0.5f
         val top = (height - dh) * 0.5f
 
+        val liveIntensity = intensityScale * (1f + beatMid.coerceIn(0f, 1f) * 0.24f)
         val isRainMode = mode == AmbientAtmosphere.DRIZZLE ||
             mode == AmbientAtmosphere.HEAVY_RAIN ||
             mode == AmbientAtmosphere.STORM
@@ -472,7 +475,7 @@ class PhotoAmbientWeatherEngine {
         // PASS 1: Draw 4K Photo (through AGSL Refractive Glass-Droplet Shader when raining on API 33+!)
         if (isRainMode && rainGlassShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && alpha > 16) {
             val bmpShader = getOrBuildPhotoShader(bmp, scale, left, top)
-            val rainAmt = when (mode) {
+        val rainAmt = when (mode) {
                 AmbientAtmosphere.DRIZZLE -> 0.52f
                 AmbientAtmosphere.STORM -> 1.12f
                 else -> 0.88f
@@ -485,7 +488,7 @@ class PhotoAmbientWeatherEngine {
             rainGlassShader.setFloatUniform("resolution", width.toFloat(), height.toFloat())
             rainGlassShader.setFloatUniform("time", simTime)
             rainGlassShader.setFloatUniform("rainAmount", rainAmt)
-            rainGlassShader.setFloatUniform("intensity", intensityScale)
+            rainGlassShader.setFloatUniform("intensity", liveIntensity)
             rainGlassShader.setFloatUniform("tintColor", rT, gT, bT, 1f)
 
             agslPaint.shader = rainGlassShader
@@ -557,14 +560,14 @@ class PhotoAmbientWeatherEngine {
 
             // Misty Sunrise (7:00-8:30 AM winter fog mornings): cached lower-third gradient veil (avoids double AGSL pass!)
             if (mistySunriseBlend) {
-                drawCachedLowerMistVeil(canvas, width, height, intensityScale * alphaF * 0.55f)
+                drawCachedLowerMistVeil(canvas, width, height, liveIntensity * alphaF * 0.55f)
             }
 
             val brightSkyDamp = if ((mode == AmbientAtmosphere.MORNING_SUN || mode == AmbientAtmosphere.GOLDEN_HOUR) && skyLuma > 0.72f) 0.55f else 1.0f
             atmosphereShader.setFloatUniform("resolution", width.toFloat(), height.toFloat())
             atmosphereShader.setFloatUniform("time", simTime)
             atmosphereShader.setFloatUniform("mode", agslAtmoMode)
-            atmosphereShader.setFloatUniform("intensity", intensityScale * alphaF * brightSkyDamp)
+            atmosphereShader.setFloatUniform("intensity", liveIntensity * alphaF * brightSkyDamp)
             atmosphereShader.setFloatUniform("tintColor", rT, gT, bT, 1f)
             agslPaint.shader = atmosphereShader
             agslPaint.alpha = 255
@@ -575,51 +578,51 @@ class PhotoAmbientWeatherEngine {
         // PASS 2: Crisp Zero-Allocation Vector Particles & Real Moon-Phase Night Wash
         when (mode) {
             AmbientAtmosphere.DRIZZLE, AmbientAtmosphere.HEAVY_RAIN, AmbientAtmosphere.STORM -> {
-                drawRainStreaks(canvas, width, height, mode, intensityScale, alphaF, photoAccentColor, weather)
+                drawRainStreaks(canvas, width, height, mode, liveIntensity, alphaF, photoAccentColor, weather)
                 if (mode == AmbientAtmosphere.STORM && lightningFlash > 0.02f) {
-                    drawDistantLightning(canvas, width, height, lightningFlash * alphaF * intensityScale)
+                    drawDistantLightning(canvas, width, height, lightningFlash * alphaF * liveIntensity)
                 }
             }
-            AmbientAtmosphere.SNOW -> drawSnowflakes(canvas, width, height, intensityScale, alphaF, photoAccentColor)
+            AmbientAtmosphere.SNOW -> drawSnowflakes(canvas, width, height, liveIntensity, alphaF, photoAccentColor)
             AmbientAtmosphere.MORNING_SUN -> {
                 if (!suppressForDeepSpace) {
                     val damp = if (skyLuma > 0.72f) 0.65f else 1.0f
-                    drawSunlitMotes(canvas, width, height, intensityScale * damp, alphaF, photoAccentColor, 0xFFFFF4D6.toInt())
+                    drawSunlitMotes(canvas, width, height, liveIntensity * damp, alphaF, photoAccentColor, 0xFFFFF4D6.toInt())
                 }
             }
             AmbientAtmosphere.GOLDEN_HOUR -> {
                 if (!suppressForDeepSpace) {
                     val damp = if (skyLuma > 0.72f) 0.60f else 0.85f
-                    drawSunlitMotes(canvas, width, height, intensityScale * damp, alphaF, photoAccentColor, 0xFFFFD08A.toInt())
+                    drawSunlitMotes(canvas, width, height, liveIntensity * damp, alphaF, photoAccentColor, 0xFFFFD08A.toInt())
                 }
             }
             AmbientAtmosphere.CLEAR_AFTERNOON -> {
                 if (!suppressForDeepSpace) {
-                    drawSunlitMotes(canvas, width, height, intensityScale * 0.52f, alphaF, photoAccentColor, 0xFFFFFBF0.toInt())
+                    drawSunlitMotes(canvas, width, height, liveIntensity * 0.52f, alphaF, photoAccentColor, 0xFFFFFBF0.toInt())
                 }
             }
             AmbientAtmosphere.BLUE_HOUR -> {
                 // Early twilight stars (first 7 faint stars in upper sky when sky isn't bright)
                 if (skyLuma <= 0.42f && !isDeepSpacePhoto) {
-                    drawStarlight(canvas, width, height, intensityScale * 0.48f, alphaF, photoAccentColor, maxStars = 7, allowMeteor = false)
+                    drawStarlight(canvas, width, height, liveIntensity * 0.48f, alphaF, photoAccentColor, maxStars = 7, allowMeteor = false)
                 }
             }
             AmbientAtmosphere.CLEAR_NIGHT -> {
                 // Real Moon-Phase Moonlight Edge Wash (Full Moon casts cool silver-blue sheen; New Moon stays deep & crisp)
                 if (!isDeepSpacePhoto && moonAboveHorizon && moonIllumination > 0.35f) {
-                    drawMoonlightWash(canvas, width, height, moonIllumination, intensityScale, alphaF)
+                    drawMoonlightWash(canvas, width, height, moonIllumination, liveIntensity, alphaF)
                 }
                 // Smart Sky-Aware Star Guard: NEVER draw stars over bright daytime skies!
                 if (skyLuma <= 0.34f) {
                     val spaceScale = if (isDeepSpacePhoto) 0.45f else (1.08f - moonIllumination * 0.24f)
-                    drawStarlight(canvas, width, height, intensityScale * spaceScale, alphaF, photoAccentColor)
+                    drawStarlight(canvas, width, height, liveIntensity * spaceScale, alphaF, photoAccentColor)
                 }
             }
             AmbientAtmosphere.SPRING_PETALS -> {
-                if (!suppressForDeepSpace) drawFlora(canvas, width, height, true, intensityScale, alphaF, photoAccentColor)
+                if (!suppressForDeepSpace) drawFlora(canvas, width, height, true, liveIntensity, alphaF, photoAccentColor)
             }
             AmbientAtmosphere.AUTUMN_LEAVES -> {
-                if (!suppressForDeepSpace) drawFlora(canvas, width, height, false, intensityScale, alphaF, photoAccentColor)
+                if (!suppressForDeepSpace) drawFlora(canvas, width, height, false, liveIntensity, alphaF, photoAccentColor)
             }
             else -> Unit
         }

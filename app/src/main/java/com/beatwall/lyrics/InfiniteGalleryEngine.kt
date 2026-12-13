@@ -56,6 +56,53 @@ class InfiniteGalleryEngine private constructor(context: Context) {
     private val engineListeners = CopyOnWriteArrayList<EngineListener>()
 
     @Volatile private var currentMeta: PhotoVaultManager.PhotoMeta? = null
+    @Volatile var currentNegativeSpaceY: Float = 0.48f
+        private set
+
+    private fun updateNegativeSpaceY(bmp: Bitmap?) {
+        if (bmp == null || bmp.isRecycled) {
+            currentNegativeSpaceY = 0.48f
+            return
+        }
+        try {
+            val w = bmp.width.coerceAtLeast(1)
+            val h = bmp.height.coerceAtLeast(1)
+            val cols = 12
+            val bands = arrayOf(0.28f to 0.36f, 0.44f to 0.54f, 0.62f to 0.72f)
+            var bestBand = 0.48f
+            var bestScore = Float.MAX_VALUE
+            for ((yStartF, yEndF) in bands) {
+                val y0 = (h * yStartF).toInt().coerceIn(0, h - 1)
+                val y1 = (h * yEndF).toInt().coerceIn(y0 + 1, h)
+                var sum = 0f
+                var sumSq = 0f
+                var count = 0
+                for (c in 1 until cols) {
+                    val x = (w * c) / cols
+                    for (y in y0 until y1 step maxOf(1, (y1 - y0) / 6)) {
+                        val px = bmp.getPixel(x, y)
+                        val luma = (((px shr 16) and 0xFF) * 0.299f + ((px shr 8) and 0xFF) * 0.587f + (px and 0xFF) * 0.114f) / 255f
+                        sum += luma
+                        sumSq += luma * luma
+                        count++
+                    }
+                }
+                if (count > 0) {
+                    val mean = sum / count
+                    val variance = (sumSq / count - mean * mean).coerceAtLeast(0f)
+                    // Lower variance & darker background = cleaner negative space for glowing lyrics
+                    val score = variance * 3.5f + mean * 0.45f
+                    if (score < bestScore) {
+                        bestScore = score
+                        bestBand = (yStartF + yEndF) * 0.5f
+                    }
+                }
+            }
+            currentNegativeSpaceY = bestBand
+        } catch (_: Throwable) {
+            currentNegativeSpaceY = 0.48f
+        }
+    }
     @Volatile private var currentBitmap: Bitmap? = null
 
     @Volatile private var nextMeta: PhotoVaultManager.PhotoMeta? = null
@@ -156,6 +203,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 prevBitmap = null
                 currentBitmap = nBmp
                 currentMeta = nMeta
+                updateNegativeSpaceY(nBmp)
                 nextBitmap = null
                 nextMeta = null
                 isDissolving = false
@@ -187,6 +235,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 prevBitmap = currentBitmap
                 currentBitmap = nBmp
                 currentMeta = nMeta
+                updateNegativeSpaceY(nBmp)
                 nextBitmap = null
                 nextMeta = null
                 isDissolving = prevBitmap != null
@@ -208,6 +257,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                     prevBitmap = currentBitmap
                     currentBitmap = bmp
                     currentMeta = pick
+                    updateNegativeSpaceY(bmp)
                     isDissolving = prevBitmap != null
                     crossfadeProgress = if (isDissolving) 0f else 1f
                 }
@@ -234,6 +284,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                         synchronized(stateLock) {
                             currentBitmap = bmp
                             currentMeta = pick
+                    updateNegativeSpaceY(bmp)
                         }
                         vault.markSeen(pick.fileName)
                         vault.setCurrentFileName(pick.fileName)
@@ -386,7 +437,10 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         zoomAmount: Float,
         weather: WeatherState? = null,
         sky: SkySnapshot? = null,
-        isLock: Boolean = false
+        isLock: Boolean = false,
+        beatMid: Float = 0f,
+        beatBass: Float = 0f,
+        beatHit: Float = 0f
     ) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastStepMs < 6L) return // Prevent 2x step speed if both Lock & Home draw simultaneously
@@ -402,7 +456,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         }
         if (weather != null && sky != null) {
             val activeMode = weatherEngine.resolveAtmosphere(galleryConfig, weather, sky, isLock)
-            weatherEngine.step(dt, activeMode, weather, sky)
+            weatherEngine.step(dt, activeMode, weather, sky, beatBass, beatMid, beatHit)
         }
     }
 
@@ -454,14 +508,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
                 if (weather != null) {
-                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp)
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid)
                 } else {
                     drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
                 }
             }
         } else {
             if (weather != null) {
-                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp)
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid)
             } else {
                 drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
             }

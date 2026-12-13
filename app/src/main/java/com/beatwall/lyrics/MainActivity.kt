@@ -142,6 +142,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnBudsDefaultMood: Button
     private lateinit var btnSleepFadeConfig: Button
     private lateinit var btnManageDjBrain: Button
+    private lateinit var btnSensoryExtras: Button
     private val btPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -279,6 +280,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnBudsDefaultMood = findViewById(R.id.btnBudsDefaultMood)
         btnSleepFadeConfig = findViewById(R.id.btnSleepFadeConfig)
         btnManageDjBrain = findViewById(R.id.btnManageDjBrain)
+        btnSensoryExtras = findViewById(R.id.btnSensoryExtras)
 
         // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
         cleanupLegacyCosmicData()
@@ -718,6 +720,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnBudsDefaultMood.setOnClickListener { showDeviceDefaultMoodPicker(isCar = false) }
         btnSleepFadeConfig.setOnClickListener { showSleepFadePicker() }
         btnManageDjBrain.setOnClickListener { showDjBrainDialog() }
+        btnSensoryExtras.setOnClickListener { showSensoryExtrasDialog() }
         btnBtAutoPlayDevices.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
@@ -870,6 +873,50 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 updateSpotifyMoodDialUi()
             }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSensoryExtrasDialog() {
+        val cfg = AuraPreferences.load(this)
+        val labels = arrayOf(
+            "Beat-Reactive Weather & Lightning",
+            "Genre-Matched Living Biomes",
+            "Beat-Locked OLED Edge Halo",
+            "Smart Negative-Space Lyrics",
+            "Phonetic Devanagari / Odia Subtitles",
+            "Beat-Aware Micro-Haptics",
+            "Circadian Wind-Down Bridge (10 PM+)",
+            "Buds-Only Ambient Rain Soundscape"
+        )
+        val keys = arrayOf(
+            AuraPreferences.KEY_AURA_BEAT_WEATHER,
+            AuraPreferences.KEY_AURA_GENRE_WORLD,
+            AuraPreferences.KEY_AURA_EDGE_HALO,
+            AuraPreferences.KEY_AURA_NEG_SPACE_LYRICS,
+            AuraPreferences.KEY_AURA_PHONETIC_ROMAN,
+            AuraPreferences.KEY_AURA_BEAT_HAPTICS,
+            AuraPreferences.KEY_AURA_WINDDOWN,
+            AuraPreferences.KEY_AURA_SOUNDSCAPE
+        )
+        val checked = booleanArrayOf(
+            cfg.beatReactiveWeather,
+            cfg.genreMatchedWorld,
+            cfg.edgeHaloEnabled,
+            cfg.smartNegativeSpaceLyrics,
+            cfg.phoneticRomanization,
+            cfg.beatHaptics,
+            cfg.circadianWindDown,
+            cfg.ambientSoundscape
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Visual, Beat & Lyrics FX")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+                AuraPreferences.setBool(this, keys[which], isChecked)
+            }
+            .setPositiveButton("Done") { _, _ ->
+                Toast.makeText(this, "BeatWall FX preferences saved", Toast.LENGTH_SHORT).show()
+            }
             .show()
     }
 

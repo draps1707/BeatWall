@@ -5,7 +5,9 @@ import android.content.Context
 import com.beatwall.lyrics.ListeningPulseStore
 import com.beatwall.lyrics.LocationStore
 import com.beatwall.lyrics.SkyWeather
+import com.beatwall.lyrics.AuraPreferences
 import com.beatwall.lyrics.WeatherClient
+import com.beatwall.lyrics.WorldBiome
 import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Locale
@@ -240,6 +242,10 @@ object MoodDialMatrix {
         }
 
         if (isDnd && (mins >= 20 * 60 + 30 || mins < 6 * 60)) {
+            return CircadianWindow.SLEEP_SANCTUARY
+        }
+        // BeatWall v26.6: Circadian Wind-Down Bridge after 22:00 when enabled
+        if (AuraPreferences.load(context).circadianWindDown && mins >= 22 * 60) {
             return CircadianWindow.SLEEP_SANCTUARY
         }
 
@@ -616,5 +622,22 @@ object MoodDialMatrix {
             MoodPreset.SOOTHING -> Regex("""\b(lofi|ambient|sleep|calm|rain|piano|flute|instrumental|peaceful|meditation|relax|soothing|acoustic)\b""").containsMatchIn(hay)
             MoodPreset.ENERGETIC -> Regex("""\b(rock|anthem|workout|power|energy|narci|anirudh|imagine\s*dragons|linkin\s*park|green\s*day|eminem|skillet|mass|tandav|energetic)\b""").containsMatchIn(hay)
         }
+    }
+
+    /** BeatWall v26.6 — Genre-Matched Living Biome mapping. */
+    fun preferredBiomeForMood(preset: MoodPreset): WorldBiome? = when (preset) {
+        MoodPreset.SACRED -> WorldBiome.ODISHA_BANYAN_GHAT
+        MoodPreset.CLASSICAL -> WorldBiome.KYOTO_TORII
+        MoodPreset.SOOTHING -> WorldBiome.AURORA_FJORD
+        MoodPreset.UNPLUGGED -> WorldBiome.HIMALAYAN_MONASTERY
+        MoodPreset.DJ_EDM -> WorldBiome.VOLCANIC_CALDERA
+        MoodPreset.ENERGETIC -> WorldBiome.FIREWATCH_LOOKOUT
+        MoodPreset.SAMBALPURI -> WorldBiome.VALLEY_STAG
+        MoodPreset.ODIA -> WorldBiome.COASTAL_OCEAN
+        MoodPreset.SOUTH_FOLK -> WorldBiome.EMERALD_SAVANNA
+        MoodPreset.HINDI -> WorldBiome.CAPPADOCIA_BALLOONS
+        MoodPreset.ENGLISH -> WorldBiome.HIGHLAND_LOCH
+        MoodPreset.GOLD_2000S -> WorldBiome.SAND_DUNES
+        MoodPreset.AUTO_PILOT -> null
     }
 }
