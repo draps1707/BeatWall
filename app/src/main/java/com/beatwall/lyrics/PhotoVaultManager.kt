@@ -195,6 +195,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     // Round-Robin Source Deck so consecutive unlocks rotate across different sources
     private val recentSources = ArrayDeque<String>()
+    private val recentFileNames = ArrayDeque<String>()
 
     @Volatile
     private var currentFileName: String? = null
@@ -329,52 +330,53 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             }
             if (pool.isEmpty()) return null
 
-            // 4-Bucket Time-of-Day matching FIRST across entire valid vault (never fall back to daytime at night!)
+            // BeatWall v25.7 — Unseen-First + Smart Pool Widening (never trap in a 4–5 photo bucket!)
             val isSpace = { m: PhotoMeta -> m.source == "NASA" || m.source == "ESA Webb" }
-            val bucketMatched = when (bucket) {
-                "NIGHT" -> {
-                    val strictNight = pool.filter { it.timeBucket == "NIGHT" || it.isDark || it.skyLuma < 0.32f }
-                    if (strictNight.isNotEmpty()) strictNight
-                    else {
-                        val duskFallback = pool.filter { it.timeBucket == "EVENING" || it.skyLuma < 0.45f }
-                        if (duskFallback.isNotEmpty()) duskFallback else pool
-                    }
-                }
-                "MORNING" -> {
-                    val strictMorn = pool.filter { it.timeBucket == "MORNING" && !isSpace(it) }
-                    if (strictMorn.isNotEmpty()) strictMorn
-                    else {
-                        val dayFallback = pool.filter { it.timeBucket == "DAY" && !isSpace(it) }
-                        if (dayFallback.isNotEmpty()) dayFallback else pool
-                    }
-                }
-                "EVENING" -> {
-                    val strictEve = pool.filter { it.timeBucket == "EVENING" }
-                    if (strictEve.isNotEmpty()) strictEve
-                    else {
-                        val nightFallback = pool.filter { it.timeBucket == "NIGHT" }
-                        if (nightFallback.isNotEmpty()) nightFallback else pool
-                    }
-                }
+            val strictBucket = when (bucket) {
+                "NIGHT" -> pool.filter { it.timeBucket == "NIGHT" || it.isDark || it.skyLuma < 0.32f }
+                "MORNING" -> pool.filter { it.timeBucket == "MORNING" && !isSpace(it) }
+                "EVENING" -> pool.filter { it.timeBucket == "EVENING" }
+                else -> pool.filter { (it.timeBucket == "DAY" || it.timeBucket == "MORNING") && !isSpace(it) && !it.isDark }
+            }
+            val broadBucket = when (bucket) {
+                "NIGHT" -> pool.filter { it.timeBucket == "NIGHT" || it.timeBucket == "EVENING" || it.isDark || it.skyLuma < 0.48f }
+                "MORNING" -> pool.filter { (it.timeBucket == "MORNING" || it.timeBucket == "DAY" || it.timeBucket == "EVENING") && !isSpace(it) }
+                "EVENING" -> pool.filter { it.timeBucket == "EVENING" || it.timeBucket == "NIGHT" || it.timeBucket == "DAY" }
+                else -> pool.filter { it.timeBucket != "NIGHT" && !isSpace(it) }
+            }
+
+            val strictUnseen = strictBucket.filter { !it.seen }
+            val broadUnseen = broadBucket.filter { !it.seen }
+            val anyUnseen = pool.filter { !it.seen }
+
+            val stage1 = when {
+                strictUnseen.isNotEmpty() -> strictUnseen
+                broadUnseen.isNotEmpty() -> broadUnseen
+                anyUnseen.isNotEmpty() -> anyUnseen
+                strictBucket.size >= 12 -> strictBucket
+                broadBucket.size >= 12 -> broadBucket
+                else -> pool
+            }
+
+            // 24-Photo Rolling Anti-Repeat Deck: avoid repeating any of the last 24 shown photos!
+            val nonRecentStage1 = stage1.filter { it.fileName !in recentFileNames }
+            val stageAntiRepeat = when {
+                nonRecentStage1.isNotEmpty() -> nonRecentStage1
                 else -> {
-                    val strictDay = pool.filter { (it.timeBucket == "DAY" || it.timeBucket == "MORNING") && !isSpace(it) && !it.isDark }
-                    if (strictDay.isNotEmpty()) strictDay
+                    val nonRecentBroad = broadBucket.filter { it.fileName !in recentFileNames }
+                    if (nonRecentBroad.isNotEmpty()) nonRecentBroad
                     else {
-                        val nonNight = pool.filter { it.timeBucket != "NIGHT" && !isSpace(it) }
-                        if (nonNight.isNotEmpty()) nonNight else pool
+                        val nonRecentAll = pool.filter { it.fileName !in recentFileNames }
+                        if (nonRecentAll.isNotEmpty()) nonRecentAll else stage1
                     }
                 }
             }
 
-            // Prefer UNSEEN photos inside the matched time-of-day bucket first!
-            val unseenInBucket = bucketMatched.filter { !it.seen }
-            val stage1 = if (unseenInBucket.isNotEmpty()) unseenInBucket else bucketMatched
-
             val stage2 = if (cfg.nightDarkMode && isNightHour) {
-                val darks = stage1.filter { it.isDark || it.skyLuma < 0.34f }
-                if (darks.isNotEmpty()) darks else stage1
+                val darks = stageAntiRepeat.filter { it.isDark || it.skyLuma < 0.34f }
+                if (darks.isNotEmpty()) darks else stageAntiRepeat
             } else {
-                stage1
+                stageAntiRepeat
             }
 
             // Round-Robin Source Rotation: strongly prefer sources NOT shown in the last few unlocks!
@@ -390,6 +392,9 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             val chosen = stage3[Random.nextInt(stage3.size)]
             recentSources.addLast(chosen.source)
             while (recentSources.size > 4) recentSources.removeFirst()
+            recentFileNames.addLast(chosen.fileName)
+            val maxRecentFiles = minOf(24, (pool.size - 1).coerceAtLeast(1))
+            while (recentFileNames.size > maxRecentFiles) recentFileNames.removeFirst()
             return chosen
         }
     }
