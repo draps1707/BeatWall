@@ -470,7 +470,10 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         masterAlpha: Int,
         weather: WeatherState? = null,
         sky: SkySnapshot? = null,
-        isLock: Boolean = false
+        isLock: Boolean = false,
+        beatMid: Float = 0f,
+        beatBass: Float = 0f,
+        beatHit: Float = 0f
     ) {
         if (width <= 0 || height <= 0 || masterAlpha <= 2) return
 
