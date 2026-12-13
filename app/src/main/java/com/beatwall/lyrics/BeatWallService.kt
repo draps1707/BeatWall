@@ -2108,9 +2108,9 @@ class BeatWallService : WallpaperService() {
                     drawGlidingSwarasRow(canvas, cx, baseRibbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
                 }
                 // v25.8: Gently fade editorial caption after 8s so the dark-OLED world breathes pure
-                val trackPosMs = state.estimatedPositionMs()
+                val trackPosMs = state.currentPositionMs()
                 val captionTimeFade = if (trackPosMs > 8000L) {
-                    (1f - ((trackPosMs - 8000L) / 3000f)).coerceIn(0f, 1f)
+                    (1f - ((trackPosMs - 8000L).toFloat() / 3000f)).coerceIn(0f, 1f)
                 } else 1f
                 val captionAlpha = (noLyricAlpha * (1f - lb) * outroCalm * captionTimeFade).toInt().coerceIn(0, 225)
                 if (captionAlpha > 6) {
@@ -4805,10 +4805,10 @@ class BeatWallService : WallpaperService() {
                 } else {
                     // Soft tinted glass card with centered music-note emblem while cover art loads
                     orbPaint.shader = null
-                    val fallbackBmp = prevArt?.smallThumb?.takeIf { !it.isRecycled }
+                    val fallbackBmp = art.coverArt.takeIf { !it.isRecycled }
                     if (fallbackBmp != null) {
-                        headerArtPaint.alpha = (headerAlpha * 0.78f).toInt().coerceIn(0, 255)
-                        canvas.drawBitmap(fallbackBmp, null, miniArtRect, headerArtPaint)
+                        bmpPaint.alpha = (headerAlpha * 0.78f).toInt().coerceIn(0, 255)
+                        canvas.drawBitmap(fallbackBmp, null, miniArtRect, bmpPaint)
                     } else {
                         orbPaint.color = ColorUtils.blendARGB(0xFF0A0D16.toInt(), primary, 0.35f)
                         orbPaint.alpha = (headerAlpha * 0.85f).toInt().coerceIn(0, 255)

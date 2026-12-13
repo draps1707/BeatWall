@@ -384,7 +384,7 @@ object MoodDialMatrix {
         }
 
         // BeatWall v26.0 — Organic Graph-Hopping: weave up to 2 learned Taste-DNA artists for this mood
-        val learnedArtists = SpotifyPrefsStore.getTopArtistsForMood(context, preset.id, 3)
+        val learnedArtists = SpotifyPrefsStore.getTopArtistsForMood(context, preset.id)
         val pickedSeeds = ArrayList<String>(6)
         val baseShuffled = pool.distinct().shuffled(rng)
         if (learnedArtists.isNotEmpty() && preset != MoodPreset.AUTO_PILOT) {

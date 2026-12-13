@@ -210,7 +210,7 @@ object SpotifyMoodEngine {
                 if (t.primaryArtistId in usedArtists) continue
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = isSacredSearch, allowRemixes = false)) continue
-                if (isSacredSearch && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.artistSummary, t.albumName)) continue
+                if (isSacredSearch && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.primaryArtistName, t.albumName)) continue
                 chosen.add(t)
                 usedIds.add(t.id)
                 usedArtists.add(t.primaryArtistId)
@@ -219,7 +219,7 @@ object SpotifyMoodEngine {
         collect(enforceVault = true)
         if (chosen.size < 8) collect(enforceVault = false)
         if (chosen.isEmpty()) {
-            return@withContext MoodLaunchResult(false, "No matches found for "$cleanQ"")
+            return@withContext MoodLaunchResult(false, "No matches found for '$cleanQ'")
         }
 
         for (t in chosen) {
@@ -231,7 +231,7 @@ object SpotifyMoodEngine {
         val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, dnaLabel)
         if (playlistId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (replaced, repErr) = replacePlaylistItems(token, playlistId, chosen.map { it.uri })
-        if (!replaced) return@withContext MoodLaunchResult(false, "Could not queue "$cleanQ" ($repErr)")
+        if (!replaced) return@withContext MoodLaunchResult(false, "Could not queue '$cleanQ' ($repErr)")
         SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
@@ -645,7 +645,7 @@ object SpotifyMoodEngine {
             if (t.id in recentIds) return false
             if (enforceLocalVault && t.id in hardExclude) return false
             if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
-            if (preset == MoodPreset.SACRED && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.artistSummary, t.albumName)) return false
+            if (preset == MoodPreset.SACRED && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.primaryArtistName, t.albumName)) return false
             return true
         }
 
@@ -672,7 +672,7 @@ object SpotifyMoodEngine {
                 fg.id !in recentIds &&
                     fg.primaryArtistName.trim().lowercase(Locale.US) !in mutedArtists &&
                     MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes) &&
-                    MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.artistSummary, fg.albumName)
+                    MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.primaryArtistName, fg.albumName)
             }.shuffled().take(3)
             for (fg in matchedFavs) {
                 if (fg.id !in usedTrackIds && fg.primaryArtistId !in usedArtistIds) {
