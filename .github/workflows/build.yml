@@ -1,4 +1,4 @@
-name: Build BeatWall v26.0 APK
+name: Build BeatWall v26.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v26.0)
+      - name: Build Signed Release APK (v26.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v26.0.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v26.1.apk
 
-      - name: Upload BeatWall v26.0 Release APK Artifact
+      - name: Upload BeatWall v26.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v26.0-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v26.0.apk"
+          name: BeatWall-v26.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v26.1.apk"
 
-      - name: Publish GitHub Release v26.0
+      - name: Publish GitHub Release v26.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v26.0
-          name: BeatWall v26.0
-          body: "BeatWall v26.0 Self-Evolving DJ Engine & 4x3 MoodDial Edition — 12-button 4x3 widget (dedicated Odia, Sambalpuri, South & Folk, and 2000s Gold buttons), 3-tier Mixed-Bag Engine (40% Iconic Jewels / 35% Fresh Modern / 25% Unexplored Gems + Genre-Matched Favorites), Hook-First DJ sequencing, silent auto-learning Taste DNA (75%+ full-listen boost & <15s fast-skip cooldown), organic artist graph-hopping, and 🔍 Quick Mood Search with Recent Searches."
-          files: "**/app/build/outputs/apk/release/BeatWall-v26.0.apk"
+          tag_name: v26.1
+          name: BeatWall v26.1
+          body: "BeatWall v26.1 Android Auto Drive Edition — Native 2-tab Android Auto app (Drive tab with 4 zero-scroll tiles: Auto-Pilot, More Like This, Love Track, and Clock-Smart Now Pick; Moods tab with all 12 MoodDial presets) plus hands-free Gemini / Google Assistant voice mood launching."
+          files: "**/app/build/outputs/apk/release/BeatWall-v26.1.apk"
           fail_on_unmatched_files: false
