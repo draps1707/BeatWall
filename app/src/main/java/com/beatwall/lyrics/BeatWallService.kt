@@ -1314,8 +1314,8 @@ class BeatWallService : WallpaperService() {
             ) {
                 return when {
                     !indic && h < 34 -> LyricComposition.CALLIGRAPHIC_POETRY
-                    h < 58 -> LyricComposition.DRIFTING_WORDS
-                    h < 80 -> LyricComposition.CASCADING_STANZA
+                    !indic && h < 56 -> LyricComposition.DRIFTING_WORDS
+                    h < 78 -> LyricComposition.CASCADING_STANZA
                     else -> LyricComposition.EDITORIAL_MARGIN
                 }
             }
@@ -1343,7 +1343,7 @@ class BeatWallService : WallpaperService() {
                 h < 28 -> LyricComposition.DIAGONAL_FLOW
                 h < 44 -> LyricComposition.KINETIC_SPOTLIGHT
                 h < 60 -> LyricComposition.CALLIGRAPHIC_POETRY
-                h < 72 -> LyricComposition.DRIFTING_WORDS
+                h < 72 -> if (indic) LyricComposition.KINETIC_SPOTLIGHT else LyricComposition.DRIFTING_WORDS
                 h < 82 -> LyricComposition.EDITORIAL_MARGIN
                 h < 92 -> LyricComposition.CASCADING_STANZA
                 else -> if (isDuet) LyricComposition.DUET_DIALOGUE else LyricComposition.DIAGONAL_FLOW
@@ -2107,7 +2107,12 @@ class BeatWallService : WallpaperService() {
                 if (isIndian) {
                     drawGlidingSwarasRow(canvas, cx, baseRibbonCy - width * 0.085f, vibrant, brightTip, timeSec, noLyricAlpha)
                 }
-                val captionAlpha = (noLyricAlpha * (1f - lb) * outroCalm).toInt().coerceIn(0, 225)
+                // v25.8: Gently fade editorial caption after 8s so the dark-OLED world breathes pure
+                val trackPosMs = state.estimatedPositionMs()
+                val captionTimeFade = if (trackPosMs > 8000L) {
+                    (1f - ((trackPosMs - 8000L) / 3000f)).coerceIn(0f, 1f)
+                } else 1f
+                val captionAlpha = (noLyricAlpha * (1f - lb) * outroCalm * captionTimeFade).toInt().coerceIn(0, 225)
                 if (captionAlpha > 6) {
                     drawNoLyricEditorialCaption(canvas, cx, height * 0.345f, genreMood, activeWorldAsset, vibrant, brightTip, captionAlpha)
                 }
@@ -3540,9 +3545,9 @@ class BeatWallService : WallpaperService() {
                     "sacred_grove.webp" -> "Sacred Grove · Stillness"
                     "moonlit_water.webp" -> "Moonlit Water · Calm"
                     "lotus_resonance.webp" -> "Lotus · Tranquil Flow"
-                    "aurora_skies.webp" -> "Aurora · Ambient Horizon"
-                    "cosmic_drift.webp" -> "Cosmic Drift · Deep Space"
-                    "neon_electric_pulse.webp" -> "Electric Pulse · Energy"
+                    "aurora_skies.webp" -> "Ambient Horizon"
+                    "cosmic_drift.webp" -> "Deep Space · Drift"
+                    "neon_electric_pulse.webp" -> "Vibrant Pulse"
                     "seasonal_mood.webp" -> "Acoustic · Warm Echo"
                     else -> ""
                 }
@@ -3714,9 +3719,17 @@ class BeatWallService : WallpaperService() {
             // BeatWall v25.4 — Dynamically tint abstract silk/nebula worlds with live album-art color (zero clashing purple smoke!)
             val isAbstractWorld = (assetFile == "celestial_silk.webp" || assetFile == "neon_electric_pulse.webp" ||
                 assetFile == "aurora_skies.webp" || assetFile == "cosmic_drift.webp")
+            if (assetFile == "aurora_skies.webp") {
+                // v25.8: Deepen OLED night sky under aurora so warm album art never creates muddy olive-brown wash
+                orbPaint.shader = null
+                orbPaint.color = 0xFF050811.toInt()
+                orbPaint.alpha = (alpha * 0.42f).toInt().coerceIn(0, 112)
+                canvas.drawRect(0f, 0f, w, h, orbPaint)
+            }
             if (isAbstractWorld) {
                 // BeatWall v25.6 — Liquid Track-to-Track Color Morph (~600 ms stage-lighting crossfade)
-                val targetTint = ColorUtils.blendARGB(Color.WHITE, albumVibrant, 0.56f)
+                val tintStrength = if (assetFile == "aurora_skies.webp") 0.30f else 0.56f
+                val targetTint = ColorUtils.blendARGB(Color.WHITE, albumVibrant, tintStrength)
                 val tr = Color.red(targetTint).toFloat()
                 val tg = Color.green(targetTint).toFloat()
                 val tb = Color.blue(targetTint).toFloat()
@@ -4792,14 +4805,15 @@ class BeatWallService : WallpaperService() {
                 } else {
                     // Soft tinted glass card with centered music-note emblem while cover art loads
                     orbPaint.shader = null
-                    orbPaint.color = ColorUtils.blendARGB(0xFF0C1222.toInt(), primary, 0.42f)
-                    orbPaint.alpha = headerAlpha
-                    canvas.drawRect(miniArtRect, orbPaint)
-                    val noteCol = ColorUtils.blendARGB(accent, Color.WHITE, 0.55f)
-                    instNotePaint.textSize = thumbSize * 0.42f
-                    instNotePaint.color = noteCol
-                    instNotePaint.alpha = (headerAlpha * 0.78f).toInt().coerceIn(0, 255)
-                    canvas.drawText("♫", miniArtRect.centerX(), miniArtRect.centerY() + thumbSize * 0.14f, instNotePaint)
+                    val fallbackBmp = prevArt?.smallThumb?.takeIf { !it.isRecycled }
+                    if (fallbackBmp != null) {
+                        headerArtPaint.alpha = (headerAlpha * 0.78f).toInt().coerceIn(0, 255)
+                        canvas.drawBitmap(fallbackBmp, null, miniArtRect, headerArtPaint)
+                    } else {
+                        orbPaint.color = ColorUtils.blendARGB(0xFF0A0D16.toInt(), primary, 0.35f)
+                        orbPaint.alpha = (headerAlpha * 0.85f).toInt().coerceIn(0, 255)
+                        canvas.drawRect(miniArtRect, orbPaint)
+                    }
                 }
                 canvas.restore()
 
@@ -5397,30 +5411,50 @@ class BeatWallService : WallpaperService() {
                     } else emptyArray()
 
                     if (wordsForDrift.size in 2..9) {
+                        // BeatWall v25.8 — Compact Horizontal-Wave Drifting Words (1-2 balanced rows, zero line collisions!)
                         val wordCount = wordsForDrift.size
                         val wordPaint = layout.paint
                         wordPaint.shader = null
                         wordPaint.style = Paint.Style.FILL
                         val prevAlign = wordPaint.textAlign
                         wordPaint.textAlign = Paint.Align.CENTER
-                        val baseStepY = wordPaint.textSize * 1.18f
-                        val totalBlockH = (wordCount - 1) * baseStepY
-                        val startY = (layout.height * 0.5f) - (totalBlockH * 0.5f) + wordPaint.textSize * 0.35f
-                        val cxLocal = layout.width * 0.5f
-                        val driftAngles = floatArrayOf(-8.5f, 6.2f, -6.8f, 7.5f, -5.2f, 5.8f, -7.0f, 4.5f, 0f)
-                        val driftOffsetsX = floatArrayOf(-0.14f, 0.12f, -0.16f, 0.14f, -0.08f, -0.15f, 0.11f, -0.06f, 0.04f)
-                        for (wIdx in 0 until wordCount) {
-                            val wordFrac = (wIdx + 0.5f) / wordCount.toFloat()
-                            val isLit = totalSweepFrac >= wordFrac - 0.08f
-                            val wx = cxLocal + layout.width * driftOffsetsX[wIdx % driftOffsetsX.size]
-                            val wy = startY + wIdx * baseStepY
-                            val ang = driftAngles[wIdx % driftAngles.size] * (1f - lockBlend * 0.45f)
-                            wordPaint.color = if (isLit) sungTint else unsungTint
-                            canvas.save()
-                            canvas.translate(wx, wy)
-                            canvas.rotate(ang)
-                            canvas.drawText(wordsForDrift[wIdx], 0f, 0f, wordPaint)
-                            canvas.restore()
+                        val rowSplit = if (wordCount <= 4) wordCount else (wordCount + 1) / 2
+                        val numRows = if (wordCount <= 4) 1 else 2
+                        val rowGapY = wordPaint.textSize * 1.28f
+                        val blockMidY = layout.height * 0.5f + wordPaint.textSize * 0.32f
+                        val firstRowY = blockMidY - (if (numRows == 2) rowGapY * 0.5f else 0f)
+                        val spaceW = wordPaint.measureText("  ")
+                        val waveY = floatArrayOf(-0.14f, 0.14f, -0.11f, 0.12f, -0.13f, 0.11f, -0.10f, 0.13f, 0f)
+                        val waveAng = floatArrayOf(-3.2f, 2.8f, -2.5f, 3.0f, -2.6f, 2.4f, -2.8f, 2.2f, 0f)
+                        for (rowIdx in 0 until numRows) {
+                            val rStart = if (rowIdx == 0) 0 else rowSplit
+                            val rEnd = if (rowIdx == 0) rowSplit else wordCount
+                            var rowW = 0f
+                            for (k in rStart until rEnd) {
+                                rowW += wordPaint.measureText(wordsForDrift[k])
+                                if (k > rStart) rowW += spaceW
+                            }
+                            val maxRowW = layout.width * 0.94f
+                            val rowScale = if (rowW > maxRowW && rowW > 1f) (maxRowW / rowW) else 1f
+                            var curX = (layout.width - rowW * rowScale) * 0.5f
+                            val rowBaseY = firstRowY + rowIdx * rowGapY
+                            for (wIdx in rStart until rEnd) {
+                                val wTxt = wordsForDrift[wIdx]
+                                val wW = wordPaint.measureText(wTxt) * rowScale
+                                val wx = curX + wW * 0.5f
+                                val wy = rowBaseY + wordPaint.textSize * waveY[wIdx % waveY.size]
+                                val ang = waveAng[wIdx % waveAng.size] * (1f - lockBlend * 0.5f)
+                                val wordFrac = (wIdx + 0.5f) / wordCount.toFloat()
+                                val isLit = totalSweepFrac >= wordFrac - 0.08f
+                                wordPaint.color = if (isLit) sungTint else unsungTint
+                                canvas.save()
+                                canvas.translate(wx, wy)
+                                canvas.rotate(ang)
+                                if (rowScale < 0.99f) canvas.scale(rowScale, rowScale)
+                                canvas.drawText(wTxt, 0f, 0f, wordPaint)
+                                canvas.restore()
+                                curX += wW + spaceW * rowScale
+                            }
                         }
                         wordPaint.textAlign = prevAlign
                     } else if (composition == LyricComposition.KINETIC_SPOTLIGHT && i == approxIdx && lineAlpha > 20 && layout.lineCount <= 2) {

@@ -1,4 +1,4 @@
-name: Build BeatWall v25.7 APK
+name: Build BeatWall v26.0 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v25.7)
+      - name: Build Signed Release APK (v26.0)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v25.7.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v26.0.apk
 
-      - name: Upload BeatWall v25.7 Release APK Artifact
+      - name: Upload BeatWall v26.0 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v25.7-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v25.7.apk"
+          name: BeatWall-v26.0-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v26.0.apk"
 
-      - name: Publish GitHub Release v25.7
+      - name: Publish GitHub Release v26.0
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v25.7
-          name: BeatWall v25.7
-          body: "BeatWall v25.7 True Randomization & Cool-5G Edition — Fixes strict time-of-day bucket lock-in with unseen-first smart pool widening (12-photo minimum floor) and a 24-photo rolling anti-repeat deck, keeping Wi-Fi-only Photo Vault sync and Cool-Play thermal pacing intact."
-          files: "**/app/build/outputs/apk/release/BeatWall-v25.7.apk"
+          tag_name: v26.0
+          name: BeatWall v26.0
+          body: "BeatWall v26.0 Self-Evolving DJ Engine & 4x3 MoodDial Edition — 12-button 4x3 widget (dedicated Odia, Sambalpuri, South & Folk, and 2000s Gold buttons), 3-tier Mixed-Bag Engine (40% Iconic Jewels / 35% Fresh Modern / 25% Unexplored Gems + Genre-Matched Favorites), Hook-First DJ sequencing, silent auto-learning Taste DNA (75%+ full-listen boost & <15s fast-skip cooldown), organic artist graph-hopping, and 🔍 Quick Mood Search with Recent Searches."
+          files: "**/app/build/outputs/apk/release/BeatWall-v26.0.apk"
           fail_on_unmatched_files: false

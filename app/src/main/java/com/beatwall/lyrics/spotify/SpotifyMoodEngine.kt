@@ -134,6 +134,127 @@ object SpotifyMoodEngine {
      * BeatWall v23.3 — "More Like This Song" Instant Radio:
      * Seeds a fresh 24-track Spotify playlist or 50-track YT Music RDAMVM radio directly from the current song.
      */
+    /** BeatWall v25.9 — Instant Custom Mood / Keyword Search from the widget's 🔍 button (Spotify & YT Music). */
+    suspend fun triggerCustomSearch(context: Context, rawQuery: String): MoodLaunchResult = withContext(Dispatchers.IO) {
+        val cleanQ = rawQuery.trim()
+        if (cleanQ.isBlank()) return@withContext MoodLaunchResult(false, "Enter a keyword to search")
+        val queries = MoodDialMatrix.expandCustomSearchQueries(cleanQ)
+        val pref = SpotifyPrefsStore.getPlayerPref(context)
+        val useYtMusic = when (pref) {
+            MoodPlayerPref.YT_MUSIC -> true
+            MoodPlayerPref.SPOTIFY -> false
+            MoodPlayerPref.AUTO -> !SpotifyPrefsStore.isConnected(context) ||
+                SpotifyPrefsStore.getLastPlayerPackage(context) == PKG_YT_MUSIC
+        }
+
+        if (useYtMusic) {
+            val picked = queries.shuffled().firstOrNull() ?: cleanQ
+            SpotifyPrefsStore.setLastDnaLabel(context, "Search · $cleanQ")
+            val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage(PKG_YT_MUSIC)
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
+                putExtra(SearchManager.QUERY, picked)
+                putExtra(Intent.EXTRA_TEXT, picked)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val launched = try {
+                context.startActivity(playIntent)
+                true
+            } catch (_: Throwable) {
+                try {
+                    val enc = URLEncoder.encode(picked, "UTF-8")
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=$enc")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    true
+                } catch (_: Throwable) { false }
+            }
+            return@withContext if (launched) {
+                MoodLaunchResult(true, "YT Music: $cleanQ", "Search · $cleanQ", 1)
+            } else {
+                MoodLaunchResult(false, "YouTube Music app not found")
+            }
+        }
+
+        if (!SpotifyPrefsStore.isConnected(context)) {
+            return@withContext MoodLaunchResult(false, "Connect Spotify inside BeatWall first")
+        }
+        val token = SpotifyAuthManager.getValidAccessToken(context)
+            ?: return@withContext MoodLaunchResult(false, "Spotify session expired — reconnect in BeatWall")
+
+        val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
+        val mutedArtists = SpotifyPrefsStore.getMutedArtists(context)
+        val (recentIds, rawCandidates) = coroutineScope {
+            val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
+            val searchDefs = queries.mapIndexed { idx, q ->
+                async(Dispatchers.IO) {
+                    val off = if (idx == 0) 0 else Random.nextInt(5)
+                    val r = searchTracks(token, q, off)
+                    if (r.size < 3 && off > 0) r + searchTracks(token, q, 0) else r
+                }
+            }
+            Pair(recentDef.await(), searchDefs.awaitAll().flatten())
+        }
+
+        val lowQ = cleanQ.lowercase(Locale.US)
+        val isSacredSearch = lowQ in setOf("ganesh", "ganesha", "ganpati", "shiv", "shiva", "mahadev", "jagannath", "hanuman", "ram", "krishna", "devi", "durga", "mantra", "stotram", "bhajan", "sacred", "tarini")
+
+        val chosen = ArrayList<SpotifyTrackCandidate>(16)
+        val usedIds = HashSet<String>()
+        val usedArtists = HashSet<String>()
+        fun collect(enforceVault: Boolean) {
+            for (t in rawCandidates.shuffled()) {
+                if (chosen.size >= 16) break
+                if (t.id in usedIds || t.id in recentIds) continue
+                if (enforceVault && t.id in localVaultIds) continue
+                if (t.primaryArtistId in usedArtists) continue
+                if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
+                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = isSacredSearch, allowRemixes = false)) continue
+                if (isSacredSearch && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.artistSummary, t.albumName)) continue
+                chosen.add(t)
+                usedIds.add(t.id)
+                usedArtists.add(t.primaryArtistId)
+            }
+        }
+        collect(enforceVault = true)
+        if (chosen.size < 8) collect(enforceVault = false)
+        if (chosen.isEmpty()) {
+            return@withContext MoodLaunchResult(false, "No matches found for "$cleanQ"")
+        }
+
+        for (t in chosen) {
+            if (t.name.isNotBlank()) {
+                metaCache[t.name.trim().lowercase(Locale.US)] = CachedTrackMeta(t.albumName, t.durationMs)
+            }
+        }
+        val dnaLabel = "Search · $cleanQ"
+        val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, dnaLabel)
+        if (playlistId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
+        val (replaced, repErr) = replacePlaylistItems(token, playlistId, chosen.map { it.uri })
+        if (!replaced) return@withContext MoodLaunchResult(false, "Could not queue "$cleanQ" ($repErr)")
+        SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
+        SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
+
+        val contextUri = "spotify:playlist:$playlistId"
+        var started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+        if (!started) {
+            val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
+            if (spCtrl != null) {
+                try {
+                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
+                    delay(1100L)
+                    started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+                } catch (_: Throwable) {}
+            }
+        }
+        if (!started) {
+            if (!launchSpotifyAutoPlayIntent(context)) launchSpotifyPlaylist(context, playlistId)
+            delay(1500L)
+            if (tryStartPlaybackWithDeviceDiscovery(token, contextUri)) returnToHomeScreen(context)
+        }
+        return@withContext MoodLaunchResult(true, "🔍 $cleanQ · ${chosen.size} fresh tracks", dnaLabel, chosen.size)
+    }
+
     suspend fun triggerMoreLikeThis(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
         val cur = MediaSessionTracker.getInstance(context).getCurrentState()
         val title = cur?.title?.trim().orEmpty().ifBlank {
@@ -512,53 +633,117 @@ object SpotifyMoodEngine {
             hardExclude.addAll(likedIds)
         }
 
-        // Step 2: Strict Anti-Repetition + Popularity Sweet-Spot + Max 1 Track Per Artist + Zero-Junk
-        val chosen = ArrayList<SpotifyTrackCandidate>(targetCount)
+        // Step 2: BeatWall v26.0 — 3-Tier Mixed-Bag Engine (40% Iconic Jewels / 35% Fresh Modern / 25% Unexplored Gems)
+        // + Genre-Matched Favorites + Zero-Junk + Max 1 Track Per Artist
         val usedTrackIds = HashSet<String>()
         val usedArtistIds = HashSet<String>()
 
-        val minPop = plan.queries.firstOrNull()?.minPop ?: 15
-        val maxPop = plan.queries.firstOrNull()?.maxPop ?: 68
+        fun isEligible(t: SpotifyTrackCandidate, enforceLocalVault: Boolean): Boolean {
+            if (t.id in usedTrackIds) return false
+            if (t.primaryArtistId in usedArtistIds) return false
+            if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) return false
+            if (t.id in recentIds) return false
+            if (enforceLocalVault && t.id in hardExclude) return false
+            if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
+            if (preset == MoodPreset.SACRED && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.artistSummary, t.albumName)) return false
+            return true
+        }
 
-        fun tryAdd(list: List<SpotifyTrackCandidate>, enforcePop: Boolean, enforceLocalVault: Boolean) {
-            // Subtle Taste Love Boost: loved & full-listened artists rise gently while keeping full randomness
-            val weighted = list.sortedByDescending { cand: SpotifyTrackCandidate ->
+        fun rankCandidates(list: List<SpotifyTrackCandidate>): List<SpotifyTrackCandidate> {
+            return list.sortedByDescending { cand: SpotifyTrackCandidate ->
                 val aKey = cand.primaryArtistName.trim().lowercase(Locale.US)
                 val loveWeight: Int = lovedArtists[aKey] ?: 0
-                Random.nextFloat() + (loveWeight.toFloat() * 0.14f)
-            }
-            for (t in weighted) {
-                if (chosen.size >= targetCount) break
-                if (t.id in usedTrackIds) continue
-                if (t.primaryArtistId in usedArtistIds) continue
-                if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
-                if (t.id in recentIds) continue
-                if (enforceLocalVault && t.id in hardExclude) continue
-                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                if (enforcePop && (t.popularity < minPop || t.popularity > maxPop)) continue
-                chosen.add(t)
-                usedTrackIds.add(t.id)
-                usedArtistIds.add(t.primaryArtistId)
+                Random.nextFloat() + (loveWeight.toFloat() * 0.16f)
             }
         }
 
-        tryAdd(rawCandidates, enforcePop = true, enforceLocalVault = true)
-        if (chosen.size < minOf(targetCount, 16)) {
-            tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = true)
-        }
+        val jewelsPool = ArrayList<SpotifyTrackCandidate>()
+        val freshPool = ArrayList<SpotifyTrackCandidate>()
+        val gemsPool = ArrayList<SpotifyTrackCandidate>()
+        val favPool = ArrayList<SpotifyTrackCandidate>()
+
+        val targetJewels = maxOf(4, (targetCount * 40) / 100)
+        val targetFresh = maxOf(4, (targetCount * 35) / 100)
+        val targetGems = maxOf(3, targetCount - targetJewels - targetFresh)
+
+        // 2a. Genre-matched personal favorites (strictly purity-checked via doesTrackMatchMood)
         if (!pureExplorer && likedTracks.isNotEmpty()) {
-            val forgotten = likedTracks.filter { it.id !in recentIds && it.id !in usedTrackIds }.shuffled().take(4)
-            for (fg in forgotten) {
-                if (chosen.size >= targetCount) break
-                if (fg.primaryArtistId !in usedArtistIds) {
-                    chosen.add(fg)
+            val matchedFavs = likedTracks.filter { fg ->
+                fg.id !in recentIds &&
+                    fg.primaryArtistName.trim().lowercase(Locale.US) !in mutedArtists &&
+                    MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes) &&
+                    MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.artistSummary, fg.albumName)
+            }.shuffled().take(3)
+            for (fg in matchedFavs) {
+                if (fg.id !in usedTrackIds && fg.primaryArtistId !in usedArtistIds) {
+                    favPool.add(fg)
                     usedTrackIds.add(fg.id)
                     usedArtistIds.add(fg.primaryArtistId)
                 }
             }
         }
-        if (chosen.size < minOf(targetCount, 8)) {
-            tryAdd(rawCandidates, enforcePop = false, enforceLocalVault = false)
+
+        // 2b. Partition live candidates into 3 discovery tiers
+        val rankedAll = rankCandidates(rawCandidates)
+        fun fillTiers(enforceLocalVault: Boolean) {
+            for (t in rankedAll) {
+                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= targetCount) break
+                if (!isEligible(t, enforceLocalVault)) continue
+                when {
+                    t.popularity >= 52 && jewelsPool.size < targetJewels -> {
+                        jewelsPool.add(t)
+                        usedTrackIds.add(t.id)
+                        usedArtistIds.add(t.primaryArtistId)
+                    }
+                    t.popularity in 28..64 && freshPool.size < targetFresh -> {
+                        freshPool.add(t)
+                        usedTrackIds.add(t.id)
+                        usedArtistIds.add(t.primaryArtistId)
+                    }
+                    t.popularity <= 48 && gemsPool.size < targetGems -> {
+                        gemsPool.add(t)
+                        usedTrackIds.add(t.id)
+                        usedArtistIds.add(t.primaryArtistId)
+                    }
+                }
+            }
+            // Top-up any remaining slots from eligible candidates regardless of popularity bucket
+            for (t in rankedAll) {
+                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= targetCount) break
+                if (!isEligible(t, enforceLocalVault)) continue
+                when {
+                    jewelsPool.size < targetJewels -> jewelsPool.add(t)
+                    freshPool.size < targetFresh -> freshPool.add(t)
+                    else -> gemsPool.add(t)
+                }
+                usedTrackIds.add(t.id)
+                usedArtistIds.add(t.primaryArtistId)
+            }
+        }
+
+        fillTiers(enforceLocalVault = true)
+        if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size < minOf(targetCount, 10)) {
+            fillTiers(enforceLocalVault = false)
+        }
+
+        // Step 3: BeatWall v26.0 — DJ-Grade Hook-First Sequencing
+        // Always open with an Iconic Jewel (or matched Favorite), then weave Fresh -> Jewel -> Gem -> Fresh
+        val chosen = ArrayList<SpotifyTrackCandidate>(targetCount)
+        val qJewels = ArrayDeque(jewelsPool.sortedByDescending { it.popularity })
+        val qFresh = ArrayDeque(freshPool.shuffled())
+        val qGems = ArrayDeque(gemsPool.shuffled())
+        val qFavs = ArrayDeque(favPool.shuffled())
+
+        // Track 1: Guaranteed Hook (highest-energy/affinity Jewel or Favorite)
+        if (qJewels.isNotEmpty()) chosen.add(qJewels.removeFirst())
+        else if (qFavs.isNotEmpty()) chosen.add(qFavs.removeFirst())
+
+        while (chosen.size < targetCount && (qJewels.isNotEmpty() || qFresh.isNotEmpty() || qGems.isNotEmpty() || qFavs.isNotEmpty())) {
+            if (qFresh.isNotEmpty() && chosen.size < targetCount) chosen.add(qFresh.removeFirst())
+            if (qJewels.isNotEmpty() && chosen.size < targetCount) chosen.add(qJewels.removeFirst())
+            if (qGems.isNotEmpty() && chosen.size < targetCount) chosen.add(qGems.removeFirst())
+            if (qFavs.isNotEmpty() && chosen.size < targetCount) chosen.add(qFavs.removeFirst())
+            if (qFresh.isNotEmpty() && chosen.size < targetCount) chosen.add(qFresh.removeFirst())
         }
 
         if (chosen.isEmpty()) {
@@ -576,24 +761,7 @@ object SpotifyMoodEngine {
             }
         }
 
-        // Step 3: Shape track order by Axis 8 (Pacing Arc)
-        val ordered = when (plan.pacingArc) {
-            PacingArc.SUNRISE_BUILD -> chosen.sortedBy { it.popularity }
-            PacingArc.SUNSET_WINDDOWN -> chosen.sortedByDescending { it.popularity }
-            PacingArc.STEADY_FLOW -> chosen.sortedBy { it.durationMs }
-            PacingArc.CONTRAST_WAVES -> {
-                val sorted = chosen.sortedBy { it.popularity }
-                val wave = ArrayList<SpotifyTrackCandidate>(sorted.size)
-                var lo = 0
-                var hi = sorted.lastIndex
-                while (lo <= hi) {
-                    wave.add(sorted[lo++])
-                    if (lo <= hi) wave.add(sorted[hi--])
-                }
-                wave
-            }
-            PacingArc.PURE_CHAOS -> chosen.shuffled()
-        }
+        val ordered = chosen
 
         // Step 4: Reuse or create single private "BeatWall MoodDial" playlist using 2026 /me/playlists endpoint
         val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, plan.dnaSummary)

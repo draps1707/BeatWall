@@ -79,6 +79,12 @@ object ClassicalMoodDetector {
         "odissi", "mardala", "himalaya", "himalayas", "peaceful indian"
     )
 
+    private val GURBANI_KEYWORDS = listOf(
+        "bhai", "ragi", "hazuri", "shabad", "gurbani", "waheguru", "satnam",
+        "nanak", "japji", "rehras", "sukhmani", "jawaddi", "darbar sahib",
+        "jagat jalanda", "pawat raliya"
+    )
+
     private val DEVOTIONAL_KEYWORDS = listOf(
         "mantra", "stotram", "stotra", "bhajan", "kirtan", "ashtakam", "sanskrit",
         "ashtottaram", "ashtothram", "aarti", "arti", "chalisa", "suprabhatam", "kavacham",
@@ -86,10 +92,13 @@ object ClassicalMoodDetector {
         "gayatri", "rudram", "shiv tandav", "shiva tandava", "hanuman", "vishnu", "lalita",
         "mahishasura", "om namah", "shanti", "om-official", "buddha", "meditation",
         "vakratunda", "mahakaya", "vasudev", "vasudevaye", "vasudevaya", "paramatman",
-        "paramatmane", "kavan so kaj", "govinda", "narayan", "narayana", "shankar",
+        "paramatmane", "kavan so kaj", "govinda", "govind", "narayan", "narayana", "shankar",
         "shankara", "bholenath", "ganpati", "ganapati", "ganesha", "krishnaye", "krishnaya",
         "mahadev", "shiva", "shiv", "ram", "rama", "achyutam", "keshavam", "damodara",
-        "radhe", "radha", "krishna", "sai ram", "jagannath", "durga", "lakshmi", "saraswati"
+        "radhe", "radha", "krishna", "sai ram", "jagannath", "durga", "lakshmi", "saraswati",
+        "shantakaram", "bhujagashayanam", "spiritual", "neelasaila", "nilasaila", "tarini",
+        "bhikari bal", "namita agrawal", "subramanya", "murugan", "mahaganapati",
+        "rhinmochan", "brahmakumaris", "prabhu", "ishwar", "devotional", "vandana", "prarthana"
     )
 
     private val WESTERN_FORMS = listOf(
@@ -179,10 +188,21 @@ object ClassicalMoodDetector {
         }
 
         // 1b. Sanskrit Devotional, Stotrams, Mantras & Sacred Chants (Golden Temple Light atmosphere)
-        if (DEVOTIONAL_KEYWORDS.any { containsWholeWord(hay, it.trim()) }) {
+        if (GURBANI_KEYWORDS.any { containsWholeWord(hay, it.trim()) }) {
             return ClassicalMood(
                 style = InstrumentalStyle.SANSKRIT_DEVOTIONAL,
-                badgeLabel = "Sanskrit Devotional",
+                badgeLabel = "Gurbani Kirtan",
+                moodTintColor = 0xFFF59E0B.toInt()
+            )
+        }
+
+        if (hay.contains("संस्कृत") || DEVOTIONAL_KEYWORDS.any { containsWholeWord(hay, it.trim()) }) {
+            val isOdiaDev = hay.contains("neelasaila") || hay.contains("nilasaila") ||
+                hay.contains("jagannath") || hay.contains("tarini") || hay.contains("bhikari bal")
+            val devLabel = if (isOdiaDev) "Devotional Bhajan" else "Sanskrit Devotional"
+            return ClassicalMood(
+                style = InstrumentalStyle.SANSKRIT_DEVOTIONAL,
+                badgeLabel = devLabel,
                 moodTintColor = 0xFFF59E0B.toInt()
             )
         }

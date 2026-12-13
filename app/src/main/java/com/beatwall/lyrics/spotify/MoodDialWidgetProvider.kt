@@ -152,11 +152,14 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             Triple(R.id.btnWidgetDjEdm, MoodPreset.DJ_EDM, 102),
             Triple(R.id.btnWidgetUnplugged, MoodPreset.UNPLUGGED, 103),
             Triple(R.id.btnWidgetHindi, MoodPreset.HINDI, 104),
-            Triple(R.id.btnWidgetOdiaEast, MoodPreset.ODIA_EAST, 105),
-            Triple(R.id.btnWidgetEnglish, MoodPreset.ENGLISH, 106),
-            Triple(R.id.btnWidgetSacred, MoodPreset.SACRED, 107),
-            Triple(R.id.btnWidgetClassical, MoodPreset.CLASSICAL, 108),
-            Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 109)
+            Triple(R.id.btnWidgetOdia, MoodPreset.ODIA, 105),
+            Triple(R.id.btnWidgetSambalpuri, MoodPreset.SAMBALPURI, 106),
+            Triple(R.id.btnWidgetSouthFolk, MoodPreset.SOUTH_FOLK, 107),
+            Triple(R.id.btnWidgetEnglish, MoodPreset.ENGLISH, 108),
+            Triple(R.id.btnWidgetGold2000s, MoodPreset.GOLD_2000S, 109),
+            Triple(R.id.btnWidgetSacred, MoodPreset.SACRED, 110),
+            Triple(R.id.btnWidgetClassical, MoodPreset.CLASSICAL, 111),
+            Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 112)
         )
 
         fun refreshAllWidgets(context: Context, statusOverride: String? = null) {
@@ -214,6 +217,16 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(context)
             val nowArtist = SpotifyPrefsStore.getNowPlayingWidgetArtist(context)
             val isLoved = !nowTitle.isNullOrBlank() && SpotifyPrefsStore.isTrackLoved(context, nowTitle, nowArtist)
+            val searchPi = PendingIntent.getActivity(
+                context,
+                208,
+                Intent(context, MoodSearchActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.btnWidgetSearch, searchPi)
+
             views.setTextViewText(R.id.btnWidgetLove, if (isLoved) "♥" else "♡")
             views.setTextColor(R.id.btnWidgetLove, if (isLoved) Color.parseColor("#FDA4AF") else Color.parseColor("#E5E5EA"))
             bindSimpleAction(context, views, R.id.btnWidgetLove, ACTION_LOVE_TRACK, 205)

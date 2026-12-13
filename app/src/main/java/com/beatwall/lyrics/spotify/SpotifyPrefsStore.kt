@@ -55,6 +55,8 @@ object SpotifyPrefsStore {
     private const val MAX_VAULT_ENTRIES = 1200
     private const val MAX_YT_SEEDS = 40
     private const val MAX_YT_VIDEOS = 120
+    private const val KEY_RECENT_SEARCHES = "recent_custom_searches_v1"
+    private const val KEY_MOOD_ARTISTS = "mood_loved_artists_v1"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -505,4 +507,64 @@ object SpotifyPrefsStore {
     }
 
     fun getDiscoveredGemsCount(context: Context): Int = getServedTrackIds(context).size
+
+    fun recordRecentSearch(context: Context, query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val existing = getRecentSearches(context).filterNot { it.equals(clean, ignoreCase = true) }
+        val next = (listOf(clean) + existing).take(4)
+        val arr = org.json.JSONArray()
+        for (q in next) arr.put(q)
+        prefs(context).edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun getRecentSearches(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotBlank()) out.add(s)
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun recordArtistForMood(context: Context, moodId: String, artistName: String) {
+        val cleanArtist = artistName.split(",", "&", "feat.", "ft.", ignoreCase = true).firstOrNull()?.trim().orEmpty()
+        if (cleanArtist.length < 2 || moodId.isBlank()) return
+        val obj = try {
+            val raw = prefs(context).getString(KEY_MOOD_ARTISTS, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) { JSONObject() }
+        val arr = obj.optJSONArray(moodId) ?: org.json.JSONArray()
+        val list = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "").trim()
+            if (s.isNotBlank() && !s.equals(cleanArtist, ignoreCase = true)) list.add(s)
+        }
+        val next = (listOf(cleanArtist) + list).take(12)
+        val outArr = org.json.JSONArray()
+        for (a in next) outArr.put(a)
+        obj.put(moodId, outArr)
+        prefs(context).edit().putString(KEY_MOOD_ARTISTS, obj.toString()).apply()
+    }
+
+    fun getTopArtistsForMood(context: Context, moodId: String): List<String> {
+        val raw = prefs(context).getString(KEY_MOOD_ARTISTS, null) ?: return emptyList()
+        return try {
+            val arr = JSONObject(raw).optJSONArray(moodId) ?: return emptyList()
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotBlank()) out.add(s)
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
 }

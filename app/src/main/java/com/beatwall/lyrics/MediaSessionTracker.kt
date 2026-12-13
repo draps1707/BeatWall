@@ -885,6 +885,10 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
     private var lastWidgetTrackSig: String = ""
     private var fullListenRecordedTrackKey: String? = null
+    private var lastObservedPlayKey = ""
+    private var lastObservedPlayArtist = ""
+    private var lastObservedPlayPosMs = 0L
+    private var lastObservedPlayDurMs = 0L
 
     private fun notifyListeners(state: ActiveTrackState?) {
         val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
@@ -900,14 +904,31 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             } catch (_: Throwable) {
             }
         }
-        // BeatWall v23.3: Invisible Full-Listen (85%+) Love Boost
+        // BeatWall v26.0: Silent Auto-Learning Taste DNA (75%+ Full-Listen Boost + <15s Fast-Skip Cooldown)
+        if (state != null && state.isPlaying && !state.isNotebookLm) {
+            val prevKey = lastObservedPlayKey
+            val prevArtist = lastObservedPlayArtist
+            if (prevKey.isNotBlank() && prevKey != state.trackKey &&
+                prevArtist.isNotBlank() && lastObservedPlayDurMs >= 45_000L &&
+                lastObservedPlayPosMs in 2_500L..15_000L &&
+                prevKey != fullListenRecordedTrackKey
+            ) {
+                com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
+            }
+            lastObservedPlayKey = state.trackKey
+            lastObservedPlayArtist = state.artist
+            lastObservedPlayPosMs = state.currentPositionMs()
+            lastObservedPlayDurMs = state.durationMs
+        }
         if (state != null && state.isPlaying && !state.isNotebookLm &&
             state.artist.isNotBlank() && state.durationMs >= 60_000L &&
             state.trackKey != fullListenRecordedTrackKey &&
-            state.progressFraction() >= 0.85f
+            state.progressFraction() >= 0.75f
         ) {
             fullListenRecordedTrackKey = state.trackKey
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, state.artist)
+            val activeMood = com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
+            com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordArtistForMood(appContext, activeMood, state.artist)
         }
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, state.packageName)
