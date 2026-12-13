@@ -45,6 +45,61 @@ enum class AuraMotionSpeed(val id: Int, val title: String, val multiplier: Float
     }
 }
 
+enum class LyricStylePref(val id: Int, val title: String) {
+    AUTO_ROTATE(0, "Auto-Rotate (24 Distinct Designs)"),
+    EDITORIAL_MARGIN(1, "1. Editorial Margin (Left Bar)"),
+    MONOLITH_FOCUS(2, "2. Cinema Monolith (Hero Focus)"),
+    GHOST_ECHO(3, "3. Ghost Echo (Watermark)"),
+    SWISS_TIMECODE(4, "4. Swiss Timecode (Index Gutter)"),
+    DUET_DIALOGUE(5, "5. Duet Split (Left / Right)"),
+    KINETIC_SPOTLIGHT(6, "6. Kinetic Spotlight (Gold Bloom)"),
+    CASCADING_STANZA(7, "7. Book Poetry (Classic Serif)"),
+    SACRED_MANUSCRIPT(8, "8. Sacred Manuscript (Gold Divider)"),
+    NEON_HOLLOW(9, "9. Neon Hollow-to-Fill (EDM)"),
+    CINEMA_SUBTITLES(10, "10. Cinema Subtitles (Lower-Third)"),
+    POSTER_STACK(11, "11. Poster Kinetic Stack"),
+    WATERLINE_MIRROR(12, "12. Waterline Mirror Reflection"),
+    TYPEWRITER_NOTEBOOK(13, "13. Typewriter Notebook (Live Cursor)"),
+    RIGHT_SPINE_MAGAZINE(14, "14. Right-Spine Magazine (% Progress)"),
+    COUPLET_PROGRESS(15, "15. Couplet + Vocal Progress Bar"),
+    RIBBON_WAVE(16, "16. Floating Ribbon Wave"),
+    SPLIT_CHROMA_FOIL(17, "17. Split-Chroma Foil (Duotone)"),
+    WORD_AIR_REVEAL(18, "18. Word-by-Word Air Reveal"),
+    CENTER_OUT_BLOOM(19, "19. Center-Out Stage Bloom"),
+    SINGLE_WORD_PULSE(20, "20. Single-Word Concert Pulse"),
+    ARCHITECTURAL_STAIRCASE(21, "21. Architectural Staircase"),
+    WHISPER_ECHO_DOUBLE(22, "22. Whisper-Echo Double Vision"),
+    BOOK_DROP_CAP(23, "23. Illuminated Book Drop-Cap"),
+    CINEMA_HORIZON_RAILS(24, "24. Cinema Horizon Rails");
+
+    companion object {
+        fun fromId(id: Int): LyricStylePref = values().firstOrNull { it.id == id } ?: AUTO_ROTATE
+    }
+}
+
+
+enum class NonLyricStageStyle(val id: Int, val title: String) {
+    AUTO_ROTATE(0, "Auto-Rotate (14 Audio-Art Worlds)"),
+    KINETIC_PRISM_BEAMS(1, "1. Kinetic Prism Stage Beams"),
+    LIQUID_CAUSTICS(2, "2. Liquid Caustics (Underwater Light)"),
+    HARMONIC_LISSAJOUS(3, "3. Harmonic Lissajous Silk"),
+    MAGNETIC_FLOW_FIELD(4, "4. Magnetic Flow Field (Ferro-Silk)"),
+    BIOLUMINESCENT_FIREFLIES(5, "5. Bioluminescent Firefly Drift"),
+    DEEP_SPACE_NEBULA(6, "6. Deep-Space Nebula & Warp Stars"),
+    GOLDEN_LOTUS_BREATH(7, "7. Breathing Golden Lotus"),
+    ACOUSTIC_SILK_RIBBONS(8, "8. Acoustic Silk Ribbons"),
+    CONSTELLATION_MESH(9, "9. Constellation Star-Mesh"),
+    FLOATING_LANTERNS(10, "10. Floating Sky Lanterns"),
+    TOPOGRAPHIC_WAVES(11, "11. Topographic Contour Waves"),
+    HORIZONTAL_AURORA_SILK(12, "12. Horizontal Aurora Silk"),
+    CITY_NIGHT_BOKEH(13, "13. Rainy-Night City Bokeh"),
+    INK_WATER_PLUMES(14, "14. Slow-Motion Ink Plumes");
+
+    companion object {
+        fun fromId(id: Int): NonLyricStageStyle = values().firstOrNull { it.id == id } ?: AUTO_ROTATE
+    }
+}
+
 data class AuraConfig(
     val mode: WallpaperMode = WallpaperMode.AURA,
     val style: AuraStyle = AuraStyle.LIVING_GALLERY,
@@ -64,7 +119,9 @@ data class AuraConfig(
     val phoneticRomanization: Boolean = false,
     val beatHaptics: Boolean = false,
     val circadianWindDown: Boolean = true,
-    val ambientSoundscape: Boolean = false
+    val ambientSoundscape: Boolean = false,
+    val lyricStylePref: LyricStylePref = LyricStylePref.AUTO_ROTATE,
+    val nonLyricStageStyle: NonLyricStageStyle = NonLyricStageStyle.AUTO_ROTATE
 )
 
 object AuraPreferences {
@@ -89,6 +146,8 @@ object AuraPreferences {
     const val KEY_AURA_BEAT_HAPTICS = "aura_beat_haptics"
     const val KEY_AURA_WINDDOWN = "aura_circadian_winddown"
     const val KEY_AURA_SOUNDSCAPE = "aura_ambient_soundscape"
+    const val KEY_AURA_LYRIC_STYLE = "aura_lyric_style"
+    const val KEY_AURA_NON_LYRIC_STAGE = "aura_non_lyric_stage"
 
     fun isAuraKey(key: String?): Boolean {
         if (key == null) return true
@@ -116,7 +175,9 @@ object AuraPreferences {
             phoneticRomanization = p.getBoolean(KEY_AURA_PHONETIC_ROMAN, false),
             beatHaptics = p.getBoolean(KEY_AURA_BEAT_HAPTICS, false),
             circadianWindDown = p.getBoolean(KEY_AURA_WINDDOWN, true),
-            ambientSoundscape = p.getBoolean(KEY_AURA_SOUNDSCAPE, false)
+            ambientSoundscape = p.getBoolean(KEY_AURA_SOUNDSCAPE, false),
+            lyricStylePref = LyricStylePref.fromId(p.getInt(KEY_AURA_LYRIC_STYLE, LyricStylePref.AUTO_ROTATE.id)),
+            nonLyricStageStyle = NonLyricStageStyle.fromId(p.getInt(KEY_AURA_NON_LYRIC_STAGE, NonLyricStageStyle.AUTO_ROTATE.id))
         )
     }
 
@@ -124,8 +185,6 @@ object AuraPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putInt(KEY_WALLPAPER_MODE, mode.id).apply()
     }
-
-
 
     fun setStyle(context: Context, style: AuraStyle) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -140,6 +199,16 @@ object AuraPreferences {
     fun setSpeed(context: Context, speed: AuraMotionSpeed) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putInt(KEY_AURA_SPEED, speed.id).apply()
+    }
+
+    fun setLyricStylePref(context: Context, pref: LyricStylePref) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_AURA_LYRIC_STYLE, pref.id).apply()
+    }
+
+    fun setNonLyricStageStyle(context: Context, style: NonLyricStageStyle) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_AURA_NON_LYRIC_STAGE, style.id).apply()
     }
 
     fun setPinnedPaletteIndex(context: Context, index: Int) {

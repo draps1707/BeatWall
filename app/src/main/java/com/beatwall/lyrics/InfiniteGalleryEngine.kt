@@ -115,6 +115,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
     @Volatile private var lastScreenOffAdvanceMs = 0L
     @Volatile private var lastManualAdvanceMs = 0L
     @Volatile private var lastStepMs = 0L
+    private var smoothTiltX = 0f
+    private var smoothTiltY = 0f
     @Volatile private var lastColorNotifyMs = 0L
     @Volatile private var lastNotifiedPrimaryArgb = 0
 
@@ -447,6 +449,9 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         lastStepMs = now
 
         val dt = dtSec.coerceIn(0.001f, 0.05f)
+        val tiltLerp = (dt * 6f).coerceIn(0.02f, 0.35f)
+        smoothTiltX += (targetTiltX - smoothTiltX) * tiltLerp
+        smoothTiltY += (targetTiltY - smoothTiltY) * tiltLerp
         if (isDissolving) {
             crossfadeProgress = (crossfadeProgress + dt / MANUAL_CROSSFADE_SEC).coerceAtMost(1f)
             if (crossfadeProgress >= 1f) {
@@ -511,14 +516,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
                 if (weather != null) {
-                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid)
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
                 } else {
                     drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
                 }
             }
         } else {
             if (weather != null) {
-                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid)
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
             } else {
                 drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
             }

@@ -82,7 +82,25 @@ class BeatWallService : WallpaperService() {
         CALLIGRAPHIC_POETRY,
         DRIFTING_WORDS,
         KINETIC_SPOTLIGHT,
-        DUET_DIALOGUE
+        DUET_DIALOGUE,
+        GHOST_ECHO,
+        SWISS_TIMECODE,
+        NEON_HOLLOW,
+        CINEMA_SUBTITLES,
+        POSTER_STACK,
+        WATERLINE_MIRROR,
+        TYPEWRITER_NOTEBOOK,
+        RIGHT_SPINE_MAGAZINE,
+        COUPLET_PROGRESS,
+        RIBBON_WAVE,
+        SPLIT_CHROMA_FOIL,
+        WORD_AIR_REVEAL,
+        CENTER_OUT_BLOOM,
+        SINGLE_WORD_PULSE,
+        ARCHITECTURAL_STAIRCASE,
+        WHISPER_ECHO_DOUBLE,
+        BOOK_DROP_CAP,
+        CINEMA_HORIZON_RAILS
     }
 
     override fun onCreate() {
@@ -147,6 +165,39 @@ class BeatWallService : WallpaperService() {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         }
+        private val ghostWatermarkPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        }
+        private val timecodeGutterPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.LEFT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        private val dropCapPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.LEFT
+        }
+        private var cachedFoilTop: Int = 0
+        private var cachedFoilBot: Int = 0
+        private var cachedFoilHeight: Float = -1f
+        private var cachedFoilShader: LinearGradient? = null
+        private fun getCachedVerticalFoilShader(topCol: Int, botCol: Int, h: Float): LinearGradient {
+            val qH = (h / 8f).toInt() * 8f
+            val cur = cachedFoilShader
+            if (cur != null && cachedFoilTop == topCol && cachedFoilBot == botCol && cachedFoilHeight == qH) {
+                return cur
+            }
+            val safeH = qH.coerceAtLeast(16f)
+            val grad = LinearGradient(0f, 0f, 0f, safeH, topCol, botCol, Shader.TileMode.CLAMP)
+            cachedFoilTop = topCol
+            cachedFoilBot = botCol
+            cachedFoilHeight = qH
+            cachedFoilShader = grad
+            return grad
+        }
+        private val recentLyricStyles = ArrayDeque<LyricComposition>()
+        private val nonLyricStageEngine = NonLyricStageEngine()
+        private var lastStylePickedTrackKey: String? = null
+        private var lyricVsyncParity: Boolean = false
         private var lastBeatHapticMs: Long = 0L
         @Volatile private var cachedRomanSrc: String = ""
         @Volatile private var cachedRomanOut: String = ""
@@ -237,6 +288,12 @@ class BeatWallService : WallpaperService() {
         private val auroraShaders = arrayOfNulls<LinearGradient>(6)
         private var auroraShaderCursor = 0
         private val auroraMatrix = Matrix()
+        // BeatWall v27.1 — Zero-allocation pre-allocated render lookup tables
+        private val serenePathBuf = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 4, 2)
+        private val sereneStaffBuf = floatArrayOf(0.24f, 0.36f, 0.48f, 0.62f, 0.74f, 0.58f, 0.42f, 0.30f)
+        private val sereneKindsBuf = intArrayOf(0, 1, 2, 0, 4, 1, 3, 5)
+        private val driftWaveYBuf = floatArrayOf(-0.14f, 0.14f, -0.11f, 0.12f, -0.13f, 0.11f, -0.10f, 0.13f, 0f)
+        private val driftWaveAngBuf = floatArrayOf(-3.2f, 2.8f, -2.5f, 3.0f, -2.6f, 2.4f, -2.8f, 2.2f, 0f)
 
         private val density = resources.displayMetrics.density
 
@@ -344,6 +401,14 @@ class BeatWallService : WallpaperService() {
                     updateTiltSensor()
                     if (key == AuraPreferences.KEY_AURA_SHUFFLE_SEED && auraConfig.mode == WallpaperMode.AURA) {
                         auraEngine.advanceImmediately()
+                    }
+                    if (key == AuraPreferences.KEY_AURA_LYRIC_STYLE || key == AuraPreferences.KEY_AURA_PHONETIC_ROMAN) {
+                        lastStylePickedTrackKey = null
+                        rebuildLayoutsIfNeeded(force = true)
+                        snapToCurrentPosition(forceHardSnap = true)
+                    }
+                    if (key == AuraPreferences.KEY_AURA_NON_LYRIC_STAGE) {
+                        nonLyricStageEngine.resetSelectionCache()
                     }
                     if (prevMode != auraConfig.mode || key == AuraPreferences.KEY_AURA_PINNED_PALETTE || key == AuraPreferences.KEY_AURA_SHUFFLE_SEED) {
                         mainHandler.removeCallbacks(deferredColorsRunnable)
@@ -580,6 +645,16 @@ class BeatWallService : WallpaperService() {
         private val fontDisplaySwash: Typeface = loadAssetFont("fonts/playfair_bold_italic.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
         private val fontClassicalSerif: Typeface = loadAssetFont("fonts/cinzel_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD))
         private val fontDevanagariSerif: Typeface = loadAssetFont("fonts/devanagari_serif_bold.ttf", Typeface.create(Typeface.SERIF, Typeface.BOLD))
+        private val fontModernSansBold: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        private val fontModernSansHeavy: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        private val fontModernSansLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        private val fontCondensedBold: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        private val fontMonospaceBold: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        private val fontBookSerif: Typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        private val fontUltraThin: Typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+        private val fontCondensedLight: Typeface = Typeface.create("sans-serif-condensed-light", Typeface.NORMAL)
+        private val fontIndicSans: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        private val fontIndicLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         private val screenXfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
 
         private fun loadAssetFont(assetPath: String, fallback: Typeface): Typeface {
@@ -1095,7 +1170,12 @@ class BeatWallService : WallpaperService() {
                     auraEngine.beginSongSoulRelease()
                 }
                 updateTiltSensor()
-                targetLyricsAlpha = if (state?.showLyrics == true && state.lyrics.isNotEmpty()) 1f else 0f
+                val nowHasLyrics = (state?.showLyrics == true && state.lyrics.isNotEmpty())
+                if (!prevHadLyrics && nowHasLyrics) {
+                    lyricsAlpha = 0f
+                    lyricsAlphaVel = 0f
+                }
+                targetLyricsAlpha = if (nowHasLyrics) 1f else 0f
                 targetEqAmp = if (state?.isPlaying == true && !isLowBattery) 1f else 0f
                 if (prevKey == null && state == null) {
                     lyricsAlpha = 0f
@@ -1182,54 +1262,130 @@ class BeatWallService : WallpaperService() {
             val indic = hasIndicScript(st.lyrics)
             currentLyricComposition = selectLyricComposition(st, currentClassicalMood, indic)
             val isEditorial = (currentLyricComposition == LyricComposition.EDITORIAL_MARGIN)
+            val isSwiss = (currentLyricComposition == LyricComposition.SWISS_TIMECODE)
+            val isTypewriter = (currentLyricComposition == LyricComposition.TYPEWRITER_NOTEBOOK)
+            val isStaircase = (currentLyricComposition == LyricComposition.ARCHITECTURAL_STAIRCASE)
+            val isDropCap = (currentLyricComposition == LyricComposition.BOOK_DROP_CAP)
+            val isRightSpine = (currentLyricComposition == LyricComposition.RIGHT_SPINE_MAGAZINE)
+            val isLeftAligned = isEditorial || isSwiss || isTypewriter || isStaircase || isDropCap
+            val isMonolith = (currentLyricComposition == LyricComposition.MONOLITH_FOCUS)
+            val isCinemaSub = (currentLyricComposition == LyricComposition.CINEMA_SUBTITLES)
             val isSacred = (currentLyricComposition == LyricComposition.SACRED_MANUSCRIPT || currentLyricComposition == LyricComposition.EPIC_VERSE)
             val isCalligraphy = (currentLyricComposition == LyricComposition.CALLIGRAPHIC_POETRY)
-            val hFont = (st.trackKey.hashCode() and 0x7FFFFFFF) % 100
             val nonInterlude = st.lyrics.filter { !it.isInterlude && it.text.isNotBlank() }
             val avgLineLen = if (nonInterlude.isNotEmpty()) {
                 nonInterlude.sumOf { it.text.length }.toFloat() / nonInterlude.size
             } else 30f
-            // Smart readability guardrail: ornate calligraphy on short-to-medium poetic lines; crisp serif on dense fast verses
             val isPoeticShort = avgLineLen <= 34f
+            val hFont = (st.trackKey.hashCode() and 0x7FFFFFFF) % 100
+            val indicLiterary = isSacred ||
+                currentLyricComposition == LyricComposition.CASCADING_STANZA ||
+                currentLyricComposition == LyricComposition.WATERLINE_MIRROR ||
+                currentLyricComposition == LyricComposition.COUPLET_PROGRESS ||
+                currentLyricComposition == LyricComposition.RIBBON_WAVE ||
+                currentLyricComposition == LyricComposition.BOOK_DROP_CAP ||
+                currentLyricComposition == LyricComposition.CENTER_OUT_BLOOM
+            val indicAiry = isCinemaSub || isStaircase ||
+                currentLyricComposition == LyricComposition.WHISPER_ECHO_DOUBLE ||
+                currentLyricComposition == LyricComposition.CINEMA_HORIZON_RAILS
             val chosenTypeface = when {
-                indic -> fontDevanagariSerif
-                isCalligraphy -> if (isPoeticShort && hFont % 2 == 0) fontQuillScript else fontCalligraphyScript
-                currentLyricComposition == LyricComposition.DRIFTING_WORDS -> if (isPoeticShort) fontHandwrittenBold else fontEditorialBoldItalic
-                currentLyricComposition == LyricComposition.KINETIC_SPOTLIGHT -> fontDisplaySwash
-                currentLyricComposition == LyricComposition.CASCADING_STANZA && isPoeticShort && hFont % 3 == 0 -> fontBrushBold
-                currentLyricComposition == LyricComposition.DIAGONAL_FLOW && isPoeticShort && hFont % 5 == 0 -> fontBrushBold
-                currentLyricComposition == LyricComposition.GOLDEN_ARCHWAY_POETRY -> fontClassicalSerif
-                else -> fontEditorialBoldItalic
+                indic -> when {
+                    indicLiterary -> fontDevanagariSerif
+                    indicAiry -> fontIndicLight
+                    else -> fontIndicSans
+                }
+                currentLyricComposition == LyricComposition.EDITORIAL_MARGIN -> fontModernSansBold
+                currentLyricComposition == LyricComposition.MONOLITH_FOCUS -> fontCondensedBold
+                currentLyricComposition == LyricComposition.GHOST_ECHO -> fontModernSansBold
+                currentLyricComposition == LyricComposition.SWISS_TIMECODE -> fontModernSansBold
+                currentLyricComposition == LyricComposition.DUET_DIALOGUE -> fontModernSansBold
+                currentLyricComposition == LyricComposition.KINETIC_SPOTLIGHT -> fontModernSansHeavy
+                currentLyricComposition == LyricComposition.CASCADING_STANZA -> fontBookSerif
+                currentLyricComposition == LyricComposition.NEON_HOLLOW -> fontModernSansHeavy
+                currentLyricComposition == LyricComposition.CINEMA_SUBTITLES -> fontModernSansLight
+                currentLyricComposition == LyricComposition.POSTER_STACK -> fontCondensedBold
+                currentLyricComposition == LyricComposition.WATERLINE_MIRROR -> fontClassicalSerif
+                currentLyricComposition == LyricComposition.TYPEWRITER_NOTEBOOK -> fontMonospaceBold
+                currentLyricComposition == LyricComposition.RIGHT_SPINE_MAGAZINE -> fontModernSansBold
+                currentLyricComposition == LyricComposition.COUPLET_PROGRESS -> fontEditorialItalic
+                currentLyricComposition == LyricComposition.RIBBON_WAVE -> when {
+                    isPoeticShort && hFont % 2 == 0 -> fontHandwrittenBold
+                    isPoeticShort -> fontCalligraphyScript
+                    else -> fontBookSerif
+                }
+                currentLyricComposition == LyricComposition.SPLIT_CHROMA_FOIL -> fontDisplaySwash
+                currentLyricComposition == LyricComposition.WORD_AIR_REVEAL -> fontModernSansBold
+                currentLyricComposition == LyricComposition.CENTER_OUT_BLOOM -> fontClassicalSerif
+                currentLyricComposition == LyricComposition.SINGLE_WORD_PULSE -> fontModernSansHeavy
+                currentLyricComposition == LyricComposition.ARCHITECTURAL_STAIRCASE -> fontCondensedLight
+                currentLyricComposition == LyricComposition.WHISPER_ECHO_DOUBLE -> fontUltraThin
+                currentLyricComposition == LyricComposition.BOOK_DROP_CAP -> fontEditorialBoldItalic
+                currentLyricComposition == LyricComposition.CINEMA_HORIZON_RAILS -> fontCondensedLight
+                isSacred || currentLyricComposition == LyricComposition.GOLDEN_ARCHWAY_POETRY -> fontClassicalSerif
+                isCalligraphy -> fontCalligraphyScript
+                else -> fontModernSansBold
             }
-            // Subtle hand-inked calligraphic slant on Devanagari sacred/poetic tracks
-            val devanagariSlant = if (indic && (isSacred || currentLyricComposition == LyricComposition.RAGA_SWARA_FLOW || isCalligraphy)) -0.14f else 0f
-            activeLyricPaint.textSkewX = devanagariSlant
-            lyricMeasurePaint.textSkewX = devanagariSlant
+            val letterTrack = when {
+                indic -> 0f // Never break Indic conjunct ligatures with letter-spacing
+                isCinemaSub -> 0.08f
+                currentLyricComposition == LyricComposition.CINEMA_HORIZON_RAILS -> 0.07f
+                currentLyricComposition == LyricComposition.CENTER_OUT_BLOOM -> 0.05f
+                currentLyricComposition == LyricComposition.WHISPER_ECHO_DOUBLE -> 0.05f
+                isStaircase -> 0.04f
+                currentLyricComposition == LyricComposition.POSTER_STACK -> 0.03f
+                isTypewriter -> 0.02f
+                else -> 0f
+            }
+            activeLyricPaint.textSkewX = 0f
+            lyricMeasurePaint.textSkewX = 0f
+            activeLyricPaint.letterSpacing = letterTrack
+            lyricMeasurePaint.letterSpacing = letterTrack
             activeLyricPaint.typeface = chosenTypeface
             lyricMeasurePaint.typeface = chosenTypeface
-            val contentW = (width * if (isEditorial) 0.74f else 0.88f).toInt().coerceAtLeast(220)
+            val contentW = (width * when {
+                isStaircase -> 0.64f
+                isDropCap -> 0.70f
+                isSwiss -> 0.72f
+                isRightSpine -> 0.74f
+                isEditorial || isTypewriter -> 0.76f
+                currentLyricComposition == LyricComposition.DUET_DIALOGUE -> 0.74f
+                isCinemaSub -> 0.86f
+                else -> 0.88f
+            }).toInt().coerceAtLeast(220)
             val sizeBoost = when {
-                chosenTypeface === fontQuillScript -> 1.18f
-                chosenTypeface === fontHandwrittenBold -> 1.14f
-                isCalligraphy -> 1.12f
-                chosenTypeface === fontBrushBold -> 1.04f
-                isSacred -> 1.05f
-                !indic -> 1.08f
+                isMonolith -> 1.14f
+                isCinemaSub -> 0.84f
+                isTypewriter -> 0.86f
+                chosenTypeface === fontHandwrittenBold || chosenTypeface === fontCalligraphyScript -> 1.12f
+                isSacred -> 1.04f
+                isLeftAligned || isRightSpine -> 0.96f
+                currentLyricComposition == LyricComposition.CASCADING_STANZA -> 1.04f
+                !indic -> 1.02f
                 else -> 1.0f
             }
-            val dynSize = (computeDynamicLyricTextSize(st.lyrics, contentW) * sizeBoost).coerceAtMost(width * 0.096f)
+            val maxFontCap = if (isMonolith) width * 0.106f else width * 0.094f
+            val dynSize = (computeDynamicLyricTextSize(st.lyrics, contentW) * sizeBoost).coerceAtMost(maxFontCap)
             activeLyricPaint.textSize = dynSize
+            val needsPhoneticRoom = auraConfig.phoneticRomanization && indic
             val lineGap = dynSize * when {
+                needsPhoneticRoom -> 0.92f
+                currentLyricComposition == LyricComposition.COUPLET_PROGRESS -> 0.98f
+                currentLyricComposition == LyricComposition.WATERLINE_MIRROR -> 0.96f
                 isSacred -> 0.84f
-                indic -> 0.68f
-                else -> 0.58f
+                isMonolith -> 0.82f
+                indic -> 0.72f
+                else -> 0.62f
             }
             val lineSpacingMult = when {
                 isSacred -> 1.18f
                 indic -> 1.12f
-                else -> 1.04f
+                else -> 1.06f
             }
-            val layoutAlign = if (isEditorial) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER
+            val layoutAlign = when {
+                isLeftAligned -> Layout.Alignment.ALIGN_NORMAL
+                isRightSpine -> Layout.Alignment.ALIGN_OPPOSITE
+                else -> Layout.Alignment.ALIGN_CENTER
+            }
 
             centeredLayouts = st.lyrics.map { line ->
                 StaticLayout.Builder.obtain(line.text, 0, line.text.length, activeLyricPaint, contentW)
@@ -1264,103 +1420,95 @@ class BeatWallService : WallpaperService() {
             mood: ClassicalMood,
             indic: Boolean
         ): LyricComposition {
-            // BeatWall v25.0 — Signature Diagonal & 10-Layout Editorial Gallery Selector
-            val hay = "${st.title} ${st.artist}".lowercase(Locale.US)
-            val h = (st.trackKey.hashCode() and 0x7FFFFFFF) % 100
+            // 1. Respect explicit user style pin from Settings -> Lyric Design
+            when (auraConfig.lyricStylePref) {
+                LyricStylePref.EDITORIAL_MARGIN -> return LyricComposition.EDITORIAL_MARGIN
+                LyricStylePref.MONOLITH_FOCUS -> return LyricComposition.MONOLITH_FOCUS
+                LyricStylePref.GHOST_ECHO -> return LyricComposition.GHOST_ECHO
+                LyricStylePref.SWISS_TIMECODE -> return LyricComposition.SWISS_TIMECODE
+                LyricStylePref.DUET_DIALOGUE -> return LyricComposition.DUET_DIALOGUE
+                LyricStylePref.KINETIC_SPOTLIGHT -> return LyricComposition.KINETIC_SPOTLIGHT
+                LyricStylePref.CASCADING_STANZA -> return LyricComposition.CASCADING_STANZA
+                LyricStylePref.SACRED_MANUSCRIPT -> return LyricComposition.SACRED_MANUSCRIPT
+                LyricStylePref.NEON_HOLLOW -> return LyricComposition.NEON_HOLLOW
+                LyricStylePref.CINEMA_SUBTITLES -> return LyricComposition.CINEMA_SUBTITLES
+                LyricStylePref.POSTER_STACK -> return LyricComposition.POSTER_STACK
+                LyricStylePref.WATERLINE_MIRROR -> return LyricComposition.WATERLINE_MIRROR
+                LyricStylePref.TYPEWRITER_NOTEBOOK -> return LyricComposition.TYPEWRITER_NOTEBOOK
+                LyricStylePref.RIGHT_SPINE_MAGAZINE -> return LyricComposition.RIGHT_SPINE_MAGAZINE
+                LyricStylePref.COUPLET_PROGRESS -> return LyricComposition.COUPLET_PROGRESS
+                LyricStylePref.RIBBON_WAVE -> return LyricComposition.RIBBON_WAVE
+                LyricStylePref.SPLIT_CHROMA_FOIL -> return LyricComposition.SPLIT_CHROMA_FOIL
+                LyricStylePref.WORD_AIR_REVEAL -> return LyricComposition.WORD_AIR_REVEAL
+                LyricStylePref.CENTER_OUT_BLOOM -> return LyricComposition.CENTER_OUT_BLOOM
+                LyricStylePref.SINGLE_WORD_PULSE -> return LyricComposition.SINGLE_WORD_PULSE
+                LyricStylePref.ARCHITECTURAL_STAIRCASE -> return LyricComposition.ARCHITECTURAL_STAIRCASE
+                LyricStylePref.WHISPER_ECHO_DOUBLE -> return LyricComposition.WHISPER_ECHO_DOUBLE
+                LyricStylePref.BOOK_DROP_CAP -> return LyricComposition.BOOK_DROP_CAP
+                LyricStylePref.CINEMA_HORIZON_RAILS -> return LyricComposition.CINEMA_HORIZON_RAILS
+                LyricStylePref.AUTO_ROTATE -> {}
+            }
 
-            // 1. Powerful Tandav / Rudra / Mahadev / Epic Sanskrit -> EPIC_VERSE (Golden Trishul + Calligraphy)
-            if (hay.contains("tandav") || hay.contains("rudra") || hay.contains("kalabhairav") ||
+            // Keep style stable during layout rebuilds for the exact same song
+            if (st.trackKey == lastStylePickedTrackKey) {
+                return currentLyricComposition
+            }
+
+            val hay = "${st.title} ${st.artist}".lowercase(Locale.US)
+            val h = (st.trackKey.hashCode() and 0x7FFFFFFF)
+
+            // 2. Pure Sanskrit Mantras, Stotrams, Chalisa, Aarti -> Sacred Manuscript (or Epic Verse for Tandav/Rudra)
+            val picked: LyricComposition = if (
+                hay.contains("tandav") || hay.contains("rudra") || hay.contains("kalabhairav") ||
                 hay.contains("mahakal") || hay.contains("mahadev") || hay.contains("mahishasura") ||
                 hay.contains("shiv stotram") || hay.contains("narasimha")
             ) {
-                return LyricComposition.EPIC_VERSE
-            }
-
-            // 2. Pure Sanskrit Mantras, Stotrams, Chalisa, Aarti -> Sacred Manuscript / Golden Archway / Diagonal
-            if (mood.style == InstrumentalStyle.SANSKRIT_DEVOTIONAL ||
+                LyricComposition.EPIC_VERSE
+            } else if (
+                mood.style == InstrumentalStyle.SANSKRIT_DEVOTIONAL ||
                 (indic && (hay.contains("mantra") || hay.contains("stotram") || hay.contains("chalisa") ||
                     hay.contains("aarti") || hay.contains("ashtakam") || hay.contains("shloka") ||
                     hay.contains("jagannath")))
             ) {
-                return when {
-                    h < 68 -> LyricComposition.SACRED_MANUSCRIPT
-                    h < 86 -> LyricComposition.GOLDEN_ARCHWAY_POETRY
-                    else -> LyricComposition.DIAGONAL_FLOW
-                }
+                LyricComposition.SACRED_MANUSCRIPT
+            } else {
+                // 3. BeatWall v26.8 — Strict Anti-Repeat Rotation across 15 Distinct Upright Typography Designs
+                val showcasePool = listOf(
+                    LyricComposition.EDITORIAL_MARGIN,
+                    LyricComposition.MONOLITH_FOCUS,
+                    LyricComposition.GHOST_ECHO,
+                    LyricComposition.SWISS_TIMECODE,
+                    LyricComposition.DUET_DIALOGUE,
+                    LyricComposition.KINETIC_SPOTLIGHT,
+                    LyricComposition.CASCADING_STANZA,
+                    LyricComposition.NEON_HOLLOW,
+                    LyricComposition.CINEMA_SUBTITLES,
+                    LyricComposition.POSTER_STACK,
+                    LyricComposition.WATERLINE_MIRROR,
+                    LyricComposition.TYPEWRITER_NOTEBOOK,
+                    LyricComposition.RIGHT_SPINE_MAGAZINE,
+                    LyricComposition.COUPLET_PROGRESS,
+                    LyricComposition.RIBBON_WAVE,
+                    LyricComposition.SPLIT_CHROMA_FOIL,
+                    LyricComposition.WORD_AIR_REVEAL,
+                    LyricComposition.CENTER_OUT_BLOOM,
+                    LyricComposition.SINGLE_WORD_PULSE,
+                    LyricComposition.ARCHITECTURAL_STAIRCASE,
+                    LyricComposition.WHISPER_ECHO_DOUBLE,
+                    LyricComposition.BOOK_DROP_CAP,
+                    LyricComposition.CINEMA_HORIZON_RAILS
+                )
+                val freshCandidates = showcasePool.filter { it !in recentLyricStyles }
+                val pool = if (freshCandidates.isNotEmpty()) freshCandidates else showcasePool
+                pool[(h + recentLyricStyles.size) % pool.size]
             }
 
-            // 3. Grand Orchestral, Cinematic, Epic, Soundtrack -> Golden Archway Poetry
-            if (hay.contains("cinematic") || hay.contains("soundtrack") || hay.contains("epic") ||
-                hay.contains("hans zimmer") || hay.contains("overture") || hay.contains("requiem")
-            ) {
-                return LyricComposition.GOLDEN_ARCHWAY_POETRY
+            lastStylePickedTrackKey = st.trackKey
+            recentLyricStyles.addLast(picked)
+            while (recentLyricStyles.size > 7) {
+                recentLyricStyles.removeFirst()
             }
-
-            // 4. Indian Classical vocal, Odissi, Khayal, Thumri -> Raga-Swara Flow
-            if (mood.style == InstrumentalStyle.INDIAN_CLASSICAL ||
-                hay.contains("odissi") || hay.contains("khayal") || hay.contains("thumri") ||
-                hay.contains("raag") || hay.contains("raga") || hay.contains("bandish")
-            ) {
-                return LyricComposition.RAGA_SWARA_FLOW
-            }
-
-            // 5. Latin-script Western Classical, Piano-Vocal, Orchestral -> Musical Staff Poetry
-            if (!indic && (mood.style == InstrumentalStyle.WESTERN_CLASSICAL ||
-                    hay.contains("orchestra") || hay.contains("symphony") || hay.contains("opera") ||
-                    hay.contains("aria") || hay.contains("violin") || hay.contains("cello") ||
-                    hay.contains("debussy") || hay.contains("chopin") || hay.contains("beethoven") ||
-                    (hay.contains("piano") && h < 65))
-            ) {
-                return LyricComposition.MUSICAL_STAFF_POETRY
-            }
-
-            // 5b. Multi-Artist Duet detection (kept tasteful at ~8% in general rotation so Hindi multi-credit songs get full variety!)
-            val artistLow = st.artist.lowercase(Locale.US)
-            val isDuet = (artistLow.contains(",") || artistLow.contains(" & ") || artistLow.contains(" feat") ||
-                artistLow.contains(" ft.") || artistLow.contains(" with ") || artistLow.contains(" x ")) &&
-                !artistLow.contains("orchestra") && !artistLow.contains("philharmonic")
-
-            // 6. Acoustic, Unplugged, Indie, Folk, Emotional Ballads -> Calligraphic / Drifting Words / Cascading / Editorial
-            if (hay.contains("unplugged") || hay.contains("acoustic") || hay.contains("indie") ||
-                hay.contains("folk") || hay.contains("stripped") || hay.contains("night we met") ||
-                hay.contains("bengali") || hay.contains("rabindra")
-            ) {
-                return when {
-                    !indic && h < 34 -> LyricComposition.CALLIGRAPHIC_POETRY
-                    !indic && h < 56 -> LyricComposition.DRIFTING_WORDS
-                    h < 78 -> LyricComposition.CASCADING_STANZA
-                    else -> LyricComposition.EDITORIAL_MARGIN
-                }
-            }
-
-            // 7. Soothing, Sleep, Ambient, Lullaby & Late Night (never overriding energetic tracks)
-            val isEnergeticTrack = hay.contains("edm") || hay.contains("dj") || hay.contains("remix") ||
-                hay.contains("party") || hay.contains("dance") || hay.contains("club") ||
-                hay.contains("workout") || hay.contains("rock") || hay.contains("metal") ||
-                hay.contains("rap") || hay.contains("hip hop") || hay.contains("trance") ||
-                hay.contains("mashup") || hay.contains("anthem")
-            val isLateNight = (cachedHourOfDay >= 23 || cachedHourOfDay < 5) && !isEnergeticTrack
-            if (hay.contains("soothing") || hay.contains("sleep") || hay.contains("ambient") ||
-                hay.contains("lullaby") || hay.contains("calm") || hay.contains("relax") ||
-                hay.contains("lofi") || hay.contains("lo-fi") || isLateNight
-            ) {
-                return when {
-                    h < 48 -> LyricComposition.MONOLITH_FOCUS
-                    !indic && h < 72 -> LyricComposition.CALLIGRAPHIC_POETRY
-                    else -> LyricComposition.CASCADING_STANZA
-                }
-            }
-
-            // 8. BeatWall v25.4 — True Multi-Style Gallery Variety across consecutive songs!
-            return when {
-                h < 28 -> LyricComposition.DIAGONAL_FLOW
-                h < 44 -> LyricComposition.KINETIC_SPOTLIGHT
-                h < 60 -> LyricComposition.CALLIGRAPHIC_POETRY
-                h < 72 -> if (indic) LyricComposition.KINETIC_SPOTLIGHT else LyricComposition.DRIFTING_WORDS
-                h < 82 -> LyricComposition.EDITORIAL_MARGIN
-                h < 92 -> LyricComposition.CASCADING_STANZA
-                else -> if (isDuet) LyricComposition.DUET_DIALOGUE else LyricComposition.DIAGONAL_FLOW
-            }
+            return picked
         }
 
         private fun detectRefrainLines(lines: List<LyricLine>): BooleanArray {
@@ -1782,24 +1930,36 @@ class BeatWallService : WallpaperService() {
                     else -> 41L
                 }
                 val isMusicPlaying = (activeState?.isPlaying == true)
+                val isLyricActiveVsync = isMusicPlaying &&
+                    activeState?.lyrics?.isNotEmpty() == true &&
+                    activeState?.showLyrics == true &&
+                    !isLowBattery && !deviceSense.isHot && !deviceSense.isWarm && !cachedThermalThrottled
                 val minFrameGapNanos = idleGapMs * 1_000_000L
-                if (highRate || (frameTimeNanos - lastDrawNanos) >= (minFrameGapNanos - 2_000_000L)) {
+                val shouldDrawNow = when {
+                    highRate -> true
+                    isLyricActiveVsync -> {
+                        lyricVsyncParity = !lyricVsyncParity
+                        lyricVsyncParity
+                    }
+                    else -> (frameTimeNanos - lastDrawNanos) >= (minFrameGapNanos - 2_000_000L)
+                }
+                if (shouldDrawNow) {
                     lastDrawNanos = frameTimeNanos
                     drawFrame(frameTimeNanos)
                 }
 
                 if (needsAnimation()) {
                     frameScheduled = true
-                    if (highRate) {
-                        // Native 120 Hz Choreographer strictly during lyric scroll glide, crossfade, or unlock
+                    if (highRate || isLyricActiveVsync) {
+                        // BeatWall v26.7: Vsync-locked Choreographer for silky 120 Hz scroll glide & exact 60 Hz lyric sweep (zero judder!)
                         choreographer.postFrameCallback(this)
                     } else {
-                        // BeatWall v26.2 True Cool-Run: sleep render thread between paced frames (60/40/30 Hz) instead of 120 Hz wakeups
+                        // BeatWall v26.2 True Cool-Run: sleep render thread between paced frames (30/24/20 Hz) when idle or warm
                         val delayMs = if (isMusicPlaying) {
                             when {
                                 deviceSense.isHot -> 32L
                                 cachedThermalThrottled || deviceSense.isWarm -> 23L
-                                else -> 15L
+                                else -> 16L
                             }
                         } else {
                             idleGapMs
@@ -2183,12 +2343,46 @@ class BeatWallService : WallpaperService() {
                 }
             }
 
-            // Unified Living Canvas: Silk Ribbons glide lower & stay whisper-quiet behind active lyrics (gentle lift on Refrain Bloom)
+            // BeatWall v26.9 — 8-World Generative Non-Lyrics Audio-Art Showcase + Acoustic Silk Ribbons
             val refrainLift = (1f + 0.24f * refrainBloomSmooth) * outroCalm
+            val isSacredStage = (genreMood.style == InstrumentalStyle.SANSKRIT_DEVOTIONAL)
+            val activeNonLyricStage = nonLyricStageEngine.resolveStageForTrack(
+                state.trackKey,
+                auraConfig.nonLyricStageStyle,
+                isSacredStage
+            )
+            var drewCustomStage = false
+            if (noLyricAlpha > 4 && !isLongFormFocus && !isLowBattery) {
+                val liveBass = beatReactor.bass * beatReactor.liveMix
+                val liveMid = beatReactor.mid * beatReactor.liveMix
+                val liveTreble = beatReactor.treble * beatReactor.liveMix
+                val liveHit = beatReactor.beatHit * beatReactor.liveMix
+                drewCustomStage = nonLyricStageEngine.drawStage(
+                    canvas = canvas,
+                    width = width,
+                    height = height,
+                    centerY = baseRibbonCy,
+                    style = activeNonLyricStage,
+                    primary = primary,
+                    vibrant = vibrant,
+                    brightTip = brightTip,
+                    timeSec = timeSec,
+                    bass = liveBass,
+                    mid = liveMid,
+                    treble = liveTreble,
+                    beatHit = liveHit,
+                    masterAlpha = (noLyricAlpha * outroCalm).toInt().coerceIn(0, 255),
+                    density = density
+                )
+            }
             val backdropRibbonAlpha = (masterAlpha * 0.17f * refrainLift * maxOf(lyricModeBlend, 1f - loadingHold)).toInt().coerceIn(0, 255)
-            val silkAlpha = maxOf(noLyricAlpha, backdropRibbonAlpha)
+            val silkAlpha = if (drewCustomStage) {
+                maxOf((noLyricAlpha * 0.20f).toInt(), backdropRibbonAlpha)
+            } else {
+                maxOf(noLyricAlpha, backdropRibbonAlpha)
+            }
             if (silkAlpha > 2) {
-                val sunkRibbonCy = baseRibbonCy + (height * 0.78f - baseRibbonCy) * lyricModeBlend
+                val sunkRibbonCy = baseRibbonCy + (height * 0.78f - baseRibbonCy) * (if (drewCustomStage) 1f else lyricModeBlend)
                 drawSereneSilkRibbons(canvas, cx, sunkRibbonCy, vibrant, brightTip, timeSec, silkAlpha, wavePhysicsMode)
             }
 
@@ -3146,8 +3340,7 @@ class BeatWallService : WallpaperService() {
                     calmFallbackTimer = 0f
                     calmFallbackStep = (calmFallbackStep + 1) % 10
                 }
-                val serenePath = intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 4, 2)
-                serenePath[calmFallbackStep]
+                serenePathBuf[calmFallbackStep]
             }
             if (rawTargetIdx == pendingScaleIdx) {
                 pendingScaleHoldSec += dtSec
@@ -3208,10 +3401,8 @@ class BeatWallService : WallpaperService() {
                         else -> 0 // quarter note
                     }
                 } else {
-                    val sereneStaff = floatArrayOf(0.24f, 0.36f, 0.48f, 0.62f, 0.74f, 0.58f, 0.42f, 0.30f)
-                    val sereneKinds = intArrayOf(0, 1, 2, 0, 4, 1, 3, 5)
-                    noteSlotPitch[slot] = sereneStaff[noteNextSlot % sereneStaff.size]
-                    noteSlotKind[slot] = sereneKinds[noteNextSlot % sereneKinds.size]
+                    noteSlotPitch[slot] = sereneStaffBuf[noteNextSlot % sereneStaffBuf.size]
+                    noteSlotKind[slot] = sereneKindsBuf[noteNextSlot % sereneKindsBuf.size]
                 }
             }
         }
@@ -4255,10 +4446,9 @@ class BeatWallService : WallpaperService() {
             val goldCore = ColorUtils.blendARGB(0xFFFFF7D6.toInt(), brightTip, 0.22f)
             val dustTint = ColorUtils.blendARGB(0xFFFDE68A.toInt(), brightTip, 0.28f)
 
-            // BeatWall v25.4 — Full Bottom-to-Top Floating Golden Musical Notes in BOTH No-Lyrics & Lyrics modes!
-            // During lyrics, stays softly translucent (~46%) so notes glide elegantly behind lyrics all the way up!
+            // BeatWall v26.7 — Dim & margin-bias floating golden notes (~22%) during lyrics so text stays razor-clean
             val maxRisePx = height * (0.64f - 0.08f * lyricBlend)
-            val modeAlphaScale = (0.90f - 0.44f * lyricBlend) * refrainLift.coerceIn(0.85f, 1.20f)
+            val modeAlphaScale = (0.90f - 0.68f * lyricBlend) * refrainLift.coerceIn(0.85f, 1.20f)
             val baseTextSize = width * 0.048f
 
             for (i in 0 until risingNoteCount) {
@@ -4275,10 +4465,16 @@ class BeatWallService : WallpaperService() {
                 val riseEase = 1f - (1f - age) * (1f - age) * 0.35f
                 val y = originY - maxRisePx * age * riseEase
 
-                // On Sitar/Indian classical, bias origin slightly left-to-center and curve gracefully rightward
-                val startNorm = if (isIndianStyle) (0.14f + riseStartX[i] * 0.56f) else riseStartX[i]
+                // On Sitar/Indian classical, bias origin slightly left-to-center; during lyrics, push gently to left/right margins
+                val baseStartNorm = if (isIndianStyle) (0.14f + riseStartX[i] * 0.56f) else riseStartX[i]
+                val marginNorm = if (baseStartNorm < 0.5f) {
+                    0.06f + (baseStartNorm * 0.30f)
+                } else {
+                    0.79f + ((baseStartNorm - 0.5f) * 0.30f)
+                }
+                val startNorm = baseStartNorm + (marginNorm - baseStartNorm) * lyricBlend
                 val sway = sin((timeSec * 1.15 + riseSwayPhase[i] + age * 4.2)).toFloat() * riseSwayAmp[i]
-                val x = (width * (startNorm + riseDriftX[i] * age + sway)).coerceIn(width * 0.06f, width * 0.94f)
+                val x = (width * (startNorm + riseDriftX[i] * age + sway)).coerceIn(width * 0.05f, width * 0.95f)
 
                 val depthAlpha = 0.58f + 0.42f * ((riseScale[i] - 0.64f) / 0.60f).coerceIn(0f, 1f)
                 val noteAlpha = (masterAlpha * modeAlphaScale * env * depthAlpha).toInt().coerceIn(0, 255)
@@ -5108,9 +5304,31 @@ class BeatWallService : WallpaperService() {
                 LyricComposition.CASCADING_STANZA -> 3
                 LyricComposition.MUSICAL_STAFF_POETRY -> 3
                 LyricComposition.EDITORIAL_MARGIN -> 4
+                LyricComposition.SWISS_TIMECODE -> 4
+                LyricComposition.GHOST_ECHO -> 2
+                LyricComposition.NEON_HOLLOW -> 2
+                LyricComposition.CINEMA_SUBTITLES -> 1
+                LyricComposition.POSTER_STACK -> 1
+                LyricComposition.WATERLINE_MIRROR -> 1
+                LyricComposition.TYPEWRITER_NOTEBOOK -> 3
+                LyricComposition.RIGHT_SPINE_MAGAZINE -> 4
+                LyricComposition.COUPLET_PROGRESS -> 1
+                LyricComposition.RIBBON_WAVE -> 2
+                LyricComposition.SPLIT_CHROMA_FOIL -> 2
+                LyricComposition.WORD_AIR_REVEAL -> 2
+                LyricComposition.CENTER_OUT_BLOOM -> 2
+                LyricComposition.SINGLE_WORD_PULSE -> 1
+                LyricComposition.ARCHITECTURAL_STAIRCASE -> 3
+                LyricComposition.WHISPER_ECHO_DOUBLE -> 2
+                LyricComposition.BOOK_DROP_CAP -> 3
+                LyricComposition.CINEMA_HORIZON_RAILS -> 1
                 LyricComposition.DIAGONAL_FLOW -> 5
             }
-            val start = if (composition == LyricComposition.MONOLITH_FOCUS) {
+            val start = if (composition == LyricComposition.MONOLITH_FOCUS ||
+                composition == LyricComposition.CINEMA_SUBTITLES ||
+                composition == LyricComposition.WATERLINE_MIRROR ||
+                composition == LyricComposition.COUPLET_PROGRESS
+            ) {
                 visualCenterIdx.coerceAtLeast(0)
             } else {
                 (visualCenterIdx - windowHalf).coerceAtLeast(0)
@@ -5135,6 +5353,24 @@ class BeatWallService : WallpaperService() {
                 LyricComposition.DUET_DIALOGUE -> 6.6f
                 LyricComposition.CASCADING_STANZA -> 6.8f
                 LyricComposition.EDITORIAL_MARGIN -> 7.6f
+                LyricComposition.SWISS_TIMECODE -> 7.6f
+                LyricComposition.GHOST_ECHO -> 5.6f
+                LyricComposition.NEON_HOLLOW -> 5.6f
+                LyricComposition.CINEMA_SUBTITLES -> 6.8f
+                LyricComposition.POSTER_STACK -> 5.0f
+                LyricComposition.WATERLINE_MIRROR -> 4.6f
+                LyricComposition.TYPEWRITER_NOTEBOOK -> 7.2f
+                LyricComposition.RIGHT_SPINE_MAGAZINE -> 7.6f
+                LyricComposition.COUPLET_PROGRESS -> 4.8f
+                LyricComposition.RIBBON_WAVE -> 5.4f
+                LyricComposition.SPLIT_CHROMA_FOIL -> 5.6f
+                LyricComposition.WORD_AIR_REVEAL -> 5.8f
+                LyricComposition.CENTER_OUT_BLOOM -> 5.4f
+                LyricComposition.SINGLE_WORD_PULSE -> 4.8f
+                LyricComposition.ARCHITECTURAL_STAIRCASE -> 6.8f
+                LyricComposition.WHISPER_ECHO_DOUBLE -> 5.4f
+                LyricComposition.BOOK_DROP_CAP -> 6.8f
+                LyricComposition.CINEMA_HORIZON_RAILS -> 4.8f
                 LyricComposition.DIAGONAL_FLOW -> 9.0f
             }
             val homeStep = (clipH / homeDivisor).coerceAtLeast(safeStep * 0.92f)
@@ -5158,6 +5394,24 @@ class BeatWallService : WallpaperService() {
                 LyricComposition.DRIFTING_WORDS -> "Drifting Words"
                 LyricComposition.KINETIC_SPOTLIGHT -> "Kinetic Spotlight"
                 LyricComposition.DUET_DIALOGUE -> "Duet Dialogue"
+                LyricComposition.GHOST_ECHO -> "Ghost Echo"
+                LyricComposition.SWISS_TIMECODE -> "Swiss Timecode"
+                LyricComposition.NEON_HOLLOW -> "Neon Hollow"
+                LyricComposition.CINEMA_SUBTITLES -> "Cinema Subtitles"
+                LyricComposition.POSTER_STACK -> "Poster Stack"
+                LyricComposition.WATERLINE_MIRROR -> "Waterline Mirror"
+                LyricComposition.TYPEWRITER_NOTEBOOK -> "Typewriter Notebook"
+                LyricComposition.RIGHT_SPINE_MAGAZINE -> "Right-Spine Magazine"
+                LyricComposition.COUPLET_PROGRESS -> "Couplet Progress"
+                LyricComposition.RIBBON_WAVE -> "Ribbon Wave"
+                LyricComposition.SPLIT_CHROMA_FOIL -> "Split-Chroma Foil"
+                LyricComposition.WORD_AIR_REVEAL -> "Word Air Reveal"
+                LyricComposition.CENTER_OUT_BLOOM -> "Center-Out Bloom"
+                LyricComposition.SINGLE_WORD_PULSE -> "Single-Word Pulse"
+                LyricComposition.ARCHITECTURAL_STAIRCASE -> "Architectural Staircase"
+                LyricComposition.WHISPER_ECHO_DOUBLE -> "Whisper-Echo Double"
+                LyricComposition.BOOK_DROP_CAP -> "Illuminated Drop-Cap"
+                LyricComposition.CINEMA_HORIZON_RAILS -> "Cinema Horizon Rails"
             }
             val rawVibrant = boostLyricAccent(accentColor)
             val nowInkMs = android.os.SystemClock.elapsedRealtime()
@@ -5198,12 +5452,40 @@ class BeatWallService : WallpaperService() {
             val activeGlowColor = (vibrantColor and 0x00FFFFFF) or (qGlowAlpha shl 24)
             val activeGlowRadius = ((width * (0.016f + 0.005f * bloomAmt)).coerceIn(8f, 26f) + 0.5f).toInt().toFloat()
 
+            // BeatWall v26.7 — Design 3: GHOST_ECHO massive whisper-faint drifting watermark behind upright lyrics
+            if (composition == LyricComposition.GHOST_ECHO && approxIdx in state.lyrics.indices && masterAlpha > 20) {
+                val ghostWords = if (isCurrentTrack) {
+                    if (approxIdx in lyricWords.indices) lyricWords[approxIdx] else emptyArray()
+                } else {
+                    if (approxIdx in prevLyricWords.indices) prevLyricWords[approxIdx] else emptyArray()
+                }
+                val heroWord = ghostWords.maxByOrNull { it.length }?.trim().orEmpty()
+                if (heroWord.length >= 2) {
+                    val watermarkText = if (Romanizer.containsIndicScript(heroWord)) heroWord else heroWord.uppercase(Locale.US)
+                    ghostWatermarkPaint.typeface = if (Romanizer.containsIndicScript(heroWord)) fontDevanagariSerif else fontModernSansHeavy
+                    ghostWatermarkPaint.textSize = (width * 0.23f).coerceAtMost(280f)
+                    val wMeasured = ghostWatermarkPaint.measureText(watermarkText)
+                    if (wMeasured > width * 0.94f && wMeasured > 1f) {
+                        ghostWatermarkPaint.textSize *= (width * 0.94f / wMeasured)
+                    }
+                    val ghostAlpha = (masterAlpha * 0.085f).toInt().coerceIn(0, 24)
+                    ghostWatermarkPaint.color = (vibrantColor and 0x00FFFFFF) or (ghostAlpha shl 24)
+                    val driftX = sin((frameTimeNanos * 1e-9) * 0.38).toFloat() * width * 0.045f
+                    val ghostY = centerY + ghostWatermarkPaint.textSize * 0.34f
+                    canvas.drawText(watermarkText, width * 0.50f + driftX, ghostY, ghostWatermarkPaint)
+                }
+            }
+
             for (i in start..end) {
                 val layout = layouts[i]
                 val rawOffset = yCenters[i] - scrollY
                 val lineOffset = rawOffset * spreadRatio
-                val monolithDrop = if (composition == LyricComposition.MONOLITH_FOCUS) height * 0.045f * (1f - lockBlend) else 0f
-                val yPos = centerY + monolithDrop + lineOffset - (layout.height / 2f)
+                val verticalShift = when (composition) {
+                    LyricComposition.MONOLITH_FOCUS -> height * 0.045f * (1f - lockBlend)
+                    LyricComposition.CINEMA_SUBTITLES -> height * 0.145f * (1f - lockBlend)
+                    else -> 0f
+                }
+                val yPos = centerY + verticalShift + lineOffset - (layout.height / 2f)
 
                 val topFade = smoothstep((yPos - clipTop) / mistZone)
                 val botFade = smoothstep((clipBottom - (yPos + layout.height)) / mistZone)
@@ -5333,10 +5615,45 @@ class BeatWallService : WallpaperService() {
                         pivotX = layout.width / 2f
                     }
                     LyricComposition.MONOLITH_FOCUS -> {
-                        // Peak OLED minimalism: luminous active line slightly below center + 1 whisper-faint upcoming line
-                        scale = (1.08f - 0.40f * smoothstep((stepDist / 1.8f).coerceIn(0f, 1f))).coerceIn(0.68f, 1.08f)
+                        // Design 2: Cinema Monolith — massive crisp active hero line + 1 whisper-faint preview line
+                        scale = (1.14f - 0.44f * smoothstep((stepDist / 1.6f).coerceIn(0f, 1f))).coerceIn(0.68f, 1.14f)
                         dx = 0f
                         pivotX = layout.width / 2f
+                    }
+                    LyricComposition.GHOST_ECHO -> {
+                        // Design 3: Ghost Echo — crisp upright foreground floating over massive drifting watermark
+                        scale = (1.06f - 0.34f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.SWISS_TIMECODE -> {
+                        // Design 4: Swiss Timecode — flush-left upright sans + monospace 2-digit index in left gutter + hairline
+                        scale = (1.03f - 0.22f * smoothstep((stepDist / 3.2f).coerceIn(0f, 1f))).coerceIn(0.80f, 1.03f)
+                        val marginLeft = width * 0.168f
+                        dx = marginLeft - centerX
+                        pivotX = 0f
+                        if (lineAlpha > 14) {
+                            val gutterX = width * 0.064f
+                            timecodeGutterPaint.textSize = (density * 11.5f).coerceIn(22f, 38f)
+                            val idxLabel = "%02d".format((i + 1).coerceAtMost(99))
+                            val gutterAlpha = if (i == approxIdx) (lineAlpha * 0.92f).toInt().coerceIn(0, 235) else (lineAlpha * 0.42f).toInt().coerceIn(0, 110)
+                            timecodeGutterPaint.color = if (i == approxIdx) {
+                                (vibrantColor and 0x00FFFFFF) or (gutterAlpha shl 24)
+                            } else {
+                                (unsungRgb and 0x00FFFFFF) or (gutterAlpha shl 24)
+                            }
+                            val baselineY = yPos + layout.getLineBaseline(0).toFloat()
+                            canvas.drawText(idxLabel, gutterX, baselineY, timecodeGutterPaint)
+                        }
+                        if (i == approxIdx && lineAlpha > 24) {
+                            val ruleY = yPos + layout.height + density * 9f
+                            ribbonPaint.style = Paint.Style.STROKE
+                            ribbonPaint.strokeCap = Paint.Cap.ROUND
+                            ribbonPaint.strokeWidth = density * 1.1f
+                            ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, 0xFFFFFDF8.toInt(), 0.45f)
+                            ribbonPaint.alpha = (lineAlpha * 0.55f).toInt().coerceIn(0, 150)
+                            canvas.drawLine(width * 0.168f, ruleY, width * 0.88f, ruleY, ribbonPaint)
+                        }
                     }
                     LyricComposition.GOLDEN_ARCHWAY_POETRY -> {
                         // Grand centered verse framed above a golden architectural arch backdrop
@@ -5391,11 +5708,186 @@ class BeatWallService : WallpaperService() {
                         pivotX = layout.width / 2f
                     }
                     LyricComposition.DUET_DIALOGUE -> {
-                        // Alternating two-voice dialogue with subtle left/right poetic shift & cyan/rose-gold color duality
-                        scale = (1.06f - 0.34f * smoothstep((stepDist / 2.6f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.06f)
-                        val duetShift = if (i % 2 == 0) -width * 0.055f else width * 0.055f
-                        val maxSafeShift = ((width * 0.90f - maxLw * scale) * 0.42f).coerceAtLeast(0f)
+                        // Design 5: Duet Split — clear alternating left (ice-cyan) & right (rose-gold) call-and-response
+                        scale = (1.05f - 0.30f * smoothstep((stepDist / 2.6f).coerceIn(0f, 1f))).coerceIn(0.72f, 1.05f)
+                        val duetShift = if (i % 2 == 0) -width * 0.125f else width * 0.125f
+                        val maxSafeShift = ((width * 0.92f - maxLw * scale) * 0.48f).coerceAtLeast(width * 0.06f)
                         dx = duetShift.coerceIn(-maxSafeShift, maxSafeShift)
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.NEON_HOLLOW -> {
+                        // Design 9: Neon Hollow-to-Fill — bold centered beat-reactive typography
+                        val beatKick = if (i == approxIdx && isPlaying) (beatReactor.bass * beatReactor.liveMix * 0.045f) else 0f
+                        scale = (1.06f + beatKick - 0.32f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.72f, 1.12f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.CINEMA_SUBTITLES -> {
+                        // Design 10: Cinema Subtitles — clean widescreen lower-third framing
+                        scale = (1.00f - 0.18f * smoothstep((stepDist / 1.8f).coerceIn(0f, 1f))).coerceIn(0.82f, 1.00f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.POSTER_STACK -> {
+                        // Design 11: Poster Kinetic Stack — editorial magazine poster hero
+                        scale = (1.04f - 0.36f * smoothstep((stepDist / 1.8f).coerceIn(0f, 1f))).coerceIn(0.68f, 1.04f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.WATERLINE_MIRROR -> {
+                        // Design 12: Waterline Mirror — sharp serif above whisper-thin shimmering horizon
+                        scale = (1.06f - 0.38f * smoothstep((stepDist / 1.8f).coerceIn(0f, 1f))).coerceIn(0.68f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                        if (i == approxIdx && lineAlpha > 24) {
+                            val horizonY = yPos + layout.height + density * 7f
+                            val halfW = (maxLw * 0.54f).coerceIn(width * 0.18f, width * 0.42f)
+                            ribbonPaint.style = Paint.Style.STROKE
+                            ribbonPaint.strokeCap = Paint.Cap.ROUND
+                            ribbonPaint.strokeWidth = density * 0.9f
+                            ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, Color.WHITE, 0.55f)
+                            ribbonPaint.alpha = (lineAlpha * 0.36f).toInt().coerceIn(0, 96)
+                            canvas.drawLine(width * 0.5f - halfW, horizonY, width * 0.5f + halfW, horizonY, ribbonPaint)
+                        }
+                    }
+                    LyricComposition.TYPEWRITER_NOTEBOOK -> {
+                        // Design 13: Typewriter Notebook — flush-left monospace lyricist margin
+                        scale = (1.02f - 0.20f * smoothstep((stepDist / 3.0f).coerceIn(0f, 1f))).coerceIn(0.80f, 1.02f)
+                        val marginLeft = width * 0.105f
+                        dx = marginLeft - centerX
+                        pivotX = 0f
+                    }
+                    LyricComposition.RIGHT_SPINE_MAGAZINE -> {
+                        // Design 14: Right-Spine Magazine — flush-right editorial column with live % progress spine
+                        scale = (1.03f - 0.24f * smoothstep((stepDist / 3.2f).coerceIn(0f, 1f))).coerceIn(0.78f, 1.03f)
+                        val rightAnchor = width * 0.865f
+                        dx = (rightAnchor - layout.width) - centerX
+                        pivotX = layout.width.toFloat()
+                        if (i == approxIdx && lineAlpha > 20) {
+                            val spineX = width * 0.905f
+                            val barTop = yPos + density * 4f
+                            val barBot = yPos + layout.height - density * 4f
+                            if (barBot > barTop) {
+                                ribbonPaint.style = Paint.Style.STROKE
+                                ribbonPaint.strokeCap = Paint.Cap.ROUND
+                                ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, 0xFFFFFDF8.toInt(), 0.50f)
+                                ribbonPaint.strokeWidth = density * 1.8f
+                                ribbonPaint.alpha = (lineAlpha * 0.82f).toInt().coerceIn(0, 220)
+                                canvas.drawLine(spineX, barTop, spineX, barBot, ribbonPaint)
+                            }
+                            val pct = if (state.durationMs > 1000L) {
+                                ((posMs * 100L) / state.durationMs).toInt().coerceIn(0, 99)
+                            } else {
+                                ((approxIdx * 100) / maxIdx.coerceAtLeast(1)).coerceIn(0, 99)
+                            }
+                            timecodeGutterPaint.textSize = (density * 10.5f).coerceIn(20f, 34f)
+                            timecodeGutterPaint.color = (vibrantColor and 0x00FFFFFF) or (((lineAlpha * 0.85f).toInt().coerceIn(0, 215)) shl 24)
+                            canvas.drawText("%02d%%".format(pct), width * 0.916f, yPos + layout.getLineBaseline(0).toFloat(), timecodeGutterPaint)
+                        }
+                    }
+                    LyricComposition.COUPLET_PROGRESS -> {
+                        // Design 15: Couplet + Vocal Progress Bar — tight 2-line poetic couplet with live hairline
+                        scale = (1.06f - 0.26f * smoothstep((stepDist / 1.6f).coerceIn(0f, 1f))).coerceIn(0.78f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.RIBBON_WAVE -> {
+                        // Design 16: Floating Ribbon Wave — gentle breathing sine-wave words
+                        scale = (1.05f - 0.34f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.05f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.SPLIT_CHROMA_FOIL -> {
+                        // Design 17: Split-Chroma Foil — luxury vertical duotone metallic gradient
+                        scale = (1.08f - 0.36f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.08f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.WORD_AIR_REVEAL -> {
+                        // Design 18: Word-by-Word Air Reveal — words rise & fade live in mid-air
+                        scale = (1.06f - 0.34f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.CENTER_OUT_BLOOM -> {
+                        // Design 19: Center-Out Stage Bloom — symmetrical illumination from dead center
+                        scale = (1.07f - 0.36f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.68f, 1.07f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.SINGLE_WORD_PULSE -> {
+                        // Design 20: Single-Word Concert Pulse — huge isolated active word
+                        scale = (1.06f - 0.42f * smoothstep((stepDist / 1.6f).coerceIn(0f, 1f))).coerceIn(0.64f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.ARCHITECTURAL_STAIRCASE -> {
+                        // Design 21: Architectural Staircase — clean 4-column stepping cascade
+                        scale = (1.03f - 0.22f * smoothstep((stepDist / 3.0f).coerceIn(0f, 1f))).coerceIn(0.80f, 1.03f)
+                        val stepCol = when (i % 4) {
+                            0 -> 0.085f
+                            1 -> 0.145f
+                            2 -> 0.205f
+                            else -> 0.265f
+                        }
+                        val safeLeft = (width * stepCol).coerceAtMost((width * 0.94f - maxLw * scale).coerceAtLeast(width * 0.07f))
+                        dx = safeLeft - centerX
+                        pivotX = 0f
+                        if (i == approxIdx && lineAlpha > 20) {
+                            val tickY = yPos + layout.height * 0.5f
+                            ribbonPaint.style = Paint.Style.STROKE
+                            ribbonPaint.strokeCap = Paint.Cap.ROUND
+                            ribbonPaint.strokeWidth = density * 1.4f
+                            ribbonPaint.color = vibrantColor
+                            ribbonPaint.alpha = (lineAlpha * 0.78f).toInt().coerceIn(0, 210)
+                            val tickStart = (safeLeft - width * 0.055f).coerceAtLeast(width * 0.04f)
+                            canvas.drawLine(tickStart, tickY, safeLeft - density * 8f, tickY, ribbonPaint)
+                        }
+                    }
+                    LyricComposition.WHISPER_ECHO_DOUBLE -> {
+                        // Design 22: Whisper-Echo Double Vision — ultra-thin serif/sans with offset bass-reactive echo
+                        scale = (1.06f - 0.34f * smoothstep((stepDist / 2.2f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.06f)
+                        dx = 0f
+                        pivotX = layout.width / 2f
+                    }
+                    LyricComposition.BOOK_DROP_CAP -> {
+                        // Design 23: Illuminated Book Drop-Cap — flush-left literary serif with golden Drop-Cap gutter
+                        scale = (1.04f - 0.24f * smoothstep((stepDist / 3.0f).coerceIn(0f, 1f))).coerceIn(0.78f, 1.04f)
+                        val marginLeft = width * 0.185f
+                        dx = marginLeft - centerX
+                        pivotX = 0f
+                        if (i == approxIdx && lineAlpha > 24 && i in state.lyrics.indices) {
+                            val rawTxt = state.lyrics[i].text.trim()
+                            if (rawTxt.isNotEmpty()) {
+                                val firstCh = rawTxt[0]
+                                if (!Romanizer.containsIndicScript(rawTxt) && firstCh.isLetter()) {
+                                    // BeatWall v27.1 — Subtle 28% gilded watermark monogram + crisp golden chapter ornament (no visual doubling)
+                                    dropCapPaint.typeface = fontClassicalSerif
+                                    dropCapPaint.textSize = (layout.paint.textSize * 1.48f).coerceAtMost(width * 0.14f)
+                                    dropCapPaint.color = (0x00FFD56B) or (((lineAlpha * 0.28f).toInt().coerceIn(0, 74)) shl 24)
+                                    val capBaseY = yPos + layout.getLineBaseline(0).toFloat() + density * 4f
+                                    canvas.drawText(firstCh.uppercaseChar().toString(), width * 0.056f, capBaseY, dropCapPaint)
+                                    ribbonPaint.style = Paint.Style.STROKE
+                                    ribbonPaint.strokeCap = Paint.Cap.ROUND
+                                    ribbonPaint.strokeWidth = density * 1.35f
+                                    ribbonPaint.color = 0xFFFFD56B.toInt()
+                                    ribbonPaint.alpha = (lineAlpha * 0.68f).toInt().coerceIn(0, 178)
+                                    val ornamentX = width * 0.152f
+                                    canvas.drawLine(ornamentX, yPos + density * 3f, ornamentX, yPos + layout.height - density * 3f, ribbonPaint)
+                                } else {
+                                    // Clean golden illuminated manuscript jewel for Devanagari/Odia
+                                    motePaint.style = Paint.Style.FILL
+                                    motePaint.color = 0xFFF59E0B.toInt()
+                                    motePaint.alpha = (lineAlpha * 0.85f).toInt().coerceIn(0, 225)
+                                    canvas.drawCircle(width * 0.115f, yPos + layout.height * 0.48f, density * 4.2f, motePaint)
+                                }
+                            }
+                        }
+                    }
+                    LyricComposition.CINEMA_HORIZON_RAILS -> {
+                        // Design 24: Cinema Horizon Rails — top & bottom horizontal framing rails (zero box sides)
+                        scale = (1.05f - 0.34f * smoothstep((stepDist / 1.8f).coerceIn(0f, 1f))).coerceIn(0.70f, 1.05f)
+                        dx = 0f
                         pivotX = layout.width / 2f
                     }
                 }
@@ -5405,15 +5897,10 @@ class BeatWallService : WallpaperService() {
                     scale * (1f + 0.045f * refrainBloomSmooth)
                 } else scale
 
-                // BeatWall v25.1 — Signature Poster-Grade Upward Tilt on diagonal, spotlight & duet layouts
+                // BeatWall v26.7 — Crisp 0-degree upright editorial typography across all 8 showcase designs
                 val tiltDeg = when (composition) {
-                    LyricComposition.DIAGONAL_FLOW -> -5.8f
-                    LyricComposition.CASCADING_STANZA -> -4.8f
-                    LyricComposition.MUSICAL_STAFF_POETRY -> -6.2f
-                    LyricComposition.MONOLITH_FOCUS -> -4.5f
-                    LyricComposition.CALLIGRAPHIC_POETRY -> -5.5f
-                    LyricComposition.KINETIC_SPOTLIGHT -> -5.2f
-                    LyricComposition.DUET_DIALOGUE -> if (i % 2 == 0) -4.2f else 3.8f
+                    LyricComposition.DIAGONAL_FLOW -> -4.2f
+                    LyricComposition.CALLIGRAPHIC_POETRY -> -3.5f
                     else -> 0f
                 }
 
@@ -5491,8 +5978,8 @@ class BeatWallService : WallpaperService() {
                         val blockMidY = layout.height * 0.5f + wordPaint.textSize * 0.32f
                         val firstRowY = blockMidY - (if (numRows == 2) rowGapY * 0.5f else 0f)
                         val spaceW = wordPaint.measureText("  ")
-                        val waveY = floatArrayOf(-0.14f, 0.14f, -0.11f, 0.12f, -0.13f, 0.11f, -0.10f, 0.13f, 0f)
-                        val waveAng = floatArrayOf(-3.2f, 2.8f, -2.5f, 3.0f, -2.6f, 2.4f, -2.8f, 2.2f, 0f)
+                        val waveY = driftWaveYBuf
+                        val waveAng = driftWaveAngBuf
                         for (rowIdx in 0 until numRows) {
                             val rStart = if (rowIdx == 0) 0 else rowSplit
                             val rEnd = if (rowIdx == 0) rowSplit else wordCount
@@ -5524,6 +6011,251 @@ class BeatWallService : WallpaperService() {
                             }
                         }
                         wordPaint.textAlign = prevAlign
+                    } else if (composition == LyricComposition.SPLIT_CHROMA_FOIL && i == approxIdx && lineAlpha > 20) {
+                        // Design 17: SPLIT_CHROMA_FOIL — luxury warm-ivory top melting into vibrant accent bottom (zero-alloc fade via paint.alpha)
+                        val foilTop = 0xFFFFFDF8.toInt()
+                        val foilBot = (vibrantColor and 0x00FFFFFF) or (0xFF shl 24)
+                        layout.paint.style = Paint.Style.FILL
+                        layout.paint.shader = getCachedVerticalFoilShader(foilTop, foilBot, layout.height.toFloat())
+                        layout.paint.alpha = lineAlpha
+                        layout.draw(canvas)
+                        layout.paint.shader = null
+                        layout.paint.alpha = 255
+                    } else if (composition == LyricComposition.WORD_AIR_REVEAL && i == approxIdx && lineAlpha > 20 && preSplitWords.size >= 2) {
+                        // Design 18: WORD_AIR_REVEAL — each word smoothly rises & fades into mid-air as sung
+                        val wordPaint = layout.paint
+                        wordPaint.shader = null
+                        wordPaint.style = Paint.Style.FILL
+                        val prevAlign = wordPaint.textAlign
+                        val prevSize = wordPaint.textSize
+                        wordPaint.textAlign = Paint.Align.LEFT
+                        val allWords = preSplitWords
+                        val midSplit = if (allWords.size >= 5) (allWords.size + 1) / 2 else allWords.size
+                        val numRows = if (midSplit < allWords.size) 2 else 1
+                        val rowH = prevSize * 1.34f
+                        val blockTop = (layout.height * 0.5f) - ((numRows - 1) * rowH * 0.5f) + prevSize * 0.34f
+                        val spaceW = wordPaint.measureText(" ") * 1.15f
+                        for (rIdx in 0 until numRows) {
+                            val rStart = if (rIdx == 0) 0 else midSplit
+                            val rEnd = if (rIdx == 0) midSplit else allWords.size
+                            var rowW = 0f
+                            for (k in rStart until rEnd) {
+                                rowW += wordPaint.measureText(allWords[k])
+                                if (k < rEnd - 1) rowW += spaceW
+                            }
+                            val rowFit = if (rowW > layout.width * 0.94f && rowW > 1f) (layout.width * 0.94f / rowW) else 1f
+                            var curX = (layout.width - rowW * rowFit) * 0.5f
+                            val rowY = blockTop + rIdx * rowH
+                            wordPaint.textSize = prevSize * rowFit
+                            val fitSpace = spaceW * rowFit
+                            for (k in rStart until rEnd) {
+                                val wTxt = allWords[k]
+                                val wW = wordPaint.measureText(wTxt)
+                                val wordStartFrac = (k.toFloat() / allWords.size.toFloat()) * 0.88f
+                                val reveal = ((totalSweepFrac - wordStartFrac) / 0.14f).coerceIn(0f, 1f)
+                                val eased = reveal * reveal * (3f - 2f * reveal)
+                                val wAlpha = (lineAlpha * (0.08f + 0.92f * eased)).toInt().coerceIn(0, 255)
+                                val riseY = (1f - eased) * density * 11f
+                                wordPaint.color = (if (eased > 0.35f) lineSungRgb else lineUnsungRgb) or (wAlpha shl 24)
+                                canvas.drawText(wTxt, curX, rowY + riseY, wordPaint)
+                                curX += wW + fitSpace
+                            }
+                        }
+                        wordPaint.textSize = prevSize
+                        wordPaint.textAlign = prevAlign
+                    } else if (composition == LyricComposition.CENTER_OUT_BLOOM && i == approxIdx && lineAlpha > 20) {
+                        // Design 19: CENTER_OUT_BLOOM — illuminates symmetrically outward from dead center
+                        layout.paint.shader = null
+                        layout.paint.style = Paint.Style.FILL
+                        layout.paint.color = unsungTint
+                        layout.draw(canvas)
+                        val halfReveal = (layout.width * 0.52f) * totalSweepFrac.coerceIn(0.02f, 1f)
+                        val midX = layout.width * 0.5f
+                        canvas.save()
+                        canvas.clipRect(midX - halfReveal, -24f, midX + halfReveal, layout.height + 24f)
+                        layout.paint.color = sungTint
+                        layout.draw(canvas)
+                        canvas.restore()
+                    } else if (composition == LyricComposition.SINGLE_WORD_PULSE && i == approxIdx && lineAlpha > 20 && preSplitWords.isNotEmpty()) {
+                        // Design 20: SINGLE_WORD_PULSE — isolated massive active word centered with sleek progress tick
+                        val wordPaint = layout.paint
+                        wordPaint.shader = null
+                        wordPaint.style = Paint.Style.FILL
+                        val prevAlign = wordPaint.textAlign
+                        val prevSize = wordPaint.textSize
+                        val wIdx = (totalSweepFrac * preSplitWords.size).toInt().coerceIn(0, preSplitWords.lastIndex)
+                        val activeWord = preSplitWords[wIdx]
+                        wordPaint.textAlign = Paint.Align.CENTER
+                        var bigSize = (prevSize * 1.44f).coerceAtMost(width * 0.15f)
+                        wordPaint.textSize = bigSize
+                        val mw = wordPaint.measureText(activeWord)
+                        if (mw > layout.width * 0.92f && mw > 1f) {
+                            bigSize *= (layout.width * 0.92f / mw)
+                            wordPaint.textSize = bigSize
+                        }
+                        val midX = layout.width * 0.5f
+                        val baseY = layout.height * 0.5f + bigSize * 0.34f
+                        if (useActiveGlow) {
+                            wordPaint.style = Paint.Style.STROKE
+                            wordPaint.strokeWidth = density * 4.4f
+                            wordPaint.strokeJoin = Paint.Join.ROUND
+                            wordPaint.color = strokeGlowCol
+                            canvas.drawText(activeWord, midX, baseY, wordPaint)
+                            wordPaint.style = Paint.Style.FILL
+                        }
+                        wordPaint.color = sungTint
+                        canvas.drawText(activeWord, midX, baseY, wordPaint)
+                        // Sleek word-index progress tick below
+                        val tickW = width * 0.18f
+                        val tickY = baseY + density * 18f
+                        ribbonPaint.style = Paint.Style.STROKE
+                        ribbonPaint.strokeCap = Paint.Cap.ROUND
+                        ribbonPaint.strokeWidth = density * 1.8f
+                        ribbonPaint.color = (vibrantColor and 0x00FFFFFF) or (((lineAlpha * 0.72f).toInt().coerceIn(0, 195)) shl 24)
+                        canvas.drawLine(midX - tickW * 0.5f, tickY, midX - tickW * 0.5f + tickW * totalSweepFrac.coerceIn(0.05f, 1f), tickY, ribbonPaint)
+                        wordPaint.textSize = prevSize
+                        wordPaint.textAlign = prevAlign
+                    } else if (composition == LyricComposition.WHISPER_ECHO_DOUBLE && i == approxIdx && lineAlpha > 20) {
+                        // Design 22: WHISPER_ECHO_DOUBLE — bass-breathing offset secondary echo behind razor-sharp thin active line
+                        val echoOffX = density * (5.5f + beatReactor.bass * beatReactor.liveMix * 6.5f)
+                        val echoOffY = density * 3.5f
+                        val echoA = (lineAlpha * 0.18f).toInt().coerceIn(0, 52)
+                        canvas.save()
+                        canvas.translate(echoOffX, echoOffY)
+                        layout.paint.shader = null
+                        layout.paint.style = Paint.Style.FILL
+                        layout.paint.color = (vibrantColor and 0x00FFFFFF) or (echoA shl 24)
+                        layout.draw(canvas)
+                        canvas.restore()
+                        layout.paint.color = sungTint
+                        layout.draw(canvas)
+                    } else if (composition == LyricComposition.POSTER_STACK && i == approxIdx && lineAlpha > 20 && preSplitWords.size >= 2) {
+                        // Design 11: POSTER_STACK — small tracked caps + massive 1.48x emotional hero keyword (fixed slot, zero wobble)
+                        val wordPaint = layout.paint
+                        wordPaint.shader = null
+                        wordPaint.style = Paint.Style.FILL
+                        val prevAlign = wordPaint.textAlign
+                        val prevSize = wordPaint.textSize
+                        wordPaint.textAlign = Paint.Align.LEFT
+                        val allWords = preSplitWords
+                        val heroIdx = allWords.indices.maxByOrNull { allWords[it].length } ?: 0
+                        val midSplit = if (allWords.size >= 4) (allWords.size + 1) / 2 else allWords.size
+                        val numRows = if (midSplit < allWords.size) 2 else 1
+                        val rowH = prevSize * 1.45f
+                        val blockTop = (layout.height * 0.5f) - ((numRows - 1) * rowH * 0.5f) + prevSize * 0.36f
+                        val goldHeroColor = (0x00FFD56B) or (lineAlpha shl 24)
+                        val baseSpace = prevSize * 0.28f
+                        for (rIdx in 0 until numRows) {
+                            val rStart = if (rIdx == 0) 0 else midSplit
+                            val rEnd = if (rIdx == 0) midSplit else allWords.size
+                            var rowW = 0f
+                            for (k in rStart until rEnd) {
+                                val isHero = (k == heroIdx)
+                                val wLabel = if (!Romanizer.containsIndicScript(allWords[k]) && !isHero) allWords[k].uppercase(Locale.US) else allWords[k]
+                                wordPaint.textSize = if (isHero) prevSize * 1.46f else prevSize * 0.72f
+                                rowW += wordPaint.measureText(wLabel)
+                                if (k < rEnd - 1) rowW += baseSpace
+                            }
+                            val rowFit = if (rowW > layout.width * 0.94f && rowW > 1f) (layout.width * 0.94f / rowW) else 1f
+                            var curX = (layout.width - rowW * rowFit) * 0.5f
+                            val rowY = blockTop + rIdx * rowH
+                            for (k in rStart until rEnd) {
+                                val isHero = (k == heroIdx)
+                                val isSung = (k.toFloat() / allWords.size) <= totalSweepFrac + 0.06f
+                                val wLabel = if (!Romanizer.containsIndicScript(allWords[k]) && !isHero) allWords[k].uppercase(Locale.US) else allWords[k]
+                                wordPaint.textSize = (if (isHero) prevSize * 1.46f else prevSize * 0.72f) * rowFit
+                                val wW = wordPaint.measureText(wLabel)
+                                if (isHero && isSung && useActiveGlow) {
+                                    wordPaint.style = Paint.Style.STROKE
+                                    wordPaint.strokeWidth = density * 4.0f
+                                    wordPaint.strokeJoin = Paint.Join.ROUND
+                                    wordPaint.color = strokeGlowCol
+                                    canvas.drawText(wLabel, curX, rowY, wordPaint)
+                                    wordPaint.style = Paint.Style.FILL
+                                }
+                                wordPaint.color = when {
+                                    isHero && isSung -> goldHeroColor
+                                    isSung -> sungTint
+                                    else -> unsungTint
+                                }
+                                canvas.drawText(wLabel, curX, rowY, wordPaint)
+                                curX += wW + baseSpace * rowFit
+                            }
+                        }
+                        wordPaint.textSize = prevSize
+                        wordPaint.textAlign = prevAlign
+                    } else if (composition == LyricComposition.RIBBON_WAVE && i == approxIdx && lineAlpha > 20 && preSplitWords.size in 2..9) {
+                        // Design 16: RIBBON_WAVE — gentle breathing horizontal sine wave with fixed x-slots
+                        val wordPaint = layout.paint
+                        wordPaint.shader = null
+                        wordPaint.style = Paint.Style.FILL
+                        val prevAlign = wordPaint.textAlign
+                        val prevSize = wordPaint.textSize
+                        wordPaint.textAlign = Paint.Align.LEFT
+                        val allWords = preSplitWords
+                        val midSplit = if (allWords.size >= 5) (allWords.size + 1) / 2 else allWords.size
+                        val numRows = if (midSplit < allWords.size) 2 else 1
+                        val rowH = prevSize * 1.38f
+                        val blockTop = (layout.height * 0.5f) - ((numRows - 1) * rowH * 0.5f) + prevSize * 0.34f
+                        val spaceW = wordPaint.measureText(" ") * 1.15f
+                        val wavePhase = (frameTimeNanos * 1e-9) * 1.75
+                        for (rIdx in 0 until numRows) {
+                            val rStart = if (rIdx == 0) 0 else midSplit
+                            val rEnd = if (rIdx == 0) midSplit else allWords.size
+                            var rowW = 0f
+                            for (k in rStart until rEnd) {
+                                rowW += wordPaint.measureText(allWords[k])
+                                if (k < rEnd - 1) rowW += spaceW
+                            }
+                            val rowFit = if (rowW > layout.width * 0.94f && rowW > 1f) (layout.width * 0.94f / rowW) else 1f
+                            var curX = (layout.width - rowW * rowFit) * 0.5f
+                            val rowBaseY = blockTop + rIdx * rowH
+                            wordPaint.textSize = prevSize * rowFit
+                            val fitSpace = spaceW * rowFit
+                            for (k in rStart until rEnd) {
+                                val wTxt = allWords[k]
+                                val wW = wordPaint.measureText(wTxt)
+                                val dyWave = sin(wavePhase + k * 0.85).toFloat() * prevSize * 0.14f * (1f - lockBlend * 0.4f)
+                                val isSung = (k.toFloat() / allWords.size) <= totalSweepFrac + 0.05f
+                                wordPaint.color = if (isSung) sungTint else unsungTint
+                                canvas.drawText(wTxt, curX, rowBaseY + dyWave, wordPaint)
+                                curX += wW + fitSpace
+                            }
+                        }
+                        wordPaint.textSize = prevSize
+                        wordPaint.textAlign = prevAlign
+                    } else if (composition == LyricComposition.NEON_HOLLOW) {
+                        // Design 9: NEON_HOLLOW — hollow neon wireframe outline that flood-fills with solid light as sung!
+                        layout.paint.shader = null
+                        val neonStrokeCol = (vibrantColor and 0x00FFFFFF) or (((lineAlpha * (if (i == approxIdx) 0.92f else 0.52f)).toInt().coerceIn(0, 235)) shl 24)
+                        layout.paint.style = Paint.Style.STROKE
+                        layout.paint.strokeWidth = density * 1.55f
+                        layout.paint.strokeJoin = Paint.Join.ROUND
+                        layout.paint.color = neonStrokeCol
+                        layout.draw(canvas)
+                        if (i == approxIdx && totalSweepFrac > 0.01f && lineAlpha > 20) {
+                            val lineCount = layout.lineCount.coerceAtLeast(1)
+                            var totalW = 0f
+                            for (l in 0 until lineCount) totalW += layout.getLineWidth(l).coerceAtLeast(1f)
+                            var consumedW = 0f
+                            val sungTargetW = totalW * totalSweepFrac
+                            layout.paint.style = Paint.Style.FILL
+                            layout.paint.color = sungTint
+                            for (l in 0 until lineCount) {
+                                val lw = layout.getLineWidth(l).coerceAtLeast(1f)
+                                val localFrac = ((sungTargetW - consumedW) / lw).coerceIn(0f, 1f)
+                                consumedW += lw
+                                if (localFrac <= 0.005f) continue
+                                val lTop = if (l == 0) layout.getLineTop(0).toFloat() - 24f else (layout.getLineBottom(l - 1) + layout.getLineTop(l)) * 0.5f
+                                val lBot = if (l == lineCount - 1) layout.getLineBottom(l).toFloat() + 24f else (layout.getLineBottom(l) + layout.getLineTop(l + 1)) * 0.5f
+                                val leftEdge = layout.getLineLeft(l)
+                                canvas.save()
+                                canvas.clipRect(-24f, lTop, leftEdge + lw * localFrac, lBot)
+                                layout.draw(canvas)
+                                canvas.restore()
+                            }
+                        }
+                        layout.paint.style = Paint.Style.FILL
                     } else if (composition == LyricComposition.KINETIC_SPOTLIGHT && i == approxIdx && lineAlpha > 20 && layout.lineCount <= 2) {
                         // BeatWall v25.1 — KINETIC_SPOTLIGHT (Enlarged warm-gold hero word right inside the active line)
                         val wordPaint = layout.paint
@@ -5534,52 +6266,57 @@ class BeatWallService : WallpaperService() {
                         wordPaint.textAlign = Paint.Align.LEFT
                         val allWords = preSplitWords
                         if (allWords.size >= 2) {
-                            val heroIdx = if (totalSweepFrac < 0.96f) {
-                                (totalSweepFrac * allWords.size).toInt().coerceIn(0, allWords.lastIndex)
-                            } else {
-                                allWords.indices.maxByOrNull { allWords[it].length } ?: 0
-                            }
+                            // BeatWall v26.7 — Strictly monotonic word spotlight + fixed slot geometry (ZERO backward jump, ZERO horizontal wobble!)
+                            val heroIdx = (totalSweepFrac * allWords.size).toInt().coerceIn(0, allWords.lastIndex)
                             val midSplit = if (allWords.size >= 4) (allWords.size + 1) / 2 else allWords.size
-                            val rows = if (midSplit < allWords.size) {
-                                listOf(0 until midSplit, midSplit until allWords.size)
-                            } else {
-                                listOf(0 until allWords.size)
-                            }
+                            val numRows = if (midSplit < allWords.size) 2 else 1
                             val rowH = prevSize * 1.32f
-                            val blockTop = (layout.height * 0.5f) - ((rows.size - 1) * rowH * 0.5f) + prevSize * 0.34f
+                            val blockTop = (layout.height * 0.5f) - ((numRows - 1) * rowH * 0.5f) + prevSize * 0.34f
                             val goldHeroColor = (0x00FFD56B) or (lineAlpha shl 24)
-                            val goldGlowCol = (0x00F59E0B) or (((lineAlpha * 0.65f).toInt().coerceIn(0, 185)) shl 24)
-                            val spaceW = wordPaint.measureText(" ")
-                            for ((rIdx, range) in rows.withIndex()) {
+                            val goldGlowCol = (0x00F59E0B) or (((lineAlpha * 0.68f).toInt().coerceIn(0, 195)) shl 24)
+                            wordPaint.textSize = prevSize
+                            val spaceW = wordPaint.measureText(" ") * 1.18f
+                            for (rIdx in 0 until numRows) {
+                                val rStart = if (rIdx == 0) 0 else midSplit
+                                val rEnd = if (rIdx == 0) midSplit else allWords.size
                                 var rowW = 0f
-                                for (k in range) {
-                                    wordPaint.textSize = if (k == heroIdx) prevSize * 1.18f else prevSize
+                                for (k in rStart until rEnd) {
                                     rowW += wordPaint.measureText(allWords[k])
-                                    if (k < range.last) rowW += spaceW * 1.15f
+                                    if (k < rEnd - 1) rowW += spaceW
                                 }
-                                val rowFit = if (rowW > layout.width * 0.96f) (layout.width * 0.96f / rowW) else 1f
+                                val rowFit = if (rowW > layout.width * 0.94f && rowW > 1f) (layout.width * 0.94f / rowW) else 1f
                                 val drawnRowW = rowW * rowFit
                                 var curX = (layout.width - drawnRowW) * 0.5f
                                 val rowY = blockTop + rIdx * rowH
-                                for (k in range) {
+                                wordPaint.textSize = prevSize * rowFit
+                                val fittedSpaceW = spaceW * rowFit
+                                for (k in rStart until rEnd) {
+                                    val wText = allWords[k]
+                                    val slotW = wordPaint.measureText(wText)
                                     val isHero = (k == heroIdx)
                                     val isSung = (k.toFloat() / allWords.size) <= totalSweepFrac + 0.04f
-                                    wordPaint.textSize = (if (isHero) prevSize * 1.18f else prevSize) * rowFit
                                     if (isHero) {
+                                        // Scale gently around the word's own center so neighboring words NEVER shift!
+                                        val wordCx = curX + slotW * 0.5f
+                                        val wordCy = rowY - prevSize * rowFit * 0.30f
+                                        canvas.save()
+                                        canvas.scale(1.07f, 1.07f, wordCx, wordCy)
                                         if (useActiveGlow) {
                                             wordPaint.style = Paint.Style.STROKE
-                                            wordPaint.strokeWidth = density * 4.2f
+                                            wordPaint.strokeWidth = density * 4.4f
                                             wordPaint.strokeJoin = Paint.Join.ROUND
                                             wordPaint.color = goldGlowCol
-                                            canvas.drawText(allWords[k], curX, rowY, wordPaint)
+                                            canvas.drawText(wText, curX, rowY, wordPaint)
                                             wordPaint.style = Paint.Style.FILL
                                         }
                                         wordPaint.color = goldHeroColor
+                                        canvas.drawText(wText, curX, rowY, wordPaint)
+                                        canvas.restore()
                                     } else {
                                         wordPaint.color = if (isSung) sungTint else unsungTint
+                                        canvas.drawText(wText, curX, rowY, wordPaint)
                                     }
-                                    canvas.drawText(allWords[k], curX, rowY, wordPaint)
-                                    curX += wordPaint.measureText(allWords[k]) + spaceW * 1.15f * rowFit
+                                    curX += slotW + fittedSpaceW
                                 }
                             }
                             wordPaint.textSize = prevSize
@@ -5675,6 +6412,75 @@ class BeatWallService : WallpaperService() {
                             canvas.restore()
                         }
                         layout.paint.shader = null
+                    }
+                    // Design 12: WATERLINE_MIRROR — vertically flipped 15% opacity reflection beneath active line
+                    if (composition == LyricComposition.WATERLINE_MIRROR && i == approxIdx && lineAlpha > 24) {
+                        val reflAlpha = (lineAlpha * 0.16f).toInt().coerceIn(0, 44)
+                        canvas.save()
+                        canvas.translate(0f, layout.height + density * 10f)
+                        canvas.scale(1f, -0.55f, layout.width * 0.5f, 0f)
+                        canvas.translate(0f, -layout.height.toFloat())
+                        layout.paint.shader = null
+                        layout.paint.style = Paint.Style.FILL
+                        layout.paint.color = (lineSungRgb and 0x00FFFFFF) or (reflAlpha shl 24)
+                        layout.draw(canvas)
+                        canvas.restore()
+                    }
+                    // Design 13: TYPEWRITER_NOTEBOOK — softly blinking live vertical ink cursor at vocal sweep edge
+                    if (composition == LyricComposition.TYPEWRITER_NOTEBOOK && i == approxIdx && lineAlpha > 24 && totalSweepFrac < 0.99f) {
+                        val lc = layout.lineCount.coerceAtLeast(1)
+                        var totW = 0f
+                        for (l in 0 until lc) totW += layout.getLineWidth(l).coerceAtLeast(1f)
+                        var accW = 0f
+                        val targetW = totW * totalSweepFrac
+                        var curLine = 0
+                        var curFrac = 0f
+                        for (l in 0 until lc) {
+                            val lw = layout.getLineWidth(l).coerceAtLeast(1f)
+                            if (targetW <= accW + lw || l == lc - 1) {
+                                curLine = l
+                                curFrac = ((targetW - accW) / lw).coerceIn(0f, 1f)
+                                break
+                            }
+                            accW += lw
+                        }
+                        val blink = 0.45f + 0.55f * (0.5f + 0.5f * sin((frameTimeNanos * 1e-9) * 6.0).toFloat())
+                        val cursorX = layout.getLineLeft(curLine) + layout.getLineWidth(curLine) * curFrac + density * 3f
+                        val cursorTop = layout.getLineTop(curLine).toFloat() + density * 3f
+                        val cursorBot = layout.getLineBottom(curLine).toFloat() - density * 3f
+                        ribbonPaint.style = Paint.Style.STROKE
+                        ribbonPaint.strokeCap = Paint.Cap.ROUND
+                        ribbonPaint.strokeWidth = density * 2.0f
+                        ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, 0xFFFFFDF8.toInt(), 0.60f)
+                        ribbonPaint.alpha = (lineAlpha * blink * 0.90f).toInt().coerceIn(0, 235)
+                        canvas.drawLine(cursorX, cursorTop, cursorX, cursorBot, ribbonPaint)
+                    }
+                    // Design 24: CINEMA_HORIZON_RAILS — top & bottom horizontal framing rails widening with vocal sweep
+                    if (composition == LyricComposition.CINEMA_HORIZON_RAILS && i == approxIdx && lineAlpha > 24) {
+                        val railHalf = (layout.width * (0.20f + 0.24f * totalSweepFrac)).coerceAtMost(layout.width * 0.46f)
+                        val midX = layout.width * 0.5f
+                        ribbonPaint.style = Paint.Style.STROKE
+                        ribbonPaint.strokeCap = Paint.Cap.ROUND
+                        ribbonPaint.strokeWidth = density * 1.15f
+                        ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, 0xFFFFFDF8.toInt(), 0.45f)
+                        ribbonPaint.alpha = (lineAlpha * 0.62f).toInt().coerceIn(0, 170)
+                        canvas.drawLine(midX - railHalf, -density * 11f, midX + railHalf, -density * 11f, ribbonPaint)
+                        canvas.drawLine(midX - railHalf, layout.height + density * 11f, midX + railHalf, layout.height + density * 11f, ribbonPaint)
+                    }
+                    // Design 15: COUPLET_PROGRESS — sleek glowing vocal-progress hairline right under the active line
+                    if (composition == LyricComposition.COUPLET_PROGRESS && i == approxIdx && lineAlpha > 24) {
+                        val barW = (width * 0.54f).coerceAtMost(layout.width * 0.85f)
+                        val barLeft = (layout.width - barW) * 0.5f
+                        val barY = layout.height + density * 14f
+                        ribbonPaint.style = Paint.Style.STROKE
+                        ribbonPaint.strokeCap = Paint.Cap.ROUND
+                        ribbonPaint.strokeWidth = density * 1.8f
+                        ribbonPaint.color = (unsungRgb and 0x00FFFFFF) or (((lineAlpha * 0.22f).toInt().coerceIn(0, 60)) shl 24)
+                        canvas.drawLine(barLeft, barY, barLeft + barW, barY, ribbonPaint)
+                        val fillEnd = barLeft + barW * totalSweepFrac.coerceIn(0.02f, 1f)
+                        ribbonPaint.color = ColorUtils.blendARGB(vibrantColor, 0xFFFFFDF8.toInt(), 0.55f)
+                        ribbonPaint.alpha = (lineAlpha * 0.88f).toInt().coerceIn(0, 230)
+                        canvas.drawLine(barLeft, barY, fillEnd, barY, ribbonPaint)
                     }
                     layout.paint.clearShadowLayer()
                 }

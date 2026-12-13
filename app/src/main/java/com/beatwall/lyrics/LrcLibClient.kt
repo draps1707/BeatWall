@@ -50,7 +50,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v7 cache key auto-upgrades cached songs with Smart Script Priority (Devanagari for Sanskrit/Sacred, Odia native, Hinglish/user pref for Bollywood)
-        val cacheKey = sha256("v8|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v9|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -79,28 +79,36 @@ class LrcLibClient(context: Context) {
         val versionedTitle = if (clean.versionTag.isNotEmpty()) clean.title else searchTitle
         val primaryArtist = clean.allArtists.firstOrNull().orEmpty().ifEmpty { clean.artist }
         val netReachable = AtomicBoolean(false)
+        val lrclibTimedOut = AtomicBoolean(false)
+        val secondaryArtist = clean.allArtists.getOrNull(1).orEmpty()
 
-        // Fast 3-Second Parallel Racing Engine (v22.2)
+        // BeatWall v26.7 — Parallel Racing Engine with Generous Mobile Timeout & Anti-Poisoning Guard
         var syncedLrc: String? = coroutineScope {
             val lyricsPlusDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(2600L) {
-                    queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                withTimeoutOrNull(3600L) {
+                    var res = queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                        res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    }
+                    res
                 }
             }
             val unisonDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(2400L) {
+                withTimeoutOrNull(3000L) {
                     queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
                 }
             }
             val netEaseYrcDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(2400L) {
+                withTimeoutOrNull(3000L) {
                     queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
                 }
             }
             val lrclibDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(2800L) {
+                val out = withTimeoutOrNull(5500L) {
                     queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
                 }
+                if (out == null) lrclibTimedOut.set(true)
+                out
             }
 
             val lpRes = lyricsPlusDeferred.await()
@@ -126,14 +134,20 @@ class LrcLibClient(context: Context) {
             }
         }
 
-        // Fallback Tier 2: SimpMusic Lyrics API (only invoked if parallel race missed)
+        // Fallback Tier 2: SimpMusic Lyrics API (tries primary + secondary credited artist for Bollywood Composer/Singer tracks)
         if (syncedLrc.isNullOrBlank()) {
             syncedLrc = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+            if (syncedLrc.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                syncedLrc = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+            }
         }
 
         // Fallback Tier 3: NetEase Cloud Music Public Line-LRC Search
         if (syncedLrc.isNullOrBlank()) {
             syncedLrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
+            if (syncedLrc.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                syncedLrc = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+            }
         }
 
         // Tier 4 fake plain-text timestamp synthesis intentionally REMOVED:
@@ -142,8 +156,8 @@ class LrcLibClient(context: Context) {
 
         val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs, scriptPref) else emptyList()
         if (syncedLrc.isNullOrBlank() || !isSanityValid(parsed, durationMs)) {
-            // Only cache negative result if an API actually responded AND durationMs was known
-            if (netReachable.get() && durationSec > 0) {
+            // Anti-poisoning guard: NEVER cache NO_LYRICS_MARKER if LRCLIB timed out!
+            if (netReachable.get() && !lrclibTimedOut.get() && durationSec > 0) {
                 try { cachedFile.writeText(NO_LYRICS_MARKER) } catch (_: Throwable) {}
                 memCache.put(memKey, emptyList())
             }
@@ -162,7 +176,7 @@ class LrcLibClient(context: Context) {
         return isSanityValid(LrcParser.parse(rawLrc, durationMs, scriptPref), durationMs)
     }
 
-    private fun queryLrclibAll(
+    private suspend fun queryLrclibAll(
         clean: TitleSanitizer.CleanTrack,
         searchTitle: String,
         strippedTitle: String,
@@ -171,35 +185,37 @@ class LrcLibClient(context: Context) {
         durationSec: Int,
         scriptPref: LyricScriptPref,
         netReachable: AtomicBoolean
-    ): String? {
-        var res: String? = null
-        // Tier 1A: LRCLIB exact /api/get (with album name first for Bollywood/soundtrack precision!)
-        if (cleanAlbum.isNotBlank()) {
-            res = queryGetEndpoint(clean.title, clean.artist, cleanAlbum, durationSec, clean, netReachable)
-        }
-        if (res.isNullOrBlank()) {
-            res = queryGetEndpoint(clean.title, clean.artist, "", durationSec, clean, netReachable)
-        }
-        // Try each credited artist individually (handles Spotify Bollywood "Composer, Singer" ordering)
-        if (res.isNullOrBlank() && clean.allArtists.isNotEmpty()) {
-            for (artistCand in clean.allArtists.take(2)) {
-                if (artistCand.equals(clean.artist, ignoreCase = true)) continue
-                res = queryGetEndpoint(searchTitle, artistCand, "", durationSec, clean, netReachable)
-                if (!res.isNullOrBlank()) break
+    ): String? = coroutineScope {
+        // Run exact /api/get and fuzzy /api/search in PARALLEL so /api/search is never starved on mobile 4G/5G!
+        val exactDeferred = async(Dispatchers.IO) {
+            var res: String? = null
+            if (cleanAlbum.isNotBlank()) {
+                res = queryGetEndpoint(clean.title, clean.artist, cleanAlbum, durationSec, clean, netReachable)
             }
+            if (res.isNullOrBlank()) {
+                res = queryGetEndpoint(searchTitle, primaryArtist, "", durationSec, clean, netReachable)
+            }
+            if (res.isNullOrBlank() && clean.allArtists.size >= 2) {
+                res = queryGetEndpoint(searchTitle, clean.allArtists[1], "", durationSec, clean, netReachable)
+            }
+            if (res.isNullOrBlank() && strippedTitle.isNotEmpty() && strippedTitle != searchTitle) {
+                res = queryGetEndpoint(strippedTitle, primaryArtist, "", durationSec, clean, netReachable)
+            }
+            res
         }
-        if (res.isNullOrBlank() && strippedTitle.isNotEmpty() && strippedTitle != clean.title) {
-            res = queryGetEndpoint(strippedTitle, primaryArtist, "", durationSec, clean, netReachable)
+        val searchDeferred = async(Dispatchers.IO) {
+            var res = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+            if (res.isNullOrBlank() && clean.allArtists.size >= 2) {
+                res = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, scriptPref, netReachable)
+            }
+            if (res.isNullOrBlank() && primaryArtist.isNotBlank()) {
+                // Final title-only search fallback (still strictly scored by artist + duration in scoreCandidate!)
+                res = querySearchEndpoint(searchTitle, "", durationSec, clean, scriptPref, netReachable)
+            }
+            res
         }
-
-        // Tier 1B: LRCLIB /api/search with STRICT title + artist + duration + version + script scoring
-        if (res.isNullOrBlank()) {
-            res = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
-        }
-        if (res.isNullOrBlank() && clean.allArtists.size >= 2) {
-            res = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, scriptPref, netReachable)
-        }
-        return res
+        val exactRes = exactDeferred.await()
+        if (!exactRes.isNullOrBlank()) exactRes else searchDeferred.await()
     }
 
     /** Allows ONLY English/Hinglish (Latin), Hindi & Sanskrit (Devanagari), and Odia scripts. Rejects Urdu/Arabic/etc. */
@@ -619,7 +635,7 @@ class LrcLibClient(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/26.5.0 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/27.1.0 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode
@@ -661,7 +677,7 @@ class LrcLibClient(context: Context) {
 
     companion object {
         private const val NO_LYRICS_MARKER = "__NO_SYNCED_LYRICS__"
-        private const val NO_LYRICS_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val NO_LYRICS_TTL_MS = 4L * 60L * 60L * 1000L
         private const val MAX_DURATION_DIFF_SEC = 6
         private val LYRICSPLUS_MIRRORS = listOf(
             "https://lyricsplus.binimum.org",

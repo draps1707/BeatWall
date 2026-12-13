@@ -5,7 +5,7 @@ import java.util.Locale
 object TitleSanitizer {
     // Only strip true upload/video noise — preserve version modifiers (Live, Acoustic, Unplugged, Reprise, Slowed, Remix, Lofi)
     private val BRACKET_NOISE = Regex(
-        """[\(\[\{][^\(\[\{\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|odia\s*song|telugu\s*song|tamil\s*song|bengali\s*song|sanskrit|full\s*bhajan|from\s*["'].*?["'])[^\(\[\{\)\]\}]*?[\)\]\}]""",
+        """[\(\[\{][^\(\[\{\)\]\}]*?(?:official|music\s*video|lyric\s*video|lyrical|video\s*song|full\s*video|audio|lyrics?|mv|hd|4k|8k|remaster(?:ed)?|visualizer|full\s*song|jukebox|odia\s*song|telugu\s*song|tamil\s*song|bengali\s*song|sanskrit|full\s*bhajan|from\s+["']?[^)\]}]+["']?)[^\(\[\{\)\]\}]*?[\)\]\}]""",
         RegexOption.IGNORE_CASE
     )
     private val EMPTY_BRACKETS = Regex("""\(\s*\)|\[\s*\]|\{\s*\}""")
@@ -18,6 +18,11 @@ object TitleSanitizer {
         RegexOption.IGNORE_CASE
     )
     private val PIPE_SUFFIX = Regex("""\s*[\|\u2014]\s*.*$""")
+    // BeatWall v26.7: Strip en-dash / hyphen soundtrack & edition suffixes ("Kalank – Title Track", "Tum Se Mil Ke – Reimagined", "Kitni Haseen – Trending Version")
+    private val DASH_NOISE_SUFFIX = Regex(
+        """\s+[\u2013\u2014\-]\s+(?:title\s*track|reimagined|trending\s*version|trending|from\s+.*|original\s+.*|ost|theme\s*song|full\s*song|sad\s*version|female\s*version|male\s*version|duet\s*version|radio\s*edit|single\s*version|album\s*version|club\s*mix|extended\s*mix|bonus\s*track|deluxe\s*edition|motion\s*picture.*|version.*)$""",
+        RegexOption.IGNORE_CASE
+    )
     private val SMART_SHUFFLE_SUFFIX = Regex("""\s*[•·]\s*From\s+.*$""", RegexOption.IGNORE_CASE)
     private val FEAT_SUFFIX = Regex("""\s+(?:feat\.?|ft\.?|featuring)\s+.*$""", RegexOption.IGNORE_CASE)
     private val TOPIC_VEVO = Regex("""(\s*-\s*Topic$|VEVO$)""", RegexOption.IGNORE_CASE)
@@ -65,6 +70,7 @@ object TitleSanitizer {
         }
         title = title
             .replace(PIPE_SUFFIX, "")
+            .replace(DASH_NOISE_SUFFIX, "")
             .replace(FEAT_SUFFIX, "")
             .replace(EMPTY_BRACKETS, "")
             .replace(MULTI_SPACE, " ")

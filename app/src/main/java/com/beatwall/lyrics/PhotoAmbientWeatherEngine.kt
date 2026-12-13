@@ -7,6 +7,10 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.os.SystemClock
+import androidx.core.graphics.ColorUtils
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RuntimeShader
@@ -272,6 +276,38 @@ class PhotoAmbientWeatherEngine {
     private var meteorStartY = 0.12f
 
     private var simTime = 0f
+    // BeatWall v27.1 — 30-second cached clock (eliminates 2x per-frame Calendar.getInstance() GC churn!)
+    private var lastClockCacheMs = 0L
+    private var cachedHourFloat = 12f
+    private var cachedHourNow = 12
+    private var cachedMonthNow = 0
+    private val springPalette = intArrayOf(0xFFFFD6E0.toInt(), 0xFFFFB7C5.toInt(), 0xFFFFF0F5.toInt(), 0xFFFBCFE8.toInt())
+    private val autumnPalette = intArrayOf(0xFFE85D04.toInt(), 0xFFD97706.toInt(), 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt())
+
+    private fun refreshClockCacheIfNeeded() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastClockCacheMs == 0L || now - lastClockCacheMs >= 30_000L) {
+            lastClockCacheMs = now
+            val cal = Calendar.getInstance()
+            cachedHourNow = cal.get(Calendar.HOUR_OF_DAY)
+            cachedHourFloat = cachedHourNow + cal.get(Calendar.MINUTE) / 60f
+            cachedMonthNow = cal.get(Calendar.MONTH)
+        }
+    }
+    // BeatWall v26.9 — Pre-allocated 3D Gyro Depth Bokeh, Glass Raindrops & Volumetric Sun Shaft pools
+    private val depthBokehCount = 14
+    private val dbX = FloatArray(depthBokehCount) { ((it * 37 + 13) % 92 + 4) / 100f }
+    private val dbY = FloatArray(depthBokehCount) { ((it * 53 + 19) % 86 + 7) / 100f }
+    private val dbSize = FloatArray(depthBokehCount) { 0.016f + (it % 4) * 0.011f }
+    private val dbPhase = FloatArray(depthBokehCount) { it * 1.13f }
+    private val glassDropCount = 16
+    private val gdX = FloatArray(glassDropCount) { ((it * 29 + 7) % 90 + 5) / 100f }
+    private val gdY = FloatArray(glassDropCount) { ((it * 47 + 11) % 96) / 100f }
+    private val gdSpeed = FloatArray(glassDropCount) { 0.018f + (it % 5) * 0.009f }
+    private val gdRadius = FloatArray(glassDropCount) { 2.6f + (it % 4) * 1.35f }
+    private val godRayPath = Path()
+    private val fxScreenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    private val fxAtmoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     init {
         val rng = Random(20261208L)
@@ -323,9 +359,9 @@ class PhotoAmbientWeatherEngine {
         if (cfg.weatherPlacement == WeatherPlacement.LOCK_ONLY && !isLock) return null
         if (cfg.weatherPreview != AmbientAtmosphere.LIVE) return cfg.weatherPreview
 
-        val cal = Calendar.getInstance()
-        val hour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
-        val month = cal.get(Calendar.MONTH)
+        refreshClockCacheIfNeeded()
+        val hour = cachedHourFloat
+        val month = cachedMonthNow
         val sunAlt = sky.sunAltDeg
         val wmo = weather.wmoCode
         val winterFogMorning = isWinterFogConditions(weather, month, hour)
@@ -457,7 +493,9 @@ class PhotoAmbientWeatherEngine {
         isPreviewMode: Boolean = false,
         moonIllumination: Float = 0.5f,
         moonAboveHorizon: Boolean = true,
-        beatMid: Float = 0f
+        beatMid: Float = 0f,
+        tiltX: Float = 0f,
+        tiltY: Float = 0f
     ) {
         val bw = bmp.width.toFloat().coerceAtLeast(1f)
         val bh = bmp.height.toFloat().coerceAtLeast(1f)
@@ -518,8 +556,8 @@ class PhotoAmbientWeatherEngine {
             drawBrightSkyTopScrim(canvas, width, height, (alpha / 255f).coerceIn(0f, 1f), skyLuma)
         }
 
-        val cal = Calendar.getInstance()
-        val hourNow = cal.get(Calendar.HOUR_OF_DAY)
+        refreshClockCacheIfNeeded()
+        val hourNow = cachedHourNow
         if ((hourNow >= 22 || hourNow < 6) && !isDaytimePreview && alpha > 10) {
             drawCompulsoryNightFocus(canvas, width, height, (alpha / 255f).coerceIn(0f, 1f), skyLuma)
         }
@@ -546,8 +584,8 @@ class PhotoAmbientWeatherEngine {
             AmbientAtmosphere.CLOUDY -> 5f
             else -> 0f
         }
-        val hourFloat = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f
-        val monthNow = cal.get(Calendar.MONTH)
+        val hourFloat = cachedHourFloat
+        val monthNow = cachedMonthNow
         val mistySunriseBlend = mode == AmbientAtmosphere.MORNING_SUN &&
             !isPreviewMode &&
             hourFloat in 7.0f..8.5f &&
@@ -579,6 +617,7 @@ class PhotoAmbientWeatherEngine {
         when (mode) {
             AmbientAtmosphere.DRIZZLE, AmbientAtmosphere.HEAVY_RAIN, AmbientAtmosphere.STORM -> {
                 drawRainStreaks(canvas, width, height, mode, liveIntensity, alphaF, photoAccentColor, weather)
+                drawGlassRaindrops(canvas, width, height, liveIntensity, alphaF, photoAccentColor)
                 if (mode == AmbientAtmosphere.STORM && lightningFlash > 0.02f) {
                     drawDistantLightning(canvas, width, height, lightningFlash * alphaF * liveIntensity)
                 }
@@ -587,17 +626,20 @@ class PhotoAmbientWeatherEngine {
             AmbientAtmosphere.MORNING_SUN -> {
                 if (!suppressForDeepSpace) {
                     val damp = if (skyLuma > 0.72f) 0.65f else 1.0f
+                    drawVolumetricSunShafts(canvas, width, height, hourFloat, 0xFFFFE6A8.toInt(), liveIntensity * damp, alphaF)
                     drawSunlitMotes(canvas, width, height, liveIntensity * damp, alphaF, photoAccentColor, 0xFFFFF4D6.toInt())
                 }
             }
             AmbientAtmosphere.GOLDEN_HOUR -> {
                 if (!suppressForDeepSpace) {
                     val damp = if (skyLuma > 0.72f) 0.60f else 0.85f
+                    drawVolumetricSunShafts(canvas, width, height, hourFloat, 0xFFFFB86B.toInt(), liveIntensity * damp, alphaF)
                     drawSunlitMotes(canvas, width, height, liveIntensity * damp, alphaF, photoAccentColor, 0xFFFFD08A.toInt())
                 }
             }
             AmbientAtmosphere.CLEAR_AFTERNOON -> {
                 if (!suppressForDeepSpace) {
+                    drawVolumetricSunShafts(canvas, width, height, hourFloat, 0xFFFFF4DC.toInt(), liveIntensity * 0.55f, alphaF)
                     drawSunlitMotes(canvas, width, height, liveIntensity * 0.52f, alphaF, photoAccentColor, 0xFFFFFBF0.toInt())
                 }
             }
@@ -608,9 +650,10 @@ class PhotoAmbientWeatherEngine {
                 }
             }
             AmbientAtmosphere.CLEAR_NIGHT -> {
-                // Real Moon-Phase Moonlight Edge Wash (Full Moon casts cool silver-blue sheen; New Moon stays deep & crisp)
-                if (!isDeepSpacePhoto && moonAboveHorizon && moonIllumination > 0.35f) {
+                // Real Moon-Phase Moonlight Edge Wash + Atmospheric Moon Halo
+                if (!isDeepSpacePhoto && moonAboveHorizon && moonIllumination > 0.25f) {
                     drawMoonlightWash(canvas, width, height, moonIllumination, liveIntensity, alphaF)
+                    drawMoonAtmosphericHalo(canvas, width, height, moonIllumination, liveIntensity, alphaF)
                 }
                 // Smart Sky-Aware Star Guard: NEVER draw stars over bright daytime skies!
                 if (skyLuma <= 0.34f) {
@@ -626,6 +669,124 @@ class PhotoAmbientWeatherEngine {
             }
             else -> Unit
         }
+
+        // PASS 3 (BeatWall v27.1): Subtle Film-Grade Time-of-Day Tint + 3-Layer Gyro Foreground Depth Bokeh (overdraw-guarded)
+        if (!suppressForDeepSpace && alphaF > 0.08f && liveIntensity >= 0.20f) {
+            drawFilmTimeOfDayGrade(canvas, width, height, hourFloat, alphaF)
+            drawForegroundDepthBokeh(canvas, width, height, mode, photoAccentColor, liveIntensity, alphaF, tiltX, tiltY)
+        }
+    }
+
+    private fun drawVolumetricSunShafts(
+        canvas: Canvas, width: Int, height: Int, hourFloat: Float, tint: Int, strength: Float, alphaF: Float
+    ) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val fromLeft = hourFloat >= 13.5f
+        val baseAlpha = (24f * strength * alphaF).toInt().coerceIn(0, 32)
+        if (baseAlpha <= 1) return
+        fxAtmoPaint.xfermode = fxScreenXfer
+        for (i in 0 until 3) {
+            val sway = sin((simTime * 0.22 + i * 1.4).toDouble()).toFloat() * w * 0.035f
+            val topX = if (fromLeft) w * (0.04f + i * 0.17f) + sway else w * (0.96f - i * 0.17f) + sway
+            val botX = if (fromLeft) topX + w * 0.42f else topX - w * 0.42f
+            val halfTop = w * (0.045f + i * 0.015f)
+            val halfBot = halfTop * 2.1f
+            fxAtmoPaint.color = (tint and 0x00FFFFFF) or (((baseAlpha * (1f - i * 0.18f)).toInt().coerceIn(1, 32)) shl 24)
+            godRayPath.reset()
+            godRayPath.moveTo(topX - halfTop, 0f)
+            godRayPath.lineTo(topX + halfTop, 0f)
+            godRayPath.lineTo(botX + halfBot, h * 0.78f)
+            godRayPath.lineTo(botX - halfBot, h * 0.78f)
+            godRayPath.close()
+            canvas.drawPath(godRayPath, fxAtmoPaint)
+        }
+        fxAtmoPaint.xfermode = null
+    }
+
+    private fun drawGlassRaindrops(
+        canvas: Canvas, width: Int, height: Int, strength: Float, alphaF: Float, accent: Int
+    ) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val baseA = (128f * strength * alphaF).toInt().coerceIn(0, 145)
+        if (baseA <= 3) return
+        val tint = ColorUtils.blendARGB(accent, Color.WHITE, 0.65f)
+        for (i in 0 until glassDropCount) {
+            val yNorm = (gdY[i] + simTime * gdSpeed[i]) % 1.08f
+            val x = w * gdX[i] + sin((simTime * 0.7 + i * 1.9).toDouble()).toFloat() * 3.5f
+            val y = h * (yNorm - 0.04f)
+            if (y < -20f || y > h + 20f) continue
+            val r = gdRadius[i] * (width / 1080f).coerceIn(0.8f, 1.4f)
+            // Faint wet trail above sliding glass bead
+            fxAtmoPaint.color = (tint and 0x00FFFFFF) or (((baseA * 0.22f).toInt().coerceIn(1, 36)) shl 24)
+            canvas.drawOval(x - r * 0.42f, y - r * 5.2f, x + r * 0.42f, y, fxAtmoPaint)
+            // Translucent glass droplet body
+            fxAtmoPaint.color = (tint and 0x00FFFFFF) or (((baseA * 0.48f).toInt().coerceIn(2, 76)) shl 24)
+            canvas.drawOval(x - r, y - r * 1.25f, x + r, y + r * 1.25f, fxAtmoPaint)
+            // Crisp specular top-left light catch
+            fxAtmoPaint.color = Color.argb((baseA * 0.85f).toInt().coerceIn(4, 165), 255, 255, 255)
+            canvas.drawCircle(x - r * 0.28f, y - r * 0.35f, r * 0.32f, fxAtmoPaint)
+        }
+    }
+
+    private fun drawMoonAtmosphericHalo(
+        canvas: Canvas, width: Int, height: Int, moonIllum: Float, strength: Float, alphaF: Float
+    ) {
+        val cx = width * 0.78f
+        val cy = height * 0.19f
+        val r = width * (0.16f + 0.08f * moonIllum)
+        val a = (24f * moonIllum * strength * alphaF).toInt().coerceIn(0, 28)
+        if (a <= 1) return
+        fxAtmoPaint.xfermode = fxScreenXfer
+        fxAtmoPaint.color = Color.argb(a, 186, 214, 255)
+        canvas.drawCircle(cx, cy, r, fxAtmoPaint)
+        fxAtmoPaint.color = Color.argb((a * 0.75f).toInt(), 235, 244, 255)
+        canvas.drawCircle(cx, cy, r * 0.45f, fxAtmoPaint)
+        fxAtmoPaint.xfermode = null
+    }
+
+    private fun drawFilmTimeOfDayGrade(
+        canvas: Canvas, width: Int, height: Int, hourFloat: Float, alphaF: Float
+    ) {
+        val gradeCol = when {
+            hourFloat in 5.5f..8.2f -> Color.argb((16f * alphaF).toInt().coerceIn(0, 18), 255, 198, 120)
+            hourFloat in 16.5f..18.75f -> Color.argb((18f * alphaF).toInt().coerceIn(0, 20), 255, 166, 98)
+            hourFloat >= 20.0f || hourFloat < 5.0f -> Color.argb((16f * alphaF).toInt().coerceIn(0, 18), 24, 32, 72)
+            else -> 0
+        }
+        if (gradeCol != 0) {
+            fxAtmoPaint.color = gradeCol
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fxAtmoPaint)
+        }
+    }
+
+    private fun drawForegroundDepthBokeh(
+        canvas: Canvas, width: Int, height: Int, mode: AmbientAtmosphere,
+        accent: Int, strength: Float, alphaF: Float, tiltX: Float, tiltY: Float
+    ) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val shiftX = tiltX * w * 0.042f
+        val shiftY = tiltY * h * 0.026f
+        val tint = when (mode) {
+            AmbientAtmosphere.MORNING_SUN, AmbientAtmosphere.GOLDEN_HOUR -> ColorUtils.blendARGB(0xFFFFD89B.toInt(), accent, 0.30f)
+            AmbientAtmosphere.CLEAR_NIGHT, AmbientAtmosphere.BLUE_HOUR -> ColorUtils.blendARGB(0xFFA5C8FF.toInt(), accent, 0.35f)
+            else -> ColorUtils.blendARGB(Color.WHITE, accent, 0.45f)
+        }
+        fxAtmoPaint.xfermode = fxScreenXfer
+        for (i in 0 until depthBokehCount) {
+            val ph = dbPhase[i]
+            val bx = (w * dbX[i] + shiftX + sin((simTime * 0.28 + ph).toDouble()).toFloat() * w * 0.022f).coerceIn(-w * 0.05f, w * 1.05f)
+            val by = (h * dbY[i] + shiftY + cos((simTime * 0.22 + ph).toDouble()).toFloat() * h * 0.018f).coerceIn(-h * 0.05f, h * 1.05f)
+            val r = w * dbSize[i]
+            val pulse = 0.55f + 0.45f * sin((simTime * 0.9 + ph).toDouble()).toFloat()
+            val a = (20f * strength * alphaF * pulse).toInt().coerceIn(0, 26)
+            if (a <= 1) continue
+            fxAtmoPaint.color = (tint and 0x00FFFFFF) or (a shl 24)
+            canvas.drawCircle(bx, by, r, fxAtmoPaint)
+        }
+        fxAtmoPaint.xfermode = null
     }
 
     private fun isWinterFogConditions(weather: WeatherState, month: Int, hour: Float): Boolean {
@@ -890,8 +1051,7 @@ class PhotoAmbientWeatherEngine {
         alphaF: Float,
         photoAccent: Int
     ) {
-        val springPalette = intArrayOf(0xFFFFD6E0.toInt(), 0xFFFFB7C5.toInt(), 0xFFFFF0F5.toInt(), 0xFFFBCFE8.toInt())
-        val autumnPalette = intArrayOf(0xFFE85D04.toInt(), 0xFFD97706.toInt(), 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt())
+        // Uses hoisted pre-allocated springPalette / autumnPalette (zero per-frame array allocation)
         val pal = if (isSpringPetals) springPalette else autumnPalette
         val count = (FLORA_COUNT * (0.65f + 0.35f * intensity)).toInt().coerceAtMost(FLORA_COUNT)
 

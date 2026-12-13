@@ -914,9 +914,49 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 checked[which] = isChecked
                 AuraPreferences.setBool(this, keys[which], isChecked)
             }
+            .setNeutralButton("Lyric Design…") { _, _ ->
+                showLyricStyleDialog()
+            }
+            .setNegativeButton("Audio-Art Stage…") { _, _ ->
+                showNonLyricStageDialog()
+            }
             .setPositiveButton("Done") { _, _ ->
                 Toast.makeText(this, "BeatWall FX preferences saved", Toast.LENGTH_SHORT).show()
             }
+            .show()
+    }
+
+    private fun showNonLyricStageDialog() {
+        val cfg = AuraPreferences.load(this)
+        val stages = NonLyricStageStyle.values()
+        val titles = stages.map { it.title }.toTypedArray()
+        val currentIdx = stages.indexOf(cfg.nonLyricStageStyle).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Non-Lyrics Audio-Art Stage (14 Worlds)")
+            .setSingleChoiceItems(titles, currentIdx) { dialog, which ->
+                val chosen = stages[which]
+                AuraPreferences.setNonLyricStageStyle(this, chosen)
+                Toast.makeText(this, "Audio-Art Stage: ${chosen.title}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showLyricStyleDialog() {
+        val cfg = AuraPreferences.load(this)
+        val styles = LyricStylePref.values()
+        val titles = styles.map { it.title }.toTypedArray()
+        val currentIdx = styles.indexOf(cfg.lyricStylePref).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Lyric Design Showcase (24 Styles)")
+            .setSingleChoiceItems(titles, currentIdx) { dialog, which ->
+                val chosen = styles[which]
+                AuraPreferences.setLyricStylePref(this, chosen)
+                Toast.makeText(this, "Lyric Design: ${chosen.title}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
