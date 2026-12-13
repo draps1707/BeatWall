@@ -845,7 +845,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 val chosen = presets[which]
                 if (isCar) SpotifyPrefsStore.setCarDefaultMoodId(this, chosen.id)
                 else SpotifyPrefsStore.setBudsDefaultMoodId(this, chosen.id)
-                refreshSpotifyUi()
+                updateSpotifyMoodDialUi()
                 Toast.makeText(this, "${if (isCar) "Car" else "Buds"} default: ${chosen.shortLabel}", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
@@ -867,7 +867,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                     3 -> SleepFadeController.start(this, 45)
                     4 -> SleepFadeController.start(this, 60)
                 }
-                refreshSpotifyUi()
+                updateSpotifyMoodDialUi()
             }
             .setNegativeButton("Close", null)
             .show()

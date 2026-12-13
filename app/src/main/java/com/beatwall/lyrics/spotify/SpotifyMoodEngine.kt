@@ -1079,18 +1079,18 @@ object SpotifyMoodEngine {
                 val playlistId = SpotifyPrefsStore.getPlaylistId(appCtx)
                 if (playlistId.isBlank()) return@launch
 
-                val plan = MoodDialMatrix.buildPlan(appCtx, preset)
+                val plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
                 val existingUris = currentQueue.map { it.uri }.toHashSet()
                 val servedVault = SpotifyPrefsStore.getServedTrackIds(appCtx)
                 val mutedArtists = SpotifyPrefsStore.getMutedArtists(appCtx)
                 val cooldownArtists = SpotifyPrefsStore.getCooledDownArtists(appCtx)
                 val maxPerArtist = if (preset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.SACRED)) 3 else 2
 
-                val seeds = plan.searchQueries.shuffled().take(4)
-                val raw = coroutineScope {
-                    seeds.map { q ->
+                val seeds = plan.queries.shuffled().take(4)
+                val raw: List<SpotifyTrackCandidate> = coroutineScope {
+                    seeds.map { spec ->
                         async(Dispatchers.IO) {
-                            searchTracks(token, q, Random.nextInt(0, 20))
+                            searchTracks(token, spec.query, spec.offset)
                         }
                     }.awaitAll().flatten()
                 }
