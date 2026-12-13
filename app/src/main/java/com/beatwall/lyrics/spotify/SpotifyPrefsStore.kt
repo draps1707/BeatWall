@@ -56,7 +56,14 @@ object SpotifyPrefsStore {
     private const val MAX_YT_SEEDS = 40
     private const val MAX_YT_VIDEOS = 120
     private const val KEY_RECENT_SEARCHES = "recent_custom_searches_v1"
-    private const val KEY_MOOD_ARTISTS = "mood_loved_artists_v1"
+    private const val KEY_MOOD_ARTISTS = "mood_loved_artists_v2"
+    private const val KEY_BANNED_TRACKS = "banned_tracks_v1"
+    private const val KEY_CACHED_MOOD_QUEUES = "cached_mood_queues_v1"
+    private const val KEY_ACTIVE_QUEUE_JSON = "active_queue_json_v1"
+    private const val KEY_CAR_DEFAULT_MOOD = "car_default_mood_v1"
+    private const val KEY_BUDS_DEFAULT_MOOD = "buds_default_mood_v1"
+    private const val KEY_SLEEP_DEFAULT_MIN = "sleep_default_min_v1"
+    private const val SIXTY_DAYS_MS = 60L * 24L * 60L * 60L * 1000L
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -566,5 +573,172 @@ object SpotifyPrefsStore {
         } catch (_: Throwable) {
             emptyList()
         }
+    }
+
+    // BeatWall v26.5: 60-day One-Tap Dislike & Ban Blocklist
+    fun banTrack(context: Context, title: String, artist: String) {
+        val key = makeLovedTrackKey(title, artist)
+        if (key.isBlank() || key == "|") return
+        val now = System.currentTimeMillis()
+        val obj = try {
+            val raw = prefs(context).getString(KEY_BANNED_TRACKS, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) { JSONObject() }
+        val cleaned = JSONObject()
+        val it = obj.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            val ts = obj.optLong(k, 0L)
+            if (now - ts <= SIXTY_DAYS_MS) cleaned.put(k, ts)
+        }
+        cleaned.put(key, now)
+        prefs(context).edit().putString(KEY_BANNED_TRACKS, cleaned.toString()).apply()
+    }
+
+    fun isTrackBanned(context: Context, title: String, artist: String): Boolean {
+        val key = makeLovedTrackKey(title, artist)
+        if (key.isBlank() || key == "|") return false
+        val raw = prefs(context).getString(KEY_BANNED_TRACKS, null) ?: return false
+        return try {
+            val ts = JSONObject(raw).optLong(key, 0L)
+            ts > 0L && (System.currentTimeMillis() - ts) <= SIXTY_DAYS_MS
+        } catch (_: Throwable) { false }
+    }
+
+    fun getBannedTracksCount(context: Context): Int {
+        val raw = prefs(context).getString(KEY_BANNED_TRACKS, null) ?: return 0
+        val now = System.currentTimeMillis()
+        return try {
+            val obj = JSONObject(raw)
+            var count = 0
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                if (now - obj.optLong(k, 0L) <= SIXTY_DAYS_MS) count++
+            }
+            count
+        } catch (_: Throwable) { 0 }
+    }
+
+    fun removeArtistFromMood(context: Context, moodId: String, artistName: String) {
+        val cleanArtist = artistName.split(",", "&", "feat.", "ft.", ignoreCase = true).firstOrNull()?.trim().orEmpty()
+        if (cleanArtist.length < 2 || moodId.isBlank()) return
+        val raw = prefs(context).getString(KEY_MOOD_ARTISTS, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray(moodId) ?: return
+            val outArr = JSONArray()
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotBlank() && !s.equals(cleanArtist, ignoreCase = true)) outArr.put(s)
+            }
+            obj.put(moodId, outArr)
+            prefs(context).edit().putString(KEY_MOOD_ARTISTS, obj.toString()).apply()
+        } catch (_: Throwable) {}
+    }
+
+    fun getTotalMoodArtistsCount(context: Context): Int {
+        val raw = prefs(context).getString(KEY_MOOD_ARTISTS, null) ?: return 0
+        return try {
+            val obj = JSONObject(raw)
+            var count = 0
+            val it = obj.keys()
+            while (it.hasNext()) {
+                count += obj.optJSONArray(it.next())?.length() ?: 0
+            }
+            count
+        } catch (_: Throwable) { 0 }
+    }
+
+    fun clearAllNegativeSignals(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_BANNED_TRACKS)
+            .remove(KEY_MUTED_ARTISTS)
+            .remove(KEY_COOLDOWN_ARTISTS)
+            .apply()
+    }
+
+    fun clearTasteDna(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_LOVED_ARTISTS)
+            .remove(KEY_MOOD_ARTISTS)
+            .remove(KEY_LOVED_TRACKS)
+            .apply()
+    }
+
+    // BeatWall v26.5: Per-Mood Dead-Zone Cache & Live Android Auto Queue Snapshot
+    fun saveCachedMoodQueue(context: Context, moodId: String, items: List<Triple<String, String, String>>) {
+        if (moodId.isBlank() || items.isEmpty()) return
+        val root = try {
+            val raw = prefs(context).getString(KEY_CACHED_MOOD_QUEUES, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) { JSONObject() }
+        val arr = JSONArray()
+        for ((uri, title, artist) in items.take(36)) {
+            arr.put(JSONObject().put("u", uri).put("t", title).put("a", artist))
+        }
+        root.put(moodId, arr)
+        prefs(context).edit().putString(KEY_CACHED_MOOD_QUEUES, root.toString()).apply()
+    }
+
+    fun getCachedMoodQueue(context: Context, moodId: String): List<Triple<String, String, String>> {
+        val raw = prefs(context).getString(KEY_CACHED_MOOD_QUEUES, null) ?: return emptyList()
+        return try {
+            val arr = JSONObject(raw).optJSONArray(moodId) ?: return emptyList()
+            val out = ArrayList<Triple<String, String, String>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("u", "")
+                if (u.isNotBlank()) out.add(Triple(u, o.optString("t", ""), o.optString("a", "")))
+            }
+            out
+        } catch (_: Throwable) { emptyList() }
+    }
+
+    fun saveActiveQueue(context: Context, queueLabel: String, items: List<Triple<String, String, String>>) {
+        val arr = JSONArray()
+        for ((uri, title, artist) in items.take(60)) {
+            arr.put(JSONObject().put("u", uri).put("t", title).put("a", artist))
+        }
+        val obj = JSONObject().put("label", queueLabel).put("tracks", arr)
+        prefs(context).edit().putString(KEY_ACTIVE_QUEUE_JSON, obj.toString()).apply()
+    }
+
+    fun getActiveQueue(context: Context): Pair<String, List<Triple<String, String, String>>> {
+        val raw = prefs(context).getString(KEY_ACTIVE_QUEUE_JSON, null) ?: return Pair("Up Next", emptyList())
+        return try {
+            val obj = JSONObject(raw)
+            val label = obj.optString("label", "Up Next")
+            val arr = obj.optJSONArray("tracks") ?: return Pair(label, emptyList())
+            val out = ArrayList<Triple<String, String, String>>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("u", "")
+                if (u.isNotBlank()) out.add(Triple(u, o.optString("t", ""), o.optString("a", "")))
+            }
+            Pair(label, out)
+        } catch (_: Throwable) { Pair("Up Next", emptyList()) }
+    }
+
+    // BeatWall v26.5: Per-Device Bluetooth Default Moods & Sleep Fade Duration
+    fun getCarDefaultMoodId(context: Context): String =
+        prefs(context).getString(KEY_CAR_DEFAULT_MOOD, MoodPreset.AUTO_PILOT.id) ?: MoodPreset.AUTO_PILOT.id
+
+    fun setCarDefaultMoodId(context: Context, moodId: String) {
+        prefs(context).edit().putString(KEY_CAR_DEFAULT_MOOD, moodId).apply()
+    }
+
+    fun getBudsDefaultMoodId(context: Context): String =
+        prefs(context).getString(KEY_BUDS_DEFAULT_MOOD, MoodPreset.AUTO_PILOT.id) ?: MoodPreset.AUTO_PILOT.id
+
+    fun setBudsDefaultMoodId(context: Context, moodId: String) {
+        prefs(context).edit().putString(KEY_BUDS_DEFAULT_MOOD, moodId).apply()
+    }
+
+    fun getSleepDefaultMinutes(context: Context): Int =
+        prefs(context).getInt(KEY_SLEEP_DEFAULT_MIN, 30).coerceIn(15, 60)
+
+    fun setSleepDefaultMinutes(context: Context, mins: Int) {
+        prefs(context).edit().putInt(KEY_SLEEP_DEFAULT_MIN, mins.coerceIn(15, 60)).apply()
     }
 }

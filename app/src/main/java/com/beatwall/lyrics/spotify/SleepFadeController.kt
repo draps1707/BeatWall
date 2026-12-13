@@ -61,6 +61,24 @@ object SleepFadeController {
         }
     }
 
+    fun start(context: Context, durationMin: Int) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        val mins = durationMin.coerceIn(15, 60)
+        SpotifyPrefsStore.setSleepDefaultMinutes(ctx, mins)
+        val targetEnd = System.currentTimeMillis() + mins.toLong() * 60L * 1000L
+        SpotifyPrefsStore.setSleepTimerEndMs(ctx, targetEnd)
+        savedOriginalVolume = -1
+        isFading = false
+        lastDisplayedMin = mins
+        handler.removeCallbacks(tickRunnable)
+        handler.postDelayed(tickRunnable, 15_000L)
+        MoodDialWidgetProvider.refreshAllWidgets(ctx)
+        handler.post {
+            Toast.makeText(ctx, "☾ Sleep Fade set · $mins min", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun toggle30Min(context: Context): Boolean {
         val ctx = context.applicationContext
         appContext = ctx
@@ -70,17 +88,7 @@ object SleepFadeController {
             cancel(ctx, showToast = true)
             return false
         }
-        val targetEnd = now + DURATION_MS
-        SpotifyPrefsStore.setSleepTimerEndMs(ctx, targetEnd)
-        savedOriginalVolume = -1
-        isFading = false
-        lastDisplayedMin = 30
-        handler.removeCallbacks(tickRunnable)
-        handler.postDelayed(tickRunnable, 15_000L)
-        MoodDialWidgetProvider.refreshAllWidgets(ctx)
-        handler.post {
-            Toast.makeText(ctx, "☾ Sleep Fade set · 30 min", Toast.LENGTH_SHORT).show()
-        }
+        start(ctx, SpotifyPrefsStore.getSleepDefaultMinutes(ctx))
         return true
     }
 

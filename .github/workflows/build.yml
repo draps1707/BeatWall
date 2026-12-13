@@ -1,4 +1,4 @@
-name: Build BeatWall v26.2 APK
+name: Build BeatWall v26.5 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v26.2)
+      - name: Build Signed Release APK (v26.5)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v26.2.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v26.5.apk
 
-      - name: Upload BeatWall v26.2 Release APK Artifact
+      - name: Upload BeatWall v26.5 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v26.2-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v26.2.apk"
+          name: BeatWall-v26.5-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v26.5.apk"
 
-      - name: Publish GitHub Release v26.2
+      - name: Publish GitHub Release v26.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v26.2
-          name: BeatWall v26.2
-          body: "BeatWall v26.2 Cool-Run & Stability Edition — Eliminated 120 Hz CPU wakeups during 60/40/30 Hz music playback, removed per-frame Keyguard Binder IPC and lightning LinearGradient GPU churn, added thermal auto-pause for Visualizer(0) and sensors, fixed false 30-day fast-skip cooldowns, added Spotify Automobile device support for Android Auto, bounded metadata LruCache, and eliminated CoroutineScope and bitmap leaks."
-          files: "**/app/build/outputs/apk/release/BeatWall-v26.2.apk"
+          tag_name: v26.5
+          name: BeatWall v26.5
+          body: "BeatWall v26.5 12/12 Zero-Leakage DJ & Android Auto Pro Edition — All 12 MoodDial buttons upgraded to exact artist/era/anthem seeds with dedicated post-search purity gates (zero DJ/remix leakage into Soothing/Classical/Unplugged/Hindi/Odia/2000s Gold, zero slow-ballad leakage into Energetic, zero English leakage into Sambalpuri, zero non-English leakage into English), plus full Android Auto Pro UI with live album-art Now Playing mirror."
+          files: "**/app/build/outputs/apk/release/BeatWall-v26.5.apk"
           fail_on_unmatched_files: false

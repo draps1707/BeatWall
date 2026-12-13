@@ -861,6 +861,90 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnCarDefaultMood"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="Car: Auto-Pilot"
+                                android:textAllCaps="false"
+                                android:textColor="#86EFAC"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnBudsDefaultMood"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="Buds: Auto-Pilot"
+                                android:textAllCaps="false"
+                                android:textColor="#C4B5FD"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnSleepFadeConfig"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="☾ Sleep Fade"
+                                android:textAllCaps="false"
+                                android:textColor="#A5B4FC"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+
+                            <Button
+                                android:id="@+id/btnManageDjBrain"
+                                style="@style/Widget.Material3.Button.TonalButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minHeight="38dp"
+                                android:text="DJ Brain &amp; DNA"
+                                android:textAllCaps="false"
+                                android:textColor="#FDE68A"
+                                android:textSize="11sp"
+                                app:backgroundTint="#2C2C2E"
+                                app:cornerRadius="14dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 

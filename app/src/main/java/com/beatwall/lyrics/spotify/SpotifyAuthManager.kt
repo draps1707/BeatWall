@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -16,6 +17,8 @@ import java.security.SecureRandom
 
 object SpotifyAuthManager {
     const val REDIRECT_URI = "beatwall://spotify-callback"
+    @Volatile var lastTokenFailureWasNetwork: Boolean = false
+        private set
     private val refreshMutex = Mutex()
     private const val AUTH_URL = "https://accounts.spotify.com/authorize"
     private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -125,8 +128,18 @@ object SpotifyAuthManager {
             val form = "grant_type=refresh_token" +
                 "&refresh_token=${enc(refresh)}" +
                 "&client_id=${enc(clientId)}"
-            val (httpCode, body) = postForm(TOKEN_URL, form)
-            if (httpCode != 200 || body.isNullOrBlank()) return@withLock null
+            var (httpCode, body) = postForm(TOKEN_URL, form)
+            if (httpCode == -1 || httpCode >= 500) {
+                delay(900L)
+                val retry = postForm(TOKEN_URL, form)
+                httpCode = retry.first
+                body = retry.second
+            }
+            if (httpCode != 200 || body.isNullOrBlank()) {
+                lastTokenFailureWasNetwork = (httpCode == -1 || httpCode >= 500)
+                return@withLock null
+            }
+            lastTokenFailureWasNetwork = false
 
             val json = JSONObject(body)
             val newAccess = json.optString("access_token", "")
@@ -179,8 +192,8 @@ object SpotifyAuthManager {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 5000
-            readTimeout = 5000
+            connectTimeout = 8000
+            readTimeout = 8000
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         }
         return try {

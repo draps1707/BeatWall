@@ -13,6 +13,7 @@ import android.content.ComponentName
 import com.beatwall.lyrics.spotify.MoodDialWidgetProvider
 import com.beatwall.lyrics.spotify.MoodPlayerPref
 import com.beatwall.lyrics.spotify.MoodPreset
+import com.beatwall.lyrics.spotify.SleepFadeController
 import com.beatwall.lyrics.spotify.SpotifyAuthManager
 import com.beatwall.lyrics.spotify.SpotifyMoodEngine
 import com.beatwall.lyrics.spotify.SpotifyPrefsStore
@@ -137,6 +138,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnSpotifyAutoPilot: Button
     private lateinit var btnBtAutoPlayDevices: Button
     private lateinit var btnMuteCurrentArtist: Button
+    private lateinit var btnCarDefaultMood: Button
+    private lateinit var btnBudsDefaultMood: Button
+    private lateinit var btnSleepFadeConfig: Button
+    private lateinit var btnManageDjBrain: Button
     private val btPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -270,6 +275,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSpotifyAutoPilot = findViewById(R.id.btnSpotifyAutoPilot)
         btnBtAutoPlayDevices = findViewById(R.id.btnBtAutoPlayDevices)
         btnMuteCurrentArtist = findViewById(R.id.btnMuteCurrentArtist)
+        btnCarDefaultMood = findViewById(R.id.btnCarDefaultMood)
+        btnBudsDefaultMood = findViewById(R.id.btnBudsDefaultMood)
+        btnSleepFadeConfig = findViewById(R.id.btnSleepFadeConfig)
+        btnManageDjBrain = findViewById(R.id.btnManageDjBrain)
 
         // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
         cleanupLegacyCosmicData()
@@ -705,6 +714,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             Toast.makeText(this, "MoodDial Player: YouTube Music (Zero-Key)", Toast.LENGTH_SHORT).show()
         }
 
+        btnCarDefaultMood.setOnClickListener { showDeviceDefaultMoodPicker(isCar = true) }
+        btnBudsDefaultMood.setOnClickListener { showDeviceDefaultMoodPicker(isCar = false) }
+        btnSleepFadeConfig.setOnClickListener { showSleepFadePicker() }
+        btnManageDjBrain.setOnClickListener { showDjBrainDialog() }
         btnBtAutoPlayDevices.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
@@ -784,6 +797,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         val gems = SpotifyPrefsStore.getDiscoveredGemsCount(this)
         val btCount = SpotifyPrefsStore.getAutoPlayBtDevices(this).size
         btnBtAutoPlayDevices.text = if (btCount > 0) "Buds/Car ($btCount)" else "Buds / Car Auto"
+        val carMood = MoodPreset.fromId(SpotifyPrefsStore.getCarDefaultMoodId(this))
+        val budsMood = MoodPreset.fromId(SpotifyPrefsStore.getBudsDefaultMoodId(this))
+        btnCarDefaultMood.text = "Car: ${carMood.shortLabel}"
+        btnBudsDefaultMood.text = "Buds: ${budsMood.shortLabel}"
+        val sleepRem = SleepFadeController.getRemainingMinutes(this)
+        val sleepDef = SpotifyPrefsStore.getSleepDefaultMinutes(this)
+        btnSleepFadeConfig.text = if (sleepRem > 0) "☾ Sleep (${sleepRem}m)" else "☾ Sleep (${sleepDef}m)"
         val gemsTag = if (gems > 0) " · $gems gems discovered" else ""
         if (connected) {
             val base = if (name.isNotBlank()) "Connected as $name" else "Connected"
@@ -797,6 +817,88 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             txtSpotifyStatus.text = "Paste your Spotify Client ID, add beatwall://spotify-callback in Spotify Dashboard, and tap Connect & Test."
             btnSpotifyConnect.text = "Connect"
         }
+    }
+
+    private fun showDeviceDefaultMoodPicker(isCar: Boolean) {
+        val presets = listOf(
+            MoodPreset.AUTO_PILOT,
+            MoodPreset.ENERGETIC,
+            MoodPreset.DJ_EDM,
+            MoodPreset.UNPLUGGED,
+            MoodPreset.HINDI,
+            MoodPreset.ODIA,
+            MoodPreset.SAMBALPURI,
+            MoodPreset.SOUTH_FOLK,
+            MoodPreset.ENGLISH,
+            MoodPreset.GOLD_2000S,
+            MoodPreset.SACRED,
+            MoodPreset.CLASSICAL,
+            MoodPreset.SOOTHING
+        )
+        val currentId = if (isCar) SpotifyPrefsStore.getCarDefaultMoodId(this) else SpotifyPrefsStore.getBudsDefaultMoodId(this)
+        val labels = presets.map { it.shortLabel }.toTypedArray()
+        val checkedIdx = presets.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        val title = if (isCar) "Car / Android Auto Default Mood" else "Buds / Headphones Default Mood"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val chosen = presets[which]
+                if (isCar) SpotifyPrefsStore.setCarDefaultMoodId(this, chosen.id)
+                else SpotifyPrefsStore.setBudsDefaultMoodId(this, chosen.id)
+                refreshSpotifyUi()
+                Toast.makeText(this, "${if (isCar) "Car" else "Buds"} default: ${chosen.shortLabel}", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSleepFadePicker() {
+        val rem = SleepFadeController.getRemainingMinutes(this)
+        val options = arrayOf("Off / Cancel Timer", "15 minutes", "30 minutes", "45 minutes", "60 minutes")
+        val title = if (rem > 0) "Sleep Fade ($rem min remaining)" else "Gentle Sleep Fade Timer"
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> SleepFadeController.cancel(this, showToast = true)
+                    1 -> SleepFadeController.start(this, 15)
+                    2 -> SleepFadeController.start(this, 30)
+                    3 -> SleepFadeController.start(this, 45)
+                    4 -> SleepFadeController.start(this, 60)
+                }
+                refreshSpotifyUi()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showDjBrainDialog() {
+        val lovedCount = SpotifyPrefsStore.getLovedArtistWeights(this).size
+        val moodArtistCount = SpotifyPrefsStore.getTotalMoodArtistsCount(this)
+        val bannedCount = SpotifyPrefsStore.getBannedTracksCount(this)
+        val cooldownCount = SpotifyPrefsStore.getCooledDownArtists(this).size
+        val mutedCount = SpotifyPrefsStore.getMutedArtists(this).size
+        val summary = buildString {
+            appendLine("• Loved Artists (Global): $lovedCount")
+            appendLine("• Genre-Locked Artists: $moodArtistCount")
+            appendLine("• 60-Day Banned Tracks: $bannedCount")
+            appendLine("• 30-Day Fast-Skip Cooldowns: $cooldownCount")
+            append("• Muted Artists: $mutedCount")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("BeatWall DJ Brain & Taste DNA")
+            .setMessage(summary)
+            .setPositiveButton("Reset Skipped & Banned") { _, _ ->
+                SpotifyPrefsStore.clearAllNegativeSignals(this)
+                Toast.makeText(this, "Cleared banned tracks, muted artists & skip cooldowns", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Clear Taste DNA") { _, _ ->
+                SpotifyPrefsStore.clearTasteDna(this)
+                Toast.makeText(this, "Taste DNA reset — DJ will re-learn fresh", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Done", null)
+            .show()
     }
 
     @SuppressLint("MissingPermission")

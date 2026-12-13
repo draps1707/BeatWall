@@ -88,128 +88,136 @@ object MoodDialMatrix {
     private val DECADES_MODERN = listOf("2012-2017", "2018-2021", "2022-2026")
 
     private val SEEDS_SACRED = listOf(
-        // Modern soulful & cinematic voices (Odia, Hindi, Sanskrit & Telugu)
-        "Agam Aggarwal stotram", "Nikhar Juneja bhajan", "Narci bhakti",
-        "Shankar Mahadevan stotram", "Kailash Kher Shiva", "Braj Mohan Odia bhajan",
-        "Jubin Nautiyal bhakti", "Hansraj Raghuwanshi Shiva", "Sachet Parampara bhakti",
-        "Vishal Mishra bhakti", "Uma Mohan Sanskrit mantra", "Sounds of Isha Sanskrit",
-        // Broad language & form discovery seeds (pulls hundreds of modern & timeless singers)
-        "modern Sanskrit stotram", "new Hindi bhakti song", "Odia Jagannath bhajan",
-        "Odia bhakti geeta", "Telugu devotional keerthanalu", "Telugu bhakti songs",
-        "Shiva stotram mantra", "Ganesh stotram mantra", "Devi stotram Sanskrit",
-        "Krishna bhajan soulful", "Hanuman bhajan modern", "Vishnu sahasranamam",
-        "Bhikari Bal Odia bhajan", "Arabinda Muduli Odia bhajan", "Namita Agrawal Odia bhajan",
-        "S P Balasubrahmanyam Telugu devotional", "Annamayya Keerthanalu Telugu", "M S Subbulakshmi stotram"
+        // Modern soulful & cinematic voices (exact artist/stotram phrasing — zero off-genre matches)
+        "artist:\"Agam Aggarwal\"", "artist:\"Nikhar Juneja\"", "Narci Shiv",
+        "Shankar Mahadevan stotram", "Kailash Kher Shiv", "Braj Mohan Odia bhajan",
+        "artist:\"Hansraj Raghuwanshi\"", "Uma Mohan Sanskrit", "Sounds of Isha Sanskrit",
+        "Shiv Tandav Stotram", "Ganesh Atharvashirsha", "Odia Jagannath bhajan",
+        "Odia bhakti geeta", "Annamayya Keerthanalu", "Telugu devotional keerthanalu",
+        "Vishnu Sahasranamam", "Mahishasura Mardini Stotram", "Hanuman Chalisa",
+        "artist:\"Bhikari Bal\"", "artist:\"Arabinda Muduli\"", "artist:\"Namita Agrawal\"",
+        "S P Balasubrahmanyam devotional", "M S Subbulakshmi stotram", "Krishna bhajan"
     )
 
     private val SEEDS_CLASSICAL = listOf(
-        "Odissi classical raga", "Bhubaneswari Mishra Odissi", "Raghunath Panigrahi Odissi",
-        "Hariprasad Chaurasia bansuri", "Shivkumar Sharma santoor", "Nikhil Banerjee sitar",
-        "Amjad Ali Khan sarod", "Bismillah Khan shehnai", "L Subramaniam violin",
-        "M S Subbulakshmi Carnatic", "Vivaldi concerto strings", "Bach cello concerto",
-        "Mozart symphony", "Beethoven piano sonata", "Tchaikovsky strings",
-        "Debussy piano", "Chopin nocturne", "Ludovico Einaudi piano", "Max Richter strings"
+        // Pure Indian & Western classical masters — exact artist queries
+        "artist:\"Hariprasad Chaurasia\"", "artist:\"Shivkumar Sharma\"", "artist:\"Nikhil Banerjee\"",
+        "artist:\"Amjad Ali Khan\"", "artist:\"Bismillah Khan\"", "artist:\"L. Subramaniam\"",
+        "artist:\"M. S. Subbulakshmi\"", "artist:\"Bhimsen Joshi\"", "artist:\"Zakir Hussain\"",
+        "artist:\"Ravi Shankar\"", "Raghunath Panigrahi Odissi", "Bhubaneswari Mishra Odissi",
+        "artist:\"Antonio Vivaldi\"", "artist:\"Johann Sebastian Bach\"", "artist:\"Wolfgang Amadeus Mozart\"",
+        "artist:\"Ludwig van Beethoven\"", "artist:\"Frédéric Chopin\"", "artist:\"Claude Debussy\"",
+        "artist:\"Ludovico Einaudi\"", "artist:\"Max Richter\""
     )
 
     private val SEEDS_HINDI = listOf(
-        // Peak 2000s-2010s Bollywood Golden Jewels
-        "KK Bollywood hits 2000s", "Pritam Emraan Hashmi hits", "Mohit Chauhan Bollywood melody",
-        "Atif Aslam Bollywood 2000s", "Mithoon Bollywood romantic", "Mustafa Zahid Bollywood",
-        "Shaan Hindi romantic 2000s", "Sonu Nigam Bollywood 2000s", "Shreya Ghoshal Hindi melody",
-        "Vishal Shekhar Bollywood hits", "Shankar Ehsaan Loy Hindi", "A R Rahman Hindi melody",
-        "Roop Kumar Rathod Hindi", "Jatin Lalit 90s 2000s Hindi", "Himesh Reshammiya melodic",
-        // Fresh Modern Hindi & Soulful Indie
-        "Arijit Singh Hindi melody", "Vishal Mishra Hindi", "Sachet Parampara Hindi",
-        "Amit Trivedi Bollywood", "Jubin Nautiyal Hindi", "Darshan Raval Hindi",
-        "Aditya Rikhari Hindi indie", "Anuv Jain Hindi indie"
+        // Pure Bollywood & Hindi indie icons — exact artist queries (zero cover-album filler)
+        "artist:\"KK\"", "artist:\"Pritam\"", "artist:\"Mohit Chauhan\"",
+        "artist:\"Atif Aslam\"", "artist:\"Mithoon\"", "artist:\"Mustafa Zahid\"",
+        "artist:\"Shaan\"", "artist:\"Sonu Nigam\"", "artist:\"Shreya Ghoshal\"",
+        "artist:\"Vishal-Shekhar\"", "artist:\"Shankar-Ehsaan-Loy\"", "artist:\"A.R. Rahman\"",
+        "artist:\"Roop Kumar Rathod\"", "artist:\"Himesh Reshammiya\"", "artist:\"Arijit Singh\"",
+        "artist:\"Vishal Mishra\"", "artist:\"Sachet-Parampara\"", "artist:\"Amit Trivedi\"",
+        "artist:\"Jubin Nautiyal\"", "artist:\"Darshan Raval\"", "artist:\"Aditya Rikhari\"",
+        "artist:\"Anuv Jain\""
     )
 
     private val SEEDS_ODIA = listOf(
-        // 2000s-2010s Odia Cinema & Album Golden Era (Chocolate era & icons)
-        "Chocolate Odia movie songs", "Ira Mohanty Odia melody", "Tapu Mishra Odia romantic",
-        "Bibhu Kishore Odia hits", "Kumar Bapi Odia album", "Goodly Rath Odia hits",
-        "Prem Anand Odia romantic", "Abhijit Majumdar Odia", "Babul Supriyo Odia song",
-        "T Souri Odia melody", "Odia 2000s romantic album", "Odia 2010s movie hits",
-        // Humane Sagar Era & Modern Odia Wave
-        "Humane Sagar Odia romantic", "Humane Sagar Odia hits", "Swayam Padhi Odia",
-        "Kuldeep Pattanaik Odia", "Diptirekha Padhi Odia", "Ananya Sritam Nanda Odia",
-        "Satyajeet Pradhan Odia", "Gaurav Anand Odia", "Odia modern romantic hits",
-        // Timeless Odia Classics
-        "Akshaya Mohanty Odia", "Prafulla Kar Odia", "Sikandar Alam Odia"
+        // Exact Odia artists & cinema — zero English filler words
+        "artist:\"Humane Sagar\"", "artist:\"Ira Mohanty\"", "artist:\"Tapu Mishra\"",
+        "artist:\"Bibhu Kishore\"", "artist:\"Swayam Padhi\"", "artist:\"Kuldeep Pattanaik\"",
+        "artist:\"Diptirekha Padhi\"", "artist:\"Ananya Sritam Nanda\"", "artist:\"Aseema Panda\"",
+        "artist:\"Satyajeet Pradhan\"", "artist:\"Kumar Bapi\"", "artist:\"T. Souri\"",
+        "artist:\"Akshaya Mohanty\"", "artist:\"Prafulla Kar\"", "artist:\"Goodly Rath\"",
+        "artist:\"Prem Anand\"", "artist:\"Abhijit Majumdar\"", "Chocolate Odia",
+        "Odia album", "Odia movie"
     )
 
     private val SEEDS_SAMBALPURI = listOf(
-        "Sefali Sambalpuri song", "Rangabati Sambalpuri", "Mantu Chhuria Sambalpuri",
-        "Umakanta Barik Sambalpuri", "Aseema Panda Sambalpuri", "Shantanu Sahu Sambalpuri",
-        "Dalkhai Sambalpuri folk", "Rasar Keli Sambalpuri", "Jitendra Haripal Sambalpuri",
-        "Krishna Patel Sambalpuri", "Archana Padhi Sambalpuri", "Sambalpuri hit dance song",
-        "modern Sambalpuri folk pop", "Sambalpuri romantic melody", "Western Odisha folk hit"
+        // 100% Pure Sambalpuri artists & classics — ZERO English filler words!
+        "artist:\"Mantu Chhuria\"", "artist:\"Umakanta Barik\"", "artist:\"Jitendra Haripal\"",
+        "artist:\"Shantanu Sahu\"", "artist:\"Rukshana Bano\"", "artist:\"Nil Sagar\"",
+        "artist:\"Archana Padhi\"", "artist:\"Krishna Patel\"", "artist:\"Aseema Panda\" Sambalpuri",
+        "Rangabati", "Sefali Sambalpuri", "Dalkhai Sambalpuri",
+        "Rasarkeli", "Sambalpuri", "Chumki Sambalpuri", "Rasia Sambalpuri"
     )
 
     private val SEEDS_SOUTH_FOLK = listOf(
-        // High-Energy Telugu Folk & Mass Folk
-        "Mangli Telugu folk song", "Ram Miriyala Telugu folk", "Penchal Das Telugu folk",
-        "Folk Studio Telugu energetic", "Telangana folk mass song", "Rahul Sipligunj Telugu",
-        // High-Energy Telugu & Tamil Cinema
-        "Anirudh Ravichander energetic Tamil", "Devi Sri Prasad Telugu mass", "Thaman S Telugu hits",
-        "M M Keeravani Telugu", "Mani Sharma Telugu energetic", "Harris Jayaraj Tamil hits",
-        "Yuvan Shankar Raja Tamil", "A R Rahman Tamil Telugu", "Ilaiyaraaja Tamil melody",
-        "Sid Sriram Telugu Tamil", "Santhosh Narayanan Tamil",
-        // Bengali East Flavor
-        "Anupam Roy Bengali", "Fossils Rupam Islam Bengali"
+        // High-Energy Telugu Folk & South Cinema — exact artists
+        "artist:\"Mangli\"", "artist:\"Ram Miriyala\"", "artist:\"Penchal Das\"",
+        "artist:\"Rahul Sipligunj\"", "artist:\"Anirudh Ravichander\"", "artist:\"Devi Sri Prasad\"",
+        "artist:\"Thaman S\"", "artist:\"M. M. Keeravani\"", "artist:\"Mani Sharma\"",
+        "artist:\"Harris Jayaraj\"", "artist:\"Yuvan Shankar Raja\"", "artist:\"Santhosh Narayanan\"",
+        "artist:\"Sid Sriram\"", "Telangana Folk", "Telugu Folk"
     )
 
     private val SEEDS_ENGLISH = listOf(
-        // Kota-Era 2000s-2010s Iconic Pop & Rock Nostalgia
-        "Lenka Everything at Once", "Britney Spears Criminal Toxic", "Green Day Boulevard of Broken Dreams",
-        "Madonna pop hits", "Avril Lavigne 2000s rock pop", "Katy Perry 2010s pop hits",
-        "Rihanna pop anthem", "Bruno Mars upbeat pop", "Maroon 5 2000s pop rock",
-        "Shakira energetic pop", "Enrique Iglesias 2000s hits", "Linkin Park rock anthem",
-        "Coldplay melodic rock", "OneRepublic pop rock", "Adele pop vocal", "Owl City Fireflies",
-        // High-Energy Modern Global English (2018-2026)
-        "The Weeknd energetic synth", "Dua Lipa upbeat dance pop", "Imagine Dragons energetic",
-        "Post Malone modern pop", "Billie Eilish modern pop", "Glass Animals Heat Waves",
-        "Benson Boone modern rock pop", "Sia motivational pop", "Alan Walker energetic", "Fall Out Boy energetic"
+        // Kota-Era 2000s-2010s + High-Energy Modern Global English — exact artist queries
+        "Lenka Everything at Once", "artist:\"Lenka\"", "artist:\"Britney Spears\"",
+        "artist:\"Green Day\"", "artist:\"Madonna\"", "artist:\"Avril Lavigne\"",
+        "artist:\"Katy Perry\"", "artist:\"Rihanna\"", "artist:\"Bruno Mars\"",
+        "artist:\"Maroon 5\"", "artist:\"Shakira\"", "artist:\"Enrique Iglesias\"",
+        "artist:\"Linkin Park\"", "artist:\"Coldplay\"", "artist:\"OneRepublic\"",
+        "artist:\"Adele\"", "artist:\"Owl City\"", "artist:\"The Weeknd\"",
+        "artist:\"Dua Lipa\"", "artist:\"Imagine Dragons\"", "artist:\"Post Malone\"",
+        "artist:\"Billie Eilish\"", "artist:\"Glass Animals\"", "artist:\"Benson Boone\"",
+        "artist:\"Sia\"", "artist:\"Fall Out Boy\""
     )
 
     private val SEEDS_GOLD_2000S = listOf(
-        "2000s Bollywood hits KK Pritam", "2010s Bollywood romantic hits", "Emraan Hashmi hit songs",
-        "Atif Aslam Mohit Chauhan 2000s", "Lenka Britney Spears 2000s pop", "Green Day Linkin Park 2000s",
-        "2000s English pop nostalgia hits", "2010s English pop anthems", "Chocolate Odia movie songs",
-        "2000s Odia album hits Ira Mohanty", "Tapu Mishra Bibhu Kishore Odia", "Humane Sagar Odia golden hits",
-        "Sefali Sambalpuri classic hit", "Shaan Sonu Nigam 2000s Bollywood"
+        // Single-artist exact 2000s-2010s era queries across Hindi, English, Odia & Sambalpuri
+        "artist:\"KK\" year:2000-2015", "artist:\"Pritam\" year:2004-2016",
+        "artist:\"Atif Aslam\" year:2005-2016", "artist:\"Mohit Chauhan\" year:2006-2016",
+        "artist:\"Sonu Nigam\" year:2000-2014", "artist:\"Shaan\" year:2000-2014",
+        "artist:\"Shreya Ghoshal\" year:2002-2016", "artist:\"Vishal-Shekhar\" year:2003-2016",
+        "artist:\"Himesh Reshammiya\" year:2005-2014", "artist:\"Lenka\" year:2008-2015",
+        "artist:\"Britney Spears\" year:2000-2013", "artist:\"Green Day\" year:2000-2012",
+        "artist:\"Linkin Park\" year:2000-2014", "artist:\"Avril Lavigne\" year:2002-2013",
+        "artist:\"Humane Sagar\" year:2012-2018", "artist:\"Ira Mohanty\" year:2000-2015",
+        "artist:\"Tapu Mishra\" year:2000-2015", "Chocolate Odia", "Sefali Sambalpuri"
     )
 
     private val SEEDS_ENERGETIC = listOf(
-        "motivational workout rock English", "energetic rock pop anthem", "Indian folk rock fusion",
-        "Agam Carnatic rock", "Thaikkudam Bridge fusion", "Indian Ocean band",
-        "Raghu Dixit energetic", "The Local Train Hindi rock", "Advaita Indian fusion",
-        "A R Rahman energetic Bollywood", "Vishal Shekhar high energy", "Pritam rock Bollywood",
-        "Anirudh Ravichander energetic", "Devi Sri Prasad mass upbeat", "epic orchestral motivation"
+        // Real high-BPM pump-up anthems (Hindi, South Mass, English) — zero slow/ambient bands or vague adjectives!
+        "Zinda Bhaag Milkha", "Sultan Vishal-Shekhar", "Malhari Bajirao",
+        "Kar Har Maidaan Fateh", "Chak De India", "Aarambh Hai Prachand",
+        "Bhaag D K Bose", "Apna Time Aayega", "Sher Aaya Sher",
+        "Zingaat Ajay-Atul", "Kala Chashma", "Badtameez Dil",
+        "Chaiyya Chaiyya", "Jhoome Jo Pathaan", "Naatu Naatu",
+        "Hukum Jailer Anirudh", "Vikram Title Track Anirudh", "Vaathi Coming",
+        "Rowdy Baby", "Oo Antava", "Butta Bomma",
+        "Believer Imagine Dragons", "Thunder Imagine Dragons", "Numb Linkin Park",
+        "Hall of Fame The Script", "Eye of the Tiger", "Can't Hold Us Macklemore",
+        "Unstoppable Sia", "Centuries Fall Out Boy"
     )
 
     private val SEEDS_DJ_EDM = listOf(
-        "progressive house EDM", "melodic EDM electronic", "Avicii Martin Garrix EDM",
-        "Alan Walker electronic", "Kygo tropical house", "David Guetta dance mix",
-        "Bollywood DJ remix party", "Nucleya Indian bass EDM", "Ritviz electronic fusion",
-        "DJ Chetas Bollywood mix", "KSHMR Indian EDM", "electronic dance drop",
-        "uplifting trance EDM", "Odia DJ remix dance"
+        // Single-artist exact EDM & Indian DJ queries (zero multi-artist collisions)
+        "artist:\"Avicii\"", "artist:\"Martin Garrix\"", "artist:\"Alan Walker\"",
+        "artist:\"Kygo\"", "artist:\"David Guetta\"", "artist:\"Calvin Harris\"",
+        "artist:\"Marshmello\"", "artist:\"Swedish House Mafia\"", "artist:\"Tiësto\"",
+        "artist:\"Zedd\"", "artist:\"Nucleya\"", "artist:\"Ritviz\"",
+        "artist:\"DJ Chetas\"", "artist:\"KSHMR\"", "artist:\"Lost Stories\"",
+        "Bollywood DJ Remix"
     )
 
     private val SEEDS_UNPLUGGED = listOf(
-        "MTV Unplugged India", "Bollywood unplugged acoustic", "Hindi acoustic guitar cover",
-        "Coke Studio India acoustic", "Arijit Singh MTV Unplugged", "Pritam MTV Unplugged",
-        "Shreya Ghoshal unplugged", "Papon acoustic unplugged", "When Chai Met Toast acoustic",
-        "English acoustic unplugged", "MTV Unplugged rock acoustic", "Odia acoustic unplugged",
-        "Tamil acoustic unplugged", "Prateek Kuhad acoustic"
+        // Pure MTV Unplugged, Coke Studio & acoustic sessions
+        "MTV Unplugged India", "Coke Studio India", "Arijit Singh Unplugged",
+        "Pritam Unplugged", "Shreya Ghoshal Unplugged", "Papon Unplugged",
+        "Mohit Chauhan Unplugged", "Sonu Nigam Unplugged", "A R Rahman Unplugged",
+        "MTV Unplugged", "artist:\"When Chai Met Toast\"", "artist:\"Prateek Kuhad\"",
+        "Odia Unplugged", "Tamil Unplugged"
     )
 
     private val SEEDS_SOOTHING = listOf(
-        "soothing Indian flute bansuri", "peaceful Bollywood soft melody", "calm Odia soft melody",
-        "Raag Yaman soothing", "Raag Darbari Kanada calm", "Raag Bageshri flute",
-        "Chopin nocturne calm", "Erik Satie soothing piano", "Debussy clair de lune",
-        "soothing acoustic guitar", "peaceful Sanskrit shanti mantra", "relaxing piano strings",
-        "Nils Frahm soft piano", "Ronu Majumdar calm flute"
+        // Pure calm flute, piano, ambient & peaceful raga masters
+        "artist:\"Ronu Majumdar\"", "artist:\"Nils Frahm\"", "artist:\"Erik Satie\"",
+        "artist:\"Yiruma\"", "artist:\"Ludovico Einaudi\"", "artist:\"Ólafur Arnalds\"",
+        "artist:\"Hariprasad Chaurasia\"", "artist:\"Max Richter\"",
+        "Raag Yaman Flute", "Raag Darbari Kanada", "Raag Bageshri Flute",
+        "Debussy Clair de Lune", "Chopin Nocturne", "Sanskrit Shanti Mantra",
+        "Bansuri Meditation"
     )
 
     private val SEEDS_WEATHER_RAIN = listOf(
@@ -433,7 +441,8 @@ object MoodDialMatrix {
                     Quad(8, 62, deepOff, useYr, if (useYr) yr else "All-Era")
                 }
             }
-            val fullQuery = if (useYearFilter && !seed.contains("year:")) "$seed year:$era" else seed
+            val skipYear = seed.startsWith("artist:") || preset == MoodPreset.ENERGETIC || preset == MoodPreset.SAMBALPURI || preset == MoodPreset.ODIA
+            val fullQuery = if (useYearFilter && !skipYear && !seed.contains("year:")) "$seed year:$era" else seed
             specs.add(
                 DiscoveryQuerySpec(
                     query = fullQuery,
@@ -499,6 +508,46 @@ object MoodDialMatrix {
     fun isSacredTrackAllowed(trackName: String, artistName: String, albumName: String): Boolean {
         val hay = "$trackName $artistName $albumName"
         return !SACRED_EXCLUDED_REGEX.containsMatchIn(hay)
+    }
+
+    private val ENERGETIC_BLOCK_REGEX = Regex(
+        """\b(acoustic|unplugged|lofi|lo-fi|slow|slowed|reprise|piano|lullaby|sad|ambient|sleep|meditation|instrumental|ballad|soft|chill|calm|agam\s*agba)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SAMBALPURI_VALID_REGEX = Regex(
+        """(sambalpuri|rangabati|sefali|dalkhai|rasarkeli|rasar\s*keli|chumki|rasia|mantu\s*chhuria|umakanta|jitendra\s*haripal|shantanu\s*sahu|rukshana|nil\s*sagar|archana\s*padhi|krishna\s*patel|aseema\s*panda|humane\s*sagar|human\s*sagar|kuldeep\s*pattanaik|odia|odisha|kalahandi|bolangir|bargarh|sonepur|baja|nua\s*khai|nuakhai|jhula|bairi|tor\s+|mor\s+|mui\s+|tui\s+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val LOUD_REMIX_BLOCK_REGEX = Regex(
+        """\b(dj|remix|club\s*mix|party\s*mix|mashup|edm|bass\s*boosted|hardstyle|dubstep|phonk|trap\s*mix|item\s*song|heavy\s*metal|agam\s*agba)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val NON_ENGLISH_BLOCK_REGEX = Regex(
+        """\b(bhajan|stotram|chalisa|aarti|sambalpuri|odia|bollywood|telugu|tamil|bhojpuri|punjabi|haryanvi|marathi|garba|dandiya|agam\s*agba)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val GENERAL_JUNK_BLOCK_REGEX = Regex(
+        """\b(lofi\s*flip|nightcore|sped\s*up|slowed\s*\+?\s*reverb|gym\s*phonk|agam\s*agba)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** BeatWall v26.4 — Zero-Leakage 12/12 post-search purity gate across every single mood preset. */
+    fun isTrackAllowedForPreset(preset: MoodPreset, trackName: String, artistName: String, albumName: String): Boolean {
+        val hay = "$trackName $artistName $albumName"
+        if (GENERAL_JUNK_BLOCK_REGEX.containsMatchIn(hay)) return false
+        return when (preset) {
+            MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName)
+            MoodPreset.ENERGETIC, MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.SAMBALPURI -> SAMBALPURI_VALID_REGEX.containsMatchIn(hay) && !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.SOOTHING, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.ENGLISH -> !NON_ENGLISH_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.HINDI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.GOLD_2000S -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.AUTO_PILOT -> true
+        }
     }
 
     /** Smart query expansion for the widget's 🔍 Quick Mood Search button. */

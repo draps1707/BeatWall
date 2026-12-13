@@ -103,10 +103,15 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                 val amLater = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 if (amLater?.isMusicActive == true) return@launch
 
-                SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
-                MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Auto-Pilot · $devName")
+                val targetPreset = when {
+                    isCarDevice -> MoodPreset.fromId(SpotifyPrefsStore.getCarDefaultMoodId(appCtx))
+                    isBudsDevice -> MoodPreset.fromId(SpotifyPrefsStore.getBudsDefaultMoodId(appCtx))
+                    else -> MoodPreset.AUTO_PILOT
+                }
+                SpotifyPrefsStore.setActiveMoodId(appCtx, targetPreset.id)
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "${targetPreset.shortLabel} · $devName")
 
-                val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
+                val res = SpotifyMoodEngine.triggerMood(appCtx, targetPreset)
                 mainHandler.post {
                     Toast.makeText(appCtx, "$devName · ${res.message}", Toast.LENGTH_LONG).show()
                 }

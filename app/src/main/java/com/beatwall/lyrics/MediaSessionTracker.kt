@@ -223,6 +223,26 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
     }
 
+    fun skipToPrevious(): Boolean {
+        val ctrl = resolveBestController() ?: return false
+        return try {
+            ctrl.transportControls.skipToPrevious()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun seekTo(posMs: Long): Boolean {
+        val ctrl = resolveBestController() ?: return false
+        return try {
+            ctrl.transportControls.seekTo(posMs.coerceAtLeast(0L))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun pauseIfPlaying(): Boolean {
         val ctrl = resolveBestController() ?: return false
         return try {
@@ -924,6 +944,13 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
                 }
                 lastObservedTrackStartElapsedMs = nowElapsed
+                // BeatWall v26.5: Endless Highway Auto-Refill check on Spotify track change
+                com.beatwall.lyrics.spotify.SpotifyMoodEngine.onTrackChangedCheckAutoRefill(
+                    appContext,
+                    state.title,
+                    state.artist,
+                    state.packageName
+                )
             } else if (lastObservedTrackStartElapsedMs == 0L) {
                 lastObservedTrackStartElapsedMs = nowElapsed
             }
@@ -940,7 +967,12 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             fullListenRecordedTrackKey = state.trackKey
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, state.artist)
             val activeMood = com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
-            com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordArtistForMood(appContext, activeMood, state.artist)
+            val activePreset = com.beatwall.lyrics.spotify.MoodPreset.fromId(activeMood)
+            if (activePreset != com.beatwall.lyrics.spotify.MoodPreset.AUTO_PILOT &&
+                com.beatwall.lyrics.spotify.MoodDialMatrix.doesTrackMatchMood(activePreset, state.title, state.artist, "")
+            ) {
+                com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordArtistForMood(appContext, activeMood, state.artist)
+            }
         }
         if (state != null && state.isPlaying && state.title.isNotBlank() && state.currentPositionMs() >= 20_000L) {
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.setLastPlayerPackage(appContext, state.packageName)

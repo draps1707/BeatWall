@@ -613,24 +613,37 @@ class LrcLibClient(context: Context) {
     }
 
     private fun httpGetWithCode(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): Pair<Int, String?> {
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "BeatWall/22.2.0 (https://github.com/beatwall)")
-        }
-        return try {
-            val code = conn.responseCode
-            if (code in 200..499) netReachable?.set(true)
-            val body = if (code == 200) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                null
+        var lastEx: Throwable? = null
+        for (attempt in 0..1) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("User-Agent", "BeatWall/26.5.0 (https://github.com/beatwall)")
             }
-            Pair(code, body)
-        } finally {
-            conn.disconnect()
+            try {
+                val code = conn.responseCode
+                if (code in 200..499) netReachable?.set(true)
+                if (code in 500..599 && attempt == 0) {
+                    try { Thread.sleep(450L) } catch (_: InterruptedException) {}
+                    continue
+                }
+                val body = if (code == 200) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    null
+                }
+                return Pair(code, body)
+            } catch (e: Throwable) {
+                lastEx = e
+                if (attempt == 0) {
+                    try { Thread.sleep(450L) } catch (_: InterruptedException) {}
+                }
+            } finally {
+                conn.disconnect()
+            }
         }
+        throw lastEx ?: java.io.IOException("HTTP request failed")
     }
 
     private fun trimCacheIfNeeded() {
