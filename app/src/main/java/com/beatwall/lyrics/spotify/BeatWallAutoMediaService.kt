@@ -3,12 +3,16 @@ package com.beatwall.lyrics.spotify
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.core.graphics.ColorUtils
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -48,6 +52,33 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val mainHandler = Handler(Looper.getMainLooper())
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile private var isRollingCommand = false
+    private var currentTrackLoved = false
+    private var lastMirroredTrackKey = ""
+    private var cachedAutoArtKey = ""
+    private var cachedAutoArtBmp: Bitmap? = null
+    private var activeMoodColorA: Int = 0xFF059669.toInt()
+    private var activeMoodColorB: Int = 0xFF06B6D4.toInt()
+    private var activeMoodMonogram: String = "▶"
+    private var transientStatusText: String? = null
+    private var transientStatusTrackKey = ""
+    private val clearTransientStatusRunnable = Runnable {
+        transientStatusText = null
+        transientStatusTrackKey = ""
+        tracker.getCurrentState()?.let { mirrorTrackState(it) }
+    }
+    private val playbackWatchdogRunnable = Runnable {
+        val live = tracker.getCurrentState()
+        if (live != null && live.isPlaying) {
+            mirrorTrackState(live)
+        } else {
+            updateSessionStatus(
+                live?.title?.ifBlank { "BeatWall MoodDial" } ?: "BeatWall MoodDial",
+                "Spotify asleep — tap Play or open Spotify",
+                PlaybackStateCompat.STATE_PAUSED,
+                null
+            )
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -55,10 +86,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         mediaSession = MediaSessionCompat(this, "BeatWallAutoSession").apply {
             setCallback(sessionCallback)
             setPlaybackState(buildPlaybackState(PlaybackStateCompat.STATE_PAUSED, 0L, null))
+            val bootArt = getMoodCoverBitmap("boot_auto_pilot", "▶", activeMoodColorA, activeMoodColorB)
             setMetadata(
                 MediaMetadataCompat.Builder()
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, "BeatWall MoodDial")
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Tap Auto-Pilot to drive")
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "BeatWall Drive")
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bootArt)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bootArt)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bootArt)
                     .build()
             )
             isActive = true
@@ -75,10 +111,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     override fun onDestroy() {
         SpotifyMoodEngine.onActiveQueueChanged = null
+        mainHandler.removeCallbacks(clearTransientStatusRunnable)
+        mainHandler.removeCallbacks(playbackWatchdogRunnable)
         tracker.removeListener(this)
         serviceScope.cancel()
         mediaSession.isActive = false
         mediaSession.release()
+        cachedAutoArtBmp?.let { try { if (!it.isRecycled) it.recycle() } catch (_: Throwable) {} }
+        cachedAutoArtBmp = null
+        cachedAutoArtKey = ""
         for (bmp in iconCache.values) {
             try { if (!bmp.isRecycled) bmp.recycle() } catch (_: Throwable) {}
         }
@@ -93,18 +134,70 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun mirrorTrackState(state: ActiveTrackState) {
         mainHandler.post {
+            val trackKey = "${state.title.trim().lowercase(Locale.US)}|${state.artist.trim().lowercase(Locale.US)}"
+            if (trackKey != lastMirroredTrackKey) {
+                lastMirroredTrackKey = trackKey
+                currentTrackLoved = state.title.isNotBlank() &&
+                    SpotifyPrefsStore.isTrackLoved(applicationContext, state.title, state.artist)
+                if (transientStatusTrackKey.isNotEmpty() && transientStatusTrackKey != trackKey) {
+                    mainHandler.removeCallbacks(clearTransientStatusRunnable)
+                    transientStatusText = null
+                    transientStatusTrackKey = ""
+                }
+            }
+            if (state.isPlaying) {
+                mainHandler.removeCallbacks(playbackWatchdogRunnable)
+            }
+            val displaySubtitle = transientStatusText ?: state.artist.ifBlank { "BeatWall Drive" }
+            val albumLabel = resolveAlbumLabel(state.title)
             val metaBuilder = MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title.ifBlank { "BeatWall MoodDial" })
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, state.artist.ifBlank { "BeatWall Drive" })
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySubtitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, albumLabel)
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
-            val artBmp = state.processedArt?.coverArt?.takeIf { !it.isRecycled }
-            if (artBmp != null) {
-                metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
-            }
+            val artBmp = getVibrantNowPlayingArt(state)
+            metaBuilder
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBmp)
+                .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artBmp)
             mediaSession.setMetadata(metaBuilder.build())
             val pbState = if (state.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
             mediaSession.setPlaybackState(buildPlaybackState(pbState, state.currentPositionMs(), null))
         }
+    }
+
+    /** Shows immediate unmistakable feedback right on the Android Auto Now Playing screen (since car screens hide phone Toasts). */
+    private fun flashAutoStatus(statusText: String, durationMs: Long = 2800L) {
+        mainHandler.post {
+            mainHandler.removeCallbacks(clearTransientStatusRunnable)
+            transientStatusText = statusText
+            transientStatusTrackKey = lastMirroredTrackKey
+            val live = tracker.getCurrentState()
+            if (live != null && live.title.isNotBlank()) {
+                val metaBuilder = MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, live.title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, statusText)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, resolveAlbumLabel(live.title))
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, live.durationMs.coerceAtLeast(0L))
+                val artBmp = getVibrantNowPlayingArt(live)
+                metaBuilder
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBmp)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artBmp)
+                mediaSession.setMetadata(metaBuilder.build())
+                val pbState = if (live.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+                mediaSession.setPlaybackState(buildPlaybackState(pbState, live.currentPositionMs(), null))
+            } else {
+                updateSessionStatus("BeatWall MoodDial", statusText, PlaybackStateCompat.STATE_PAUSED)
+            }
+            mainHandler.postDelayed(clearTransientStatusRunnable, durationMs)
+        }
+    }
+
+    private fun resolveAlbumLabel(title: String): String {
+        val cachedAlbum = SpotifyMoodEngine.lookupCachedTrackMeta(title)?.albumName?.trim().orEmpty()
+        if (cachedAlbum.isNotBlank()) return cachedAlbum
+        return SpotifyPrefsStore.getLastDnaLabel(applicationContext).ifBlank { "BeatWall MoodDial" }
     }
 
     private fun pushQueueToSession(queueTitle: String, items: List<QueueTrackItem>) {
@@ -156,7 +249,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         title = "Auto-Pilot",
                         subtitle = "${window.label} Drive",
                         monogram = "▶",
-                        accentColor = 0xFF22C55E.toInt()
+                        accentColor = 0xFF059669.toInt(),
+                        secondaryColor = 0xFF06B6D4.toInt()
                     )
                 )
                 items.add(
@@ -165,17 +259,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         title = "More Like This",
                         subtitle = "24 Similar Tracks",
                         monogram = "∞",
-                        accentColor = 0xFF38BDF8.toInt()
+                        accentColor = 0xFF2563EB.toInt(),
+                        secondaryColor = 0xFF9333EA.toInt()
                     )
                 )
-                val (nowPreset, nowSub, nowMono, nowAccent) = pickSmartDriveMood(window)
+                val pick = pickSmartDriveMood(window)
                 items.add(
                     buildPlayableItem(
-                        mediaId = "$PREFIX_MOOD${nowPreset.id}",
-                        title = "Now: ${nowPreset.shortLabel}",
-                        subtitle = nowSub,
-                        monogram = nowMono,
-                        accentColor = nowAccent
+                        mediaId = "$PREFIX_MOOD${pick.preset.id}",
+                        title = "Now: ${pick.preset.shortLabel}",
+                        subtitle = pick.subtitle,
+                        monogram = pick.monogram,
+                        accentColor = pick.accentColor,
+                        secondaryColor = pick.secondaryColor
                     )
                 )
             }
@@ -187,7 +283,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             title = entry.preset.shortLabel,
                             subtitle = entry.subtitle,
                             monogram = entry.monogram,
-                            accentColor = entry.accentColor
+                            accentColor = entry.accentColor,
+                            secondaryColor = entry.secondaryColor
                         )
                     )
                 }
@@ -224,11 +321,30 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
         override fun onSkipToQueueItem(id: Long) {
             val idx = id.toInt()
+            val (_, items) = SpotifyMoodEngine.getActiveQueueSnapshot(applicationContext)
+            val targetTitle = items.getOrNull(idx)?.title?.ifBlank { "Track ${idx + 1}" } ?: "Track ${idx + 1}"
+            isRollingCommand = true
+            mainHandler.removeCallbacks(playbackWatchdogRunnable)
+            updateSessionStatus("Loading $targetTitle...", "BeatWall Queue", PlaybackStateCompat.STATE_BUFFERING)
             serviceScope.launch {
                 val ok = SpotifyMoodEngine.playQueueTrackAt(applicationContext, idx)
-                if (!ok) {
-                    mainHandler.post {
-                        Toast.makeText(applicationContext, "Could not jump to track", Toast.LENGTH_SHORT).show()
+                isRollingCommand = false
+                mainHandler.post {
+                    if (ok) {
+                        val live = tracker.getCurrentState()
+                        if (live != null && live.isPlaying) {
+                            mirrorTrackState(live)
+                        } else {
+                            updateSessionStatus(targetTitle, "Starting playback...", PlaybackStateCompat.STATE_BUFFERING)
+                            mainHandler.postDelayed(playbackWatchdogRunnable, 5000L)
+                        }
+                    } else {
+                        updateSessionStatus(
+                            targetTitle,
+                            "Spotify asleep — tap Play or open Spotify",
+                            PlaybackStateCompat.STATE_ERROR,
+                            "Spotify asleep — tap Play or open Spotify"
+                        )
                     }
                 }
             }
@@ -273,6 +389,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun triggerDriveMood(preset: MoodPreset) {
         val appCtx = applicationContext
         isRollingCommand = true
+        applyMoodPalette(preset)
         SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
         SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
         updateSessionStatus("Rolling ${preset.shortLabel}...", "BeatWall Drive", PlaybackStateCompat.STATE_BUFFERING)
@@ -287,6 +404,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun triggerDriveRadio() {
         val appCtx = applicationContext
         isRollingCommand = true
+        activeMoodColorA = 0xFF2563EB.toInt()
+        activeMoodColorB = 0xFF9333EA.toInt()
+        activeMoodMonogram = "∞"
         SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
         updateSessionStatus("Seeding Radio ∞...", "BeatWall Drive", PlaybackStateCompat.STATE_BUFFERING)
 
@@ -299,9 +419,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun triggerDriveLove() {
         val appCtx = applicationContext
+        val live = tracker.getCurrentState()
+        if (live != null && live.title.isNotBlank()) {
+            // Instant tactile feedback on car screen: fill heart immediately & show saving banner
+            currentTrackLoved = true
+            flashAutoStatus("♥ Saving to Liked Songs...", 3500L)
+        } else {
+            flashAutoStatus("Play a song first to Love ♡", 2600L)
+            return
+        }
         serviceScope.launch {
             val res = SpotifyMoodEngine.loveCurrentTrack(appCtx)
             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            currentTrackLoved = res.success
+            flashAutoStatus(res.message, 3000L)
             mainHandler.post {
                 Toast.makeText(appCtx, res.message, Toast.LENGTH_SHORT).show()
             }
@@ -310,9 +441,17 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun triggerDriveDislike() {
         val appCtx = applicationContext
+        val live = tracker.getCurrentState()
+        if (live == null || live.title.isBlank()) {
+            flashAutoStatus("Play a song first to Dislike & Skip", 2600L)
+            return
+        }
+        currentTrackLoved = false
+        flashAutoStatus("👎 Muted & skipping...", 2400L)
         serviceScope.launch {
             val res = SpotifyMoodEngine.dislikeCurrentTrack(appCtx)
             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            flashAutoStatus(res.message, 2600L)
             mainHandler.post {
                 Toast.makeText(appCtx, res.message, Toast.LENGTH_SHORT).show()
             }
@@ -336,12 +475,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun finishAutoAction(title: String, res: MoodLaunchResult) {
         isRollingCommand = false
         mainHandler.post {
+            mainHandler.removeCallbacks(playbackWatchdogRunnable)
             if (res.success) {
                 val live = tracker.getCurrentState()
-                if (live != null && live.title.isNotBlank()) {
+                if (live != null && live.isPlaying && live.title.isNotBlank()) {
                     mirrorTrackState(live)
+                    flashAutoStatus(res.message, 2600L)
                 } else {
-                    updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_PLAYING)
+                    // NEVER fake STATE_PLAYING (speed=1f) while silent — show STATE_BUFFERING until Spotify emits real audio!
+                    updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_BUFFERING)
+                    mainHandler.postDelayed(playbackWatchdogRunnable, 5000L)
                 }
             } else {
                 updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_ERROR, res.message)
@@ -357,13 +500,36 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         errorMessage: String? = null
     ) {
         mainHandler.post {
+            val coverArt = getMoodCoverBitmap(
+                "status_${activeMoodMonogram}_${activeMoodColorA}_${activeMoodColorB}",
+                activeMoodMonogram,
+                activeMoodColorA,
+                activeMoodColorB
+            )
             mediaSession.setMetadata(
                 MediaMetadataCompat.Builder()
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitle)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "BeatWall MoodDial")
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, coverArt)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, coverArt)
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, coverArt)
                     .build()
             )
             mediaSession.setPlaybackState(buildPlaybackState(state, 0L, errorMessage))
+        }
+    }
+
+    private fun applyMoodPalette(preset: MoodPreset) {
+        val spec = MOOD_CARDS.firstOrNull { it.preset == preset }
+        if (spec != null) {
+            activeMoodColorA = spec.accentColor
+            activeMoodColorB = spec.secondaryColor
+            activeMoodMonogram = spec.monogram
+        } else {
+            activeMoodColorA = 0xFF059669.toInt()
+            activeMoodColorB = 0xFF06B6D4.toInt()
+            activeMoodMonogram = "▶"
         }
     }
 
@@ -384,8 +550,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
                     CUSTOM_ACTION_LOVE,
-                    "Love Track",
-                    R.drawable.ic_auto_love
+                    if (currentTrackLoved) "Loved ♥" else "Love Track",
+                    if (currentTrackLoved) R.drawable.ic_auto_love else R.drawable.ic_auto_love_outline
                 ).build()
             )
             .addCustomAction(
@@ -431,15 +597,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun pickSmartDriveMood(window: CircadianWindow): DrivePick {
         return when (window) {
             CircadianWindow.DAWN_WAKEUP, CircadianWindow.MORNING_FOCUS ->
-                DrivePick(MoodPreset.SACRED, "Morning Bhakti", "ॐ", 0xFFF59E0B.toInt())
+                DrivePick(MoodPreset.SACRED, "Morning Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt())
             CircadianWindow.AFTERNOON_CRUISE ->
-                DrivePick(MoodPreset.GOLD_2000S, "2000s Classics", "00s", 0xFFEAB308.toInt())
+                DrivePick(MoodPreset.GOLD_2000S, "2000s Classics", "00s", 0xFFB45309.toInt(), 0xFFEAB308.toInt())
             CircadianWindow.EVENING_SURGE ->
-                DrivePick(MoodPreset.SAMBALPURI, "Evening Hits", "SM", 0xFFEC4899.toInt())
+                DrivePick(MoodPreset.SAMBALPURI, "Evening Hits", "SM", 0xFFDB2777.toInt(), 0xFFF43F5E.toInt())
             CircadianWindow.TWILIGHT_UNPLUGGED ->
-                DrivePick(MoodPreset.SOUTH_FOLK, "Mass & Folk", "SF", 0xFFF97316.toInt())
+                DrivePick(MoodPreset.SOUTH_FOLK, "Mass & Folk", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt())
             CircadianWindow.SLEEP_SANCTUARY ->
-                DrivePick(MoodPreset.SOOTHING, "Night Calm", "☾", 0xFF818CF8.toInt())
+                DrivePick(MoodPreset.SOOTHING, "Night Calm", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
         }
     }
 
@@ -458,56 +624,151 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         title: String,
         subtitle: String,
         monogram: String,
-        accentColor: Int
+        accentColor: Int,
+        secondaryColor: Int
     ): MediaBrowserCompat.MediaItem {
         val desc = MediaDescriptionCompat.Builder()
             .setMediaId(mediaId)
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setIconBitmap(getEditorialTileBitmap(mediaId, monogram, accentColor))
+            .setIconBitmap(getEditorialTileBitmap(mediaId, monogram, accentColor, secondaryColor))
             .build()
         return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
     }
 
-    /** Dark-glass obsidian editorial tile with subtle colored aura & glowing ring (matches BeatWall luxury OLED look). */
-    private fun getEditorialTileBitmap(key: String, monogram: String, accentColor: Int): Bitmap {
+    /**
+     * BeatWall v27.3 — Chroma-Boosted Vibrant Artwork for Android Auto Coolwalk.
+     * Android Auto derives its full-screen Now Playing blurred backdrop directly from METADATA_KEY_ALBUM_ART.
+     * Boosting chromatic saturation (+22%) & framing with a rich album-palette luminous border makes the entire
+     * car infotainment screen glow with vibrant color—even on darker Bollywood/Indie covers!
+     */
+    private fun getVibrantNowPlayingArt(state: ActiveTrackState): Bitmap {
+        val rawCover = state.processedArt?.coverArt?.takeIf { !it.isRecycled }
+        if (rawCover == null) {
+            return getMoodCoverBitmap(
+                "fallback_${activeMoodMonogram}_${activeMoodColorA}_${activeMoodColorB}",
+                activeMoodMonogram,
+                activeMoodColorA,
+                activeMoodColorB
+            )
+        }
+        val key = "${state.trackKey}_${rawCover.generationId}"
+        cachedAutoArtBmp?.let { existing ->
+            if (cachedAutoArtKey == key && !existing.isRecycled) return existing
+        }
+
+        val size = 512
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+
+        val glowA = boostChromaColor(state.processedArt.primaryGlowColor, 0.78f, 0.46f)
+        val glowB = boostChromaColor(state.processedArt.lyricAccentColor, 0.84f, 0.54f)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                glowA, glowB, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        // Chroma-boosted crisp cover inset by 8px so Coolwalk edge-sampling picks up luminous color
+        val inset = 8
+        val dst = Rect(inset, inset, size - inset, size - inset)
+        val cm = ColorMatrix().apply { setSaturation(1.22f) }
+        val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(cm)
+        }
+        canvas.drawBitmap(rawCover, null, dst, artPaint)
+
+        // Subtle luminous rim glow along perimeter
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                (glowB and 0x00FFFFFF) or 0xCC000000.toInt(),
+                (glowA and 0x00FFFFFF) or 0xCC000000.toInt(),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(3f, 3f, size - 3f, size - 3f, rimPaint)
+
+        cachedAutoArtBmp?.let { old ->
+            try { if (!old.isRecycled) old.recycle() } catch (_: Throwable) {}
+        }
+        cachedAutoArtKey = key
+        cachedAutoArtBmp = out
+        return out
+    }
+
+    private fun boostChromaColor(color: Int, minSat: Float, targetLightness: Float): Int {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color, hsl)
+        hsl[1] = hsl[1].coerceAtLeast(minSat).coerceAtMost(0.96f)
+        hsl[2] = ((hsl[2] + targetLightness) * 0.5f).coerceIn(0.36f, 0.58f)
+        return ColorUtils.HSLToColor(hsl)
+    }
+
+    /** Full-bleed vibrant jewel-toned mood artwork used during buffering/idle so Android Auto NEVER shows flat gray. */
+    private fun getMoodCoverBitmap(key: String, monogram: String, colorA: Int, colorB: Int): Bitmap {
+        return getEditorialTileBitmap(key, monogram, colorA, colorB)
+    }
+
+    /** BeatWall v27.3 — Full-bleed jewel-toned colorful gradient card (vivid like Spotify's curated hubs!). */
+    private fun getEditorialTileBitmap(key: String, monogram: String, colorA: Int, colorB: Int): Bitmap {
         iconCache[key]?.let { if (!it.isRecycled) return it }
-        val size = 256
+        val size = 320
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val cx = size * 0.5f
         val cy = size * 0.5f
 
+        // Full-bleed rich diagonal dual-tone jewel gradient
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, size.toFloat(), size.toFloat(),
-                0xFF0D111C.toInt(), 0xFF171E2E.toInt(),
+                colorA, colorB,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRoundRect(RectF(6f, 6f, size - 6f, size - 6f), 42f, 42f, bgPaint)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-        val glowColor = (accentColor and 0x00FFFFFF) or 0x55000000
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(cx, cy, size * 0.44f, glowColor, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        // Luminous top-left specular bloom for depth & glass richness
+        val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                size * 0.22f, size * 0.20f, size * 0.72f,
+                0x52FFFFFF, Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
         }
-        canvas.drawCircle(cx, cy, size * 0.44f, glowPaint)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bloomPaint)
 
+        // Subtle deep-shadow bottom-right anchor for crisp white monogram contrast
+        val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                size * 0.85f, size * 0.88f, size * 0.78f,
+                0x58000000, Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), shadePaint)
+
+        // Crisp translucent white glass ring
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.5f
-            color = (accentColor and 0x00FFFFFF) or 0xAA000000.toInt()
+            strokeWidth = 5.5f
+            color = 0x99FFFFFF.toInt()
         }
-        canvas.drawCircle(cx, cy, size * 0.30f, ringPaint)
+        canvas.drawCircle(cx, cy, size * 0.31f, ringPaint)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setShadowLayer(12f, 0f, 4f, 0x66000000)
             textSize = when {
-                monogram.length >= 3 -> 54f
-                monogram.length == 2 -> 64f
-                else -> 82f
+                monogram.length >= 3 -> 68f
+                monogram.length == 2 -> 80f
+                else -> 104f
             }
         }
         val fm = textPaint.fontMetrics
@@ -522,14 +783,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val preset: MoodPreset,
         val subtitle: String,
         val monogram: String,
-        val accentColor: Int
+        val accentColor: Int,
+        val secondaryColor: Int
     )
 
     private data class MoodCardSpec(
         val preset: MoodPreset,
         val subtitle: String,
         val monogram: String,
-        val accentColor: Int
+        val accentColor: Int,
+        val secondaryColor: Int
     )
 
     companion object {
@@ -550,18 +813,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
 
         private val MOOD_CARDS = listOf(
-            MoodCardSpec(MoodPreset.ENERGETIC, "High-BPM Anthems", "HI", 0xFFEF4444.toInt()),
-            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Drops", "DJ", 0xFFA855F7.toInt()),
-            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF14B8A6.toInt()),
-            MoodCardSpec(MoodPreset.HINDI, "Bollywood Hits", "हिं", 0xFFF97316.toInt()),
-            MoodCardSpec(MoodPreset.ODIA, "Odia Classics", "ଓ", 0xFF06B6D4.toInt()),
-            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "SM", 0xFFEC4899.toInt()),
-            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFF43F5E.toInt()),
-            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF3B82F6.toInt()),
-            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s–2010s Gold", "00s", 0xFFEAB308.toInt()),
-            MoodCardSpec(MoodPreset.SACRED, "Devotional", "ॐ", 0xFFF59E0B.toInt()),
-            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Strings", "♪", 0xFF8B5CF6.toInt()),
-            MoodCardSpec(MoodPreset.SOOTHING, "Calm & Night", "☾", 0xFF6366F1.toInt())
+            MoodCardSpec(MoodPreset.ENERGETIC, "High-BPM Anthems", "HI", 0xFFDC2626.toInt(), 0xFFF97316.toInt()),
+            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFEC4899.toInt()),
+            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt()),
+            MoodCardSpec(MoodPreset.HINDI, "Bollywood Hits", "हिं", 0xFFEA580C.toInt(), 0xFFF59E0B.toInt()),
+            MoodCardSpec(MoodPreset.ODIA, "Odia Classics", "ଓ", 0xFF0284C7.toInt(), 0xFF06B6D4.toInt()),
+            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "SM", 0xFFDB2777.toInt(), 0xFFF43F5E.toInt()),
+            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt()),
+            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0EA5E9.toInt()),
+            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s–2010s Gold", "00s", 0xFFB45309.toInt(), 0xFFEAB308.toInt()),
+            MoodCardSpec(MoodPreset.SACRED, "Devotional", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt()),
+            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Strings", "♪", 0xFF4F46E5.toInt(), 0xFFA855F7.toInt()),
+            MoodCardSpec(MoodPreset.SOOTHING, "Calm & Night", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
         )
     }
 }

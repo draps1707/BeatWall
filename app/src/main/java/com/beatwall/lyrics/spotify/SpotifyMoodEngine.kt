@@ -1,8 +1,14 @@
 package com.beatwall.lyrics.spotify
 
 import android.app.SearchManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.session.MediaControllerCompat
+import android.view.KeyEvent
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -15,8 +21,10 @@ import com.beatwall.lyrics.MediaSessionTracker
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -275,22 +283,12 @@ object SpotifyMoodEngine {
         SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
+        val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
+        publishActiveQueue(context, "Up Next · $cleanQ", queueItems)
         val contextUri = "spotify:playlist:$playlistId"
-        var started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+        val started = wakeAndPlaySpotifyContext(context, token, contextUri, playlistId)
         if (!started) {
-            val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
-            if (spCtrl != null) {
-                try {
-                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
-                    delay(1100L)
-                    started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-                } catch (_: Throwable) {}
-            }
-        }
-        if (!started) {
-            if (!launchSpotifyAutoPlayIntent(context)) launchSpotifyPlaylist(context, playlistId)
-            delay(1500L)
-            if (tryStartPlaybackWithDeviceDiscovery(token, contextUri)) returnToHomeScreen(context)
+            return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
         return@withContext MoodLaunchResult(true, "🔍 $cleanQ · ${chosen.size} fresh tracks", dnaLabel, chosen.size)
     }
@@ -438,25 +436,12 @@ object SpotifyMoodEngine {
         SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
+        val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
+        publishActiveQueue(context, "Up Next · Radio", queueItems)
         val contextUri = "spotify:playlist:$playlistId"
-        var started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
+        val started = wakeAndPlaySpotifyContext(context, token, contextUri, playlistId)
         if (!started) {
-            val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
-            if (spCtrl != null) {
-                try {
-                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
-                    delay(1100L)
-                    started = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        if (!started) {
-            if (!launchSpotifyAutoPlayIntent(context)) launchSpotifyPlaylist(context, playlistId)
-            delay(1500L)
-            if (tryStartPlaybackWithDeviceDiscovery(token, contextUri)) {
-                returnToHomeScreen(context)
-            }
+            return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
         return@withContext MoodLaunchResult(true, "∞ Radio: $shortTitle · ${chosen.size} tracks", dnaLabel, chosen.size)
     }
@@ -855,48 +840,16 @@ object SpotifyMoodEngine {
         val sleepNote = if (targetCount == TARGET_TRACKS_SLEEP) " · ~35m Sleep Arc" else ""
         SpotifyPrefsStore.setLastDnaLabel(context, "${plan.dnaSummary}$sleepNote")
 
-        // Step 5: True Background 4-Step Wake & Auto-Play (Never pops Spotify open unless completely force-closed!)
+        // Step 5: BeatWall v27.2 — True Background BAL-Bypass 5-Step Spotify Wake & Auto-Play
         val contextUri = "spotify:playlist:$playlistId"
-        var startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-
-        // (2) If Spotify Connect is asleep, wake Spotify silently via its background MediaController (ZERO UI!)
-        if (!startedSilently) {
-            val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
-            if (spCtrl != null) {
-                try {
-                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
-                    delay(1100L)
-                    startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-                    if (!startedSilently) {
-                        val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
-                        if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
-                            startedSilently = true
-                        } else {
-                            spCtrl.transportControls.play()
-                            delay(1000L)
-                            startedSilently = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-                        }
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-        }
-
-        // (3) Cold-boot fallback only when Spotify was completely force-closed, then auto-return to Home!
-        if (!startedSilently) {
-            val wokeViaSearch = launchSpotifyAutoPlayIntent(context)
-            if (!wokeViaSearch) {
-                launchSpotifyPlaylist(context, playlistId)
-            }
-            delay(1500L)
-            var lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-            if (!lockedIn) {
-                delay(1200L)
-                lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri)
-            }
-            if (lockedIn || findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state == PlaybackState.STATE_PLAYING) {
-                returnToHomeScreen(context)
-            }
+        val started = wakeAndPlaySpotifyContext(context, token, contextUri, playlistId)
+        if (!started) {
+            return MoodLaunchResult(
+                success = false,
+                message = "Spotify is asleep — tap Play once or open Spotify",
+                dnaSummary = plan.dnaSummary,
+                trackCount = ordered.size
+            )
         }
 
         return MoodLaunchResult(
@@ -1035,24 +988,24 @@ object SpotifyMoodEngine {
         MoodLaunchResult(true, "👎 Skipped & muted · ${title.take(24)}")
     }
 
-    /** BeatWall v26.5 — Jump directly to a track in the active BeatWall MoodDial queue (Android Auto Queue Drawer). */
+    /** BeatWall v27.2 — Jump directly to a track in the active BeatWall MoodDial queue (with cold-start Spotify wake!). */
     suspend fun playQueueTrackAt(context: Context, index: Int): Boolean = withContext(Dispatchers.IO) {
         val (_, items) = getActiveQueueSnapshot(context)
         if (index !in items.indices) return@withContext false
         val token = SpotifyAuthManager.getValidAccessToken(context) ?: return@withContext false
         val playlistId = SpotifyPrefsStore.getPlaylistId(context)
+        if (playlistId.isNotBlank()) {
+            return@withContext wakeAndPlaySpotifyContext(
+                context = context,
+                token = token,
+                contextUri = "spotify:playlist:$playlistId",
+                playlistId = playlistId,
+                offsetIndex = index
+            )
+        }
         val phoneId = findSmartphoneDeviceId(token) ?: return@withContext false
         val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
-        val payload = if (playlistId.isNotBlank()) {
-            JSONObject()
-                .put("context_uri", "spotify:playlist:$playlistId")
-                .put("offset", JSONObject().put("position", index))
-                .toString()
-        } else {
-            JSONObject()
-                .put("uris", JSONArray().put(items[index].uri))
-                .toString()
-        }
+        val payload = JSONObject().put("uris", JSONArray().put(items[index].uri)).toString()
         val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$encId", payload)
         code in 200..299
     }
@@ -1177,18 +1130,195 @@ object SpotifyMoodEngine {
         return Pair(false, "HTTP $itemsCode")
     }
 
-    private fun tryStartPlaybackWithDeviceDiscovery(token: String, contextUri: String): Boolean {
+    private fun tryStartPlaybackWithDeviceDiscovery(
+        token: String,
+        contextUri: String,
+        offsetIndex: Int? = null
+    ): Boolean {
         // Strictly target this Smartphone ONLY — never call bare /me/player/play which can hijack Echo/Alexa!
         val phoneId = findSmartphoneDeviceId(token) ?: return false
         val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
-        val payload = JSONObject().put("context_uri", contextUri).toString()
+        val json = JSONObject().put("context_uri", contextUri)
+        if (offsetIndex != null && offsetIndex >= 0) {
+            json.put("offset", JSONObject().put("position", offsetIndex))
+        }
         val (devCode, _) = apiSend(
             token,
             "PUT",
             "https://api.spotify.com/v1/me/player/play?device_id=$encId",
-            payload
+            json.toString()
         )
         return devCode in 200..299
+    }
+
+    /**
+     * BeatWall v27.2 — True Background Android 14/15 Cold-Start Spotify Wake Engine.
+     * Bypasses Background Activity Launch (BAL) restrictions on locked phones / Android Auto by binding
+     * directly to Spotify's exported MediaBrowserService & dispatching targeted MEDIA_BUTTON wake events.
+     */
+    private suspend fun wakeAndPlaySpotifyContext(
+        context: Context,
+        token: String,
+        contextUri: String,
+        playlistId: String,
+        offsetIndex: Int? = null
+    ): Boolean {
+        // 1. Instant Spotify Connect (works immediately whenever Spotify is warm)
+        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+
+        // 2. Active MediaController background wake (zero UI)
+        val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
+        if (spCtrl != null) {
+            try {
+                if (offsetIndex == null) {
+                    spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
+                } else {
+                    spCtrl.transportControls.play()
+                }
+                delay(1000L)
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+                val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
+                if (offsetIndex == null && (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING)) {
+                    return true
+                }
+                spCtrl.transportControls.play()
+                delay(900L)
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+            } catch (_: Throwable) {
+            }
+        }
+
+        // 3. Android 14/15 BAL-Bypass: Bind directly to Spotify's MediaBrowserService to cold-boot its audio engine!
+        val wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
+        if (wokeViaBrowser) {
+            for (attempt in 0 until 4) {
+                delay(if (attempt == 0) 700L else 800L)
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+            }
+            val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
+            if (offsetIndex == null && (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING)) {
+                return true
+            }
+        }
+
+        // 4. Secondary BAL-Bypass: Targeted ACTION_MEDIA_BUTTON (KEYCODE_MEDIA_PLAY) to Spotify's receiver
+        if (sendTargetedMediaPlayButton(context, PKG_SPOTIFY)) {
+            for (attempt in 0 until 3) {
+                delay(if (attempt == 0) 1100L else 900L)
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+            }
+        }
+
+        // 5. Last-resort Activity launch (works when phone is unlocked) + auto-return Home
+        val wokeViaSearch = launchSpotifyAutoPlayIntent(context)
+        if (!wokeViaSearch) {
+            launchSpotifyPlaylist(context, playlistId)
+        }
+        delay(1500L)
+        var lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)
+        if (!lockedIn) {
+            delay(1200L)
+            lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)
+        }
+        val stFinal = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
+        val playingNow = lockedIn || (offsetIndex == null && (stFinal == PlaybackState.STATE_PLAYING || stFinal == PlaybackState.STATE_BUFFERING))
+        if (playingNow) {
+            returnToHomeScreen(context)
+        }
+        return playingNow
+    }
+
+    private suspend fun wakeSpotifyViaMediaBrowser(
+        context: Context,
+        contextUri: String,
+        offsetIndex: Int?
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val component = try {
+            val intent = Intent("android.media.browse.MediaBrowserService").setPackage(PKG_SPOTIFY)
+            val si = appCtx.packageManager.queryIntentServices(intent, 0).firstOrNull()?.serviceInfo
+            if (si != null) ComponentName(si.packageName, si.name) else null
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+
+        val mainHandler = Handler(Looper.getMainLooper())
+        val done = CompletableDeferred<Boolean>()
+        var browserRef: MediaBrowserCompat? = null
+
+        mainHandler.post {
+            try {
+                val cb = object : MediaBrowserCompat.ConnectionCallback() {
+                    override fun onConnected() {
+                        try {
+                            val b = browserRef
+                            if (b != null && b.isConnected) {
+                                val ctrl = MediaControllerCompat(appCtx, b.sessionToken)
+                                if (offsetIndex == null) {
+                                    ctrl.transportControls.playFromUri(Uri.parse(contextUri), null)
+                                } else {
+                                    ctrl.transportControls.play()
+                                }
+                                if (!done.isCompleted) done.complete(true)
+                                return
+                            }
+                        } catch (_: Throwable) {
+                        }
+                        if (!done.isCompleted) done.complete(false)
+                    }
+
+                    override fun onConnectionFailed() {
+                        if (!done.isCompleted) done.complete(false)
+                    }
+
+                    override fun onConnectionSuspended() {
+                        if (!done.isCompleted) done.complete(false)
+                    }
+                }
+                val browser = MediaBrowserCompat(appCtx, component, cb, null)
+                browserRef = browser
+                browser.connect()
+            } catch (_: Throwable) {
+                if (!done.isCompleted) done.complete(false)
+            }
+        }
+
+        val ok = withTimeoutOrNull(3500L) { done.await() } ?: false
+        mainHandler.postDelayed({
+            try {
+                browserRef?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }, 1200L)
+        return ok
+    }
+
+    private fun sendTargetedMediaPlayButton(context: Context, pkg: String): Boolean {
+        val appCtx = context.applicationContext
+        val component = try {
+            val intent = Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
+            val ri = appCtx.packageManager.queryBroadcastReceivers(intent, 0).firstOrNull()?.activityInfo
+            if (ri != null) ComponentName(ri.packageName, ri.name) else null
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+
+        return try {
+            val now = android.os.SystemClock.uptimeMillis()
+            val down = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                this.component = component
+                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+            }
+            val up = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                this.component = component
+                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(now, now + 20L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+            }
+            appCtx.sendBroadcast(down)
+            appCtx.sendBroadcast(up)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun findSmartphoneDeviceId(token: String): String? {

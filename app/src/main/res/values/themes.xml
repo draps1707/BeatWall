@@ -4,6 +4,18 @@
         <item name="android:statusBarColor">#07080D</item>
         <item name="android:navigationBarColor">#07080D</item>
         <item name="android:windowBackground">#07080D</item>
+        <item name="colorPrimary">#14B8A6</item>
+        <item name="colorSecondary">#F59E0B</item>
+    </style>
+
+    <style name="Theme.BeatWall.Auto" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#14B8A6</item>
+        <item name="colorPrimaryDark">#0B1324</item>
+        <item name="colorAccent">#F59E0B</item>
+        <item name="colorSecondary">#F59E0B</item>
+        <item name="android:colorPrimary">#14B8A6</item>
+        <item name="android:colorPrimaryDark">#0B1324</item>
+        <item name="android:colorAccent">#F59E0B</item>
     </style>
 
     <style name="Theme.BeatWall.Trampoline" parent="android:Theme.Translucent.NoTitleBar">
