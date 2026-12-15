@@ -707,6 +707,7 @@
                                 android:id="@+id/btnSpotifyAutoPilot"
                                 android:layout_width="wrap_content"
                                 android:layout_height="38dp"
+                                android:visibility="gone"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:minWidth="0dp"
@@ -720,7 +721,7 @@
                                 app:cornerRadius="19dp" />
                         </LinearLayout>
 
-                        <!-- Discovery Mix Segmented Bar -->
+                        <!-- Discovery Mix Segmented Bar (Hidden in v28.4: Balanced automatic engine) -->
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -728,7 +729,8 @@
                             android:text="Discovery Mix"
                             android:textColor="#A1A1AA"
                             android:textSize="11.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="bold"
+                            android:visibility="gone" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -736,7 +738,8 @@
                             android:layout_marginTop="6dp"
                             android:background="#0D0F14"
                             android:orientation="horizontal"
-                            android:padding="3dp">
+                            android:padding="3dp"
+                            android:visibility="gone">
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnDiscoveryPure"
@@ -794,10 +797,13 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
                                 android:text="Auto"
                                 android:textAllCaps="false"
                                 android:textColor="#A1A1AA"
-                                android:textSize="11.5sp"
+                                android:textSize="11sp"
                                 android:textStyle="bold"
                                 app:backgroundTint="@android:color/transparent"
                                 app:cornerRadius="14dp" />
@@ -809,10 +815,13 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
                                 android:text="Spotify"
                                 android:textAllCaps="false"
                                 android:textColor="#000000"
-                                android:textSize="11.5sp"
+                                android:textSize="11sp"
                                 android:textStyle="bold"
                                 app:backgroundTint="#F4F4F5"
                                 app:cornerRadius="14dp" />
@@ -824,10 +833,13 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minWidth="0dp"
+                                android:paddingHorizontal="4dp"
                                 android:text="YT Music"
                                 android:textAllCaps="false"
                                 android:textColor="#A1A1AA"
-                                android:textSize="11.5sp"
+                                android:textSize="11sp"
                                 android:textStyle="bold"
                                 app:backgroundTint="@android:color/transparent"
                                 app:cornerRadius="14dp" />
@@ -865,7 +877,7 @@
                                 app:cornerRadius="13dp" />
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnSleepFadeConfig"
+                                android:id="@+id/btnManageDjBrain"
                                 android:layout_width="0dp"
                                 android:layout_height="40dp"
                                 android:layout_weight="1"
@@ -873,7 +885,7 @@
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:maxLines="1"
-                                android:text="☾ Sleep Fade ›"
+                                android:text="DJ Brain &amp; DNA ›"
                                 android:textAllCaps="false"
                                 android:textColor="#E4E4E7"
                                 android:textSize="11.5sp"
@@ -925,43 +937,22 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
+                            android:orientation="horizontal"
+                            android:visibility="gone">
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/btnManageDjBrain"
+                                android:id="@+id/btnSleepFadeConfig"
                                 android:layout_width="0dp"
                                 android:layout_height="40dp"
-                                android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:text="DJ Brain &amp; DNA ›"
-                                android:textAllCaps="false"
-                                android:textColor="#E4E4E7"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold"
-                                app:backgroundTint="#1E222D"
-                                app:cornerRadius="13dp" />
+                                android:text="☾ Sleep Fade ›" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnMuteCurrentArtist"
                                 android:layout_width="0dp"
                                 android:layout_height="40dp"
                                 android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:maxLines="1"
-                                android:text="Mute Artist"
-                                android:textAllCaps="false"
-                                android:textColor="#FCA5A5"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold"
-                                app:backgroundTint="#24191D"
-                                app:cornerRadius="13dp" />
+                                android:text="Mute Artist" />
                         </LinearLayout>
 
                         <!-- Collapsible Spotify Account & Setup Drawer (Auto-Collapsed When Connected) -->

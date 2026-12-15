@@ -337,7 +337,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
 
             // 4. Compact Play/Pause (live ⏸ / ▶) + Next (⏭) glass buttons beside Auto-Pilot
             val isCurrentlyPlaying = !nowTitle.isNullOrBlank()
-            views.setTextViewText(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) "⏸" else "▶")
+            views.setTextViewText(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) "❚❚" else "▶")
             views.setTextColor(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) activeTextColor else Color.WHITE)
             views.setInt(
                 R.id.btnWidgetPlayPause,

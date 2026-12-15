@@ -77,7 +77,7 @@ class MoodSearchActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(this).apply {
-            text = "🔍 Quick Mood Search · $activePlayer"
+            text = "Search · $activePlayer"
             setTextColor(Color.parseColor("#F8FAFC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
@@ -104,7 +104,7 @@ class MoodSearchActivity : Activity() {
         }
 
         val edit = EditText(this).apply {
-            hint = "ganesh, shiv, love, sambalpuri, energy..."
+            hint = "Search mood, artist, or song..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.parseColor("#FFFFFF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
@@ -202,43 +202,7 @@ class MoodSearchActivity : Activity() {
             card.addView(recentRow)
         }
 
-        // Two compact rows of 1-tap Quick Mood Chips
-        val chipRows = listOf(
-            listOf("Ganesh", "Shiv", "Jagannath", "Love"),
-            listOf("Energy", "Odia", "Telugu", "English")
-        )
-        for (rowItems in chipRows) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8) }
-            }
-            for ((idx, label) in rowItems.withIndex()) {
-                val chip = TextView(this).apply {
-                    text = label
-                    setTextColor(Color.parseColor("#E2E8F0"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    setPadding(dp(6), dp(8), dp(6), dp(8))
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(12).toFloat()
-                        setColor(Color.parseColor("#243044"))
-                        setStroke(dp(1), Color.parseColor("#28FFFFFF"))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (idx > 0) marginStart = dp(6)
-                    }
-                    setOnClickListener { launchQuery(label) }
-                }
-                row.addView(chip)
-            }
-            card.addView(row)
-        }
+        // BeatWall v28.4 — Hardcoded mood chips removed for ultra-clean One UI search popup
 
         val cardLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,

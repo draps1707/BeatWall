@@ -41,17 +41,16 @@
             android:textSize="10sp"
             android:textStyle="bold" />
 
-        <TextView
+        <ImageView
             android:id="@+id/btnWidgetSearch"
             android:layout_width="28dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:background="@drawable/widget_toggle_inactive_bg"
-            android:gravity="center"
-            android:maxLines="1"
-            android:text="🔍"
-            android:textColor="#F4F4F5"
-            android:textSize="10.5sp" />
+            android:contentDescription="Search"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_search" />
 
         <TextView
             android:id="@+id/btnWidgetLove"
@@ -97,7 +96,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="6dp"
-        android:layout_weight="1.15"
+        android:layout_weight="1.0"
         android:orientation="horizontal">
 
         <LinearLayout
