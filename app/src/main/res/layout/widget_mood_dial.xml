@@ -384,7 +384,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 5: Shakti Tandav · Long Drive -->
+    <!-- Row 5: Shakti Tandav · Long Drive · Mashups -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -412,6 +412,7 @@
             android:id="@+id/btnWidgetMonsoonDrive"
             android:layout_width="0dp"
             android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
@@ -419,6 +420,21 @@
             android:maxLines="1"
             android:paddingHorizontal="4dp"
             android:text="Long Drive"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetMashups"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_glass_pill_bg"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="4dp"
+            android:text="Mashups"
             android:textColor="#F4F4F5"
             android:textSize="10sp"
             android:textStyle="bold" />

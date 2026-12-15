@@ -19,7 +19,12 @@ import android.provider.MediaStore
 import com.beatwall.lyrics.MediaListenerService
 import com.beatwall.lyrics.MediaSessionTracker
 import kotlin.random.Random
+import android.content.ClipData
+import android.content.ClipboardManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.SupervisorJob
@@ -112,7 +117,8 @@ object SpotifyMoodEngine {
     private const val PKG_YT_MUSIC = "com.google.android.apps.youtube.music"
 
     /** Shared application-lifetime IO scope for widgets, receivers, and trampoline activities (zero scope leaks). */
-    val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appIoExceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    val appIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appIoExceptionHandler)
 
     /** Bounded in-memory metadata cache (max 200 tracks) for word-by-word lyrics lookup. */
     private val metaCache = LruCache<String, CachedTrackMeta>(200)
@@ -232,11 +238,64 @@ object SpotifyMoodEngine {
      * BeatWall v23.3 — "More Like This Song" Instant Radio:
      * Seeds a fresh 24-track Spotify playlist or 50-track YT Music RDAMVM radio directly from the current song.
      */
-    /** BeatWall v25.9 — Instant Custom Mood / Keyword Search from the widget's 🔍 button (Spotify & YT Music). */
+    /** BeatWall v28.5 — 1-Tap Snapshot of current live BeatWall mix into a permanent shareable Spotify playlist. */
+    suspend fun saveCurrentPlaylistSnapshot(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
+        if (!SpotifyPrefsStore.isConnected(context)) {
+            return@withContext MoodLaunchResult(false, "Connect Spotify inside BeatWall first")
+        }
+        val token = SpotifyAuthManager.getValidAccessToken(context)
+            ?: return@withContext MoodLaunchResult(false, "Spotify session expired — reconnect in BeatWall")
+
+        val (rawLabel, items) = getActiveQueueSnapshot(context)
+        val uris = items.map { it.uri }.filter { it.startsWith("spotify:track:") }.distinct()
+        if (uris.isEmpty()) {
+            return@withContext MoodLaunchResult(false, "Play a BeatWall mix first to save it")
+        }
+        val cleanLabel = rawLabel
+            .replace("Up Next · ", "", ignoreCase = true)
+            .replace("Cached · ", "", ignoreCase = true)
+            .trim()
+            .ifBlank { "MoodDial Mix" }
+        val dateStr = try { SimpleDateFormat("dd MMM", Locale.US).format(Date()) } catch (_: Throwable) { "Saved" }
+        val playlistTitle = "BeatWall · $cleanLabel · $dateStr"
+
+        val createPayload = JSONObject()
+            .put("name", playlistTitle)
+            .put("public", false)
+            .put("description", "Saved from BeatWall MoodDial ($cleanLabel · ${uris.size} tracks)")
+            .toString()
+        val (createCode, createResp) = apiSend(token, "POST", "https://api.spotify.com/v1/me/playlists", createPayload)
+        if (createCode !in 200..299 || createResp.isNullOrBlank()) {
+            return@withContext MoodLaunchResult(false, "Could not create playlist (HTTP $createCode)")
+        }
+        val newId = try { JSONObject(createResp).optString("id", "") } catch (_: Throwable) { "" }
+        if (newId.isBlank()) {
+            return@withContext MoodLaunchResult(false, "Could not read created playlist ID")
+        }
+        val (putOk, putErr) = replacePlaylistItems(token, newId, uris)
+        if (!putOk) {
+            return@withContext MoodLaunchResult(false, "Created playlist but couldn't add tracks ($putErr)")
+        }
+        val shareUrl = "https://open.spotify.com/playlist/$newId"
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Spotify Playlist", shareUrl))
+            } catch (_: Throwable) {}
+        }
+        return@withContext MoodLaunchResult(
+            true,
+            "Saved \"$playlistTitle\" (${uris.size} tracks) · Link copied",
+            cleanLabel,
+            uris.size
+        )
+    }
+
+    /** BeatWall v28.5 — 4-Catalog Precision Quick Search (Tracks best_match + Albums + Artist Discography + Relevance-Scored Playlists + Genre Shield). */
     suspend fun triggerCustomSearch(context: Context, rawQuery: String): MoodLaunchResult = withContext(Dispatchers.IO) {
         val cleanQ = rawQuery.trim()
         if (cleanQ.isBlank()) return@withContext MoodLaunchResult(false, "Enter a keyword to search")
-        val queries = MoodDialMatrix.expandCustomSearchQueries(cleanQ)
+        val plan = MoodDialMatrix.buildCustomSearchPlan(cleanQ)
         val pref = SpotifyPrefsStore.getPlayerPref(context)
         val useYtMusic = when (pref) {
             MoodPlayerPref.YT_MUSIC -> true
@@ -246,7 +305,7 @@ object SpotifyMoodEngine {
         }
 
         if (useYtMusic) {
-            val picked = queries.shuffled().firstOrNull() ?: cleanQ
+            val picked = plan.ytMusicQuery
             SpotifyPrefsStore.setLastDnaLabel(context, "Search · $cleanQ")
             val playIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                 setPackage(PKG_YT_MUSIC)
@@ -282,46 +341,135 @@ object SpotifyMoodEngine {
 
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
         val mutedArtists = SpotifyPrefsStore.getMutedArtists(context)
-        val (recentIds, rawCandidates) = coroutineScope {
+
+        var recentIds: Set<String> = emptySet()
+        var directBestTracks: List<SpotifyTrackCandidate> = emptyList()
+        var expandedTracks: List<SpotifyTrackCandidate> = emptyList()
+        var albumTracks: List<SpotifyTrackCandidate> = emptyList()
+        var matchedArtistId: String? = null
+        var artistDiscogTracks: List<SpotifyTrackCandidate> = emptyList()
+        var playlistMining = PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
+
+        coroutineScope {
             val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
-            val plDef = async(Dispatchers.IO) { mineCommunityPlaylists(token, listOf(cleanQ), maxPlaylists = 2) }
-            val searchDefs = queries.mapIndexed { idx, q ->
+            // 1. Independent Songs with Dec 2026 best_match=true on user's exact query
+            val bestTrackDef = async(Dispatchers.IO) { searchTracksBestMatch(token, cleanQ, 0) }
+            // 2. Expanded compound track queries
+            val expandedDefs = plan.trackQueries.distinct().take(4).mapIndexed { idx, q ->
                 async(Dispatchers.IO) {
-                    val off = if (idx == 0) 0 else Random.nextInt(5)
-                    val r = searchTracks(token, q, off)
-                    if (r.size < 3 && off > 0) r + searchTracks(token, q, 0) else r
+                    val r = searchTracksBestMatch(token, q, if (idx == 0) 0 else Random.nextInt(3))
+                    if (r.size < 3) r + searchTracks(token, q, 0) else r
                 }
             }
-            Pair(recentDef.await(), plDef.await() + searchDefs.awaitAll().flatten())
+            // 3. Albums catalog (GET /v1/search?type=album -> batch GET /v1/albums?ids=...)
+            val albumDef = async(Dispatchers.IO) { searchAlbumsAndFetchTracks(token, plan.albumQuery, limit = 4) }
+            // 4. Smart Artist Mode (detect if user searched an artist name -> pull their discography)
+            val artistDef = async(Dispatchers.IO) {
+                val matched = findMatchingArtistForQuery(token, cleanQ)
+                if (matched != null) {
+                    Pair(matched.first, fetchArtistDiscographyTracksByName(token, matched.second))
+                } else {
+                    Pair(null, emptyList())
+                }
+            }
+            // 5. Relevance-Scored Public Playlists (keeps Spotify rank order, rejects zero-overlap off-topic playlists!)
+            val plDef = async(Dispatchers.IO) {
+                mineRelevantPlaylistsForQuery(token, plan.playlistQueries, plan.coreTokens, maxPlaylists = 3)
+            }
+
+            recentIds = recentDef.await()
+            directBestTracks = bestTrackDef.await()
+            expandedTracks = expandedDefs.awaitAll().flatten()
+            albumTracks = albumDef.await()
+            val artistRes = artistDef.await()
+            matchedArtistId = artistRes.first
+            artistDiscogTracks = artistRes.second
+            playlistMining = plDef.await()
         }
 
-        val lowQ = cleanQ.lowercase(Locale.US)
-        val isSacredSearch = lowQ in setOf("ganesh", "ganesha", "ganpati", "shiv", "shiva", "mahadev", "jagannath", "hanuman", "ram", "krishna", "devi", "durga", "mantra", "stotram", "bhajan", "sacred", "tarini")
+        val directBestIds = directBestTracks.map { it.id }.toSet()
+        val albumTrackIds = albumTracks.map { it.id }.toSet()
+        val artistDiscogIds = artistDiscogTracks.map { it.id }.toSet()
+        val rawCandidates = (directBestTracks + artistDiscogTracks + playlistMining.tracks + albumTracks + expandedTracks)
+            .distinctBy { it.id }
 
-        val chosen = ArrayList<SpotifyTrackCandidate>(16)
+        // Batch-fetch real Spotify artist genres for genre purity shield
+        val candidateArtistIds = rawCandidates.map { it.primaryArtistId }.distinct().take(100)
+        fetchArtistGenresBatch(token, candidateArtistIds)
+
+        // Deterministic pre-computed relevance + co-occurrence ranking (zero TimSort contract risk!)
+        val scoredCandidates = rawCandidates.map { t ->
+            val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
+            var coreHits = 0
+            for (tok in plan.coreTokens) {
+                if (hay.contains(tok)) coreHits++
+            }
+            var moodHits = 0
+            for (tok in plan.moodTokens) {
+                if (hay.contains(tok)) moodHits++
+            }
+            val tCo = playlistMining.trackCoOccurrence[t.id] ?: 0
+            val aCo = playlistMining.artistCoOccurrence[t.primaryArtistId] ?: 0
+            val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
+
+            var score = Random.nextFloat() * 0.45f
+            if (isTargetArtist) score += 4.2f
+            if (t.id in directBestIds) score += 2.2f
+            if (coreHits > 0) score += 2.8f + (minOf(coreHits, 3) * 0.6f)
+            if (moodHits > 0) score += 0.9f + (minOf(moodHits, 2) * 0.35f)
+            if (tCo >= 2) score += 1.6f + (tCo * 0.3f)
+            else if (tCo == 1) score += 0.7f
+            if (aCo >= 2) score += 0.45f
+            if (t.id in albumTrackIds) score += 0.55f
+            if (t.id in artistDiscogIds) score += 1.2f
+            // Heavily demote tracks with zero core-token match AND zero playlist co-occurrence when core tokens exist
+            if (plan.coreTokens.isNotEmpty() && coreHits == 0 && tCo == 0 && !isTargetArtist && t.id !in directBestIds) {
+                score -= 2.5f
+            }
+            t to score
+        }.sortedByDescending { it.second }.map { it.first }
+
+        val targetSize = 20
+        val chosen = ArrayList<SpotifyTrackCandidate>(targetSize)
         val usedIds = HashSet<String>()
         val usedTitleRoots = HashSet<String>()
-        val usedArtists = HashSet<String>()
-        fun collect(enforceVault: Boolean) {
-            for (t in rawCandidates.shuffled()) {
-                if (chosen.size >= 16) break
+        val artistCounts = HashMap<String, Int>()
+        val defaultMaxPerArtist = if (plan.isSacredSearch || plan.inferredPreset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.CLASSICAL)) 2 else 2
+
+        fun collect(enforceVault: Boolean, enforceStrictCore: Boolean) {
+            for (t in scoredCandidates) {
+                if (chosen.size >= targetSize) break
                 if (t.id in usedIds || t.id in recentIds) continue
                 if (enforceVault && t.id in localVaultIds) continue
-                if (t.primaryArtistId in usedArtists) continue
+                val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
+                val artistCap = if (isTargetArtist) 6 else defaultMaxPerArtist
+                if ((artistCounts[t.primaryArtistId] ?: 0) >= artistCap) continue
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
+                if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
-                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = isSacredSearch, allowRemixes = false)) continue
-                if (isSacredSearch && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.primaryArtistName, t.albumName)) continue
+                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = plan.isSacredSearch, allowRemixes = plan.allowRemixes)) continue
+                if (plan.isSacredSearch && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.primaryArtistName, t.albumName)) continue
+                if (plan.inferredPreset != null) {
+                    val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
+                    if (!MoodDialMatrix.isArtistGenreAllowedForPreset(plan.inferredPreset, aGenres)) continue
+                }
+                if (enforceStrictCore && plan.coreTokens.isNotEmpty() && !isTargetArtist) {
+                    val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
+                    val hasCore = plan.coreTokens.any { hay.contains(it) }
+                    val inRelPlaylist = (playlistMining.trackCoOccurrence[t.id] ?: 0) >= 1
+                    if (!hasCore && !inRelPlaylist && t.id !in directBestIds) continue
+                }
                 val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                 if (root.isNotBlank() && root in usedTitleRoots) continue
                 chosen.add(t)
                 usedIds.add(t.id)
                 if (root.isNotBlank()) usedTitleRoots.add(root)
-                usedArtists.add(t.primaryArtistId)
+                artistCounts[t.primaryArtistId] = (artistCounts[t.primaryArtistId] ?: 0) + 1
             }
         }
-        collect(enforceVault = true)
-        if (chosen.size < 8) collect(enforceVault = false)
+        collect(enforceVault = true, enforceStrictCore = true)
+        if (chosen.size < 12) collect(enforceVault = false, enforceStrictCore = true)
+        if (chosen.size < 8) collect(enforceVault = false, enforceStrictCore = false)
         if (chosen.isEmpty()) {
             return@withContext MoodLaunchResult(false, "No matches found for '$cleanQ'")
         }
@@ -346,7 +494,7 @@ object SpotifyMoodEngine {
         if (!started) {
             return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
-        return@withContext MoodLaunchResult(true, "🔍 $cleanQ · ${chosen.size} fresh tracks", dnaLabel, chosen.size)
+        return@withContext MoodLaunchResult(true, "$cleanQ · ${chosen.size} matched tracks", dnaLabel, chosen.size)
     }
 
     suspend fun triggerMoreLikeThis(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
@@ -458,11 +606,12 @@ object SpotifyMoodEngine {
         }
 
         // Rank ∞ Radio candidates by human playlist co-occurrence (collaborative filtering on-device!)
-        val rankedRadio = rawCandidates.sortedByDescending { cand ->
+        val rankedRadio = rawCandidates.map { cand ->
             val tCo = miningRes.trackCoOccurrence[cand.id] ?: 0
             val aCo = miningRes.artistCoOccurrence[cand.primaryArtistId] ?: 0
-            Random.nextFloat() + (maxOf(0, tCo - 1) * 0.55f) + (if (aCo >= 2) 0.22f else 0f) + (if (tCo >= 1) 0.12f else 0f)
-        }
+            val score = Random.nextFloat() + (maxOf(0, tCo - 1) * 0.55f) + (if (aCo >= 2) 0.22f else 0f) + (if (tCo >= 1) 0.12f else 0f)
+            cand to score
+        }.sortedByDescending { it.second }.map { it.first }
 
         val chosen = ArrayList<SpotifyTrackCandidate>(TARGET_TRACKS_NORMAL)
         val usedTrackIds = HashSet<String>()
@@ -831,7 +980,7 @@ object SpotifyMoodEngine {
             val likedDef = async(Dispatchers.IO) { fetchLikedTracksCached(context, token) }
             val tasteDef = async(Dispatchers.IO) { fetchUserTasteProfileCached(token) }
             val communityDef = async(Dispatchers.IO) {
-                mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 4)
+                mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 4, presetFilter = preset)
             }
             val artistDiscogDefs = artistQueryNames.map { aName ->
                 async(Dispatchers.IO) { fetchArtistDiscographyTracksByName(token, aName) }
@@ -876,7 +1025,7 @@ object SpotifyMoodEngine {
         val bucketUseCounts = HashMap<String, Int>()
         val maxPerArtist = when (preset) {
             MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.CLASSICAL -> 3
-            MoodPreset.SOUTH_FOLK, MoodPreset.MONSOON_DRIVE -> 2
+            MoodPreset.SOUTH_FOLK, MoodPreset.MONSOON_DRIVE, MoodPreset.MASHUPS -> 2
             else -> 1
         }
         val maxPerBucket = MoodDialMatrix.maxPerBucketForPreset(preset, targetCount)
@@ -911,15 +1060,15 @@ object SpotifyMoodEngine {
         }
 
         fun rankCandidates(list: List<SpotifyTrackCandidate>): List<SpotifyTrackCandidate> {
-            return list.sortedByDescending { cand: SpotifyTrackCandidate ->
+            return list.map { cand: SpotifyTrackCandidate ->
                 val aKey = cand.primaryArtistName.trim().lowercase(Locale.US)
                 val loveWeight: Int = lovedArtists[aKey] ?: 0
                 val tasteBonus = if (aKey in personalAffinityArtists) 0.20f else 0f
                 val tCo = miningRes.trackCoOccurrence[cand.id] ?: 0
                 val aCo = miningRes.artistCoOccurrence[cand.primaryArtistId] ?: 0
                 val coOccBonus = (maxOf(0, tCo - 1) * 0.35f) + (if (aCo >= 2) 0.14f else 0f) + (if (tCo >= 1) 0.10f else 0f)
-                Random.nextFloat() + (loveWeight.toFloat() * 0.16f) + tasteBonus + coOccBonus
-            }
+                cand to (Random.nextFloat() + (loveWeight.toFloat() * 0.16f) + tasteBonus + coOccBonus)
+            }.sortedByDescending { it.second }.map { it.first }
         }
 
         val jewelsPool = ArrayList<SpotifyTrackCandidate>()
@@ -1236,6 +1385,181 @@ object SpotifyMoodEngine {
         return out
     }
 
+    /** BeatWall v28.5 — Dec 2026 Personal Tier best_match=true track search for exact-hit relevance. */
+    private fun searchTracksBestMatch(token: String, query: String, offset: Int): List<SpotifyTrackCandidate> {
+        val out = ArrayList<SpotifyTrackCandidate>()
+        val qEnc = try { URLEncoder.encode(query, "UTF-8") } catch (_: Exception) { return out }
+        val bm = if (offset == 0) "&best_match=true" else ""
+        val url = "https://api.spotify.com/v1/search?q=$qEnc&type=track&market=IN&limit=10&offset=${offset.coerceIn(0, 500)}$bm"
+        val body = apiGet(token, url) ?: return out
+        try {
+            val items = JSONObject(body).optJSONObject("tracks")?.optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val t = items.optJSONObject(i) ?: continue
+                parseTrack(t)?.let { out.add(it) }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    /** BeatWall v28.5 — Album catalog search (GET /v1/search?type=album -> batch GET /v1/albums?ids=...). */
+    private fun searchAlbumsAndFetchTracks(token: String, query: String, limit: Int = 4): List<SpotifyTrackCandidate> {
+        val out = ArrayList<SpotifyTrackCandidate>()
+        val qEnc = try { URLEncoder.encode(query, "UTF-8") } catch (_: Exception) { return out }
+        val searchBody = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=album&market=IN&limit=${limit.coerceIn(1, 6)}")
+            ?: return out
+        val albumIds = ArrayList<String>()
+        try {
+            val items = JSONObject(searchBody).optJSONObject("albums")?.optJSONArray("items") ?: return out
+            for (i in 0 until items.length()) {
+                val alb = items.optJSONObject(i) ?: continue
+                val id = alb.optString("id", "")
+                if (id.isNotBlank()) albumIds.add(id)
+            }
+        } catch (_: Throwable) {
+            return out
+        }
+        if (albumIds.isEmpty()) return out
+        val batchBody = apiGet(token, "https://api.spotify.com/v1/albums?ids=${albumIds.joinToString(",")}&market=IN")
+            ?: return out
+        try {
+            val albums = JSONObject(batchBody).optJSONArray("albums") ?: return out
+            for (i in 0 until albums.length()) {
+                val alb = albums.optJSONObject(i) ?: continue
+                val albName = alb.optString("name", "")
+                val tracks = alb.optJSONObject("tracks")?.optJSONArray("items") ?: continue
+                for (j in 0 until minOf(tracks.length(), 8)) {
+                    val tr = tracks.optJSONObject(j) ?: continue
+                    val id = tr.optString("id", "")
+                    val uri = tr.optString("uri", "")
+                    val name = tr.optString("name", "")
+                    if (id.isBlank() || uri.isBlank() || name.isBlank()) continue
+                    val firstArtist = tr.optJSONArray("artists")?.optJSONObject(0)
+                    val aId = firstArtist?.optString("id", "").orEmpty().ifBlank { name }
+                    val aName = firstArtist?.optString("name", "").orEmpty()
+                    val dur = tr.optLong("duration_ms", 0L)
+                    out.add(SpotifyTrackCandidate(id, uri, name, albName, aId, aName, 55, dur))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    /** BeatWall v28.5 — Smart Artist Mode detector: checks if user's search query closely matches a real Spotify artist. */
+    private fun findMatchingArtistForQuery(token: String, query: String): Pair<String, String>? {
+        val clean = query.trim().lowercase(Locale.US)
+        if (clean.length < 3) return null
+        val qEnc = try { URLEncoder.encode(query.trim(), "UTF-8") } catch (_: Exception) { return null }
+        val body = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=artist&market=IN&limit=2") ?: return null
+        try {
+            val items = JSONObject(body).optJSONObject("artists")?.optJSONArray("items") ?: return null
+            for (i in 0 until items.length()) {
+                val a = items.optJSONObject(i) ?: continue
+                val id = a.optString("id", "")
+                val name = a.optString("name", "")
+                val nameLow = name.trim().lowercase(Locale.US)
+                if (id.isBlank() || nameLow.isBlank()) continue
+                val exactOrTight = nameLow == clean ||
+                    (clean.length >= 5 && (nameLow.contains(clean) || clean.contains(nameLow)))
+                if (exactOrTight) {
+                    return Pair(id, name)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return null
+    }
+
+    /**
+     * BeatWall v28.5 — Relevance-Scored Public Playlist Miner for Quick Search:
+     * Preserves Spotify's top rank order, scores each playlist's title + description against coreTokens,
+     * and REJECTS off-topic playlists with zero core-token match instead of blindly shuffling them in.
+     */
+    private suspend fun mineRelevantPlaylistsForQuery(
+        token: String,
+        playlistQueries: List<String>,
+        coreTokens: Set<String>,
+        maxPlaylists: Int = 3
+    ): PlaylistMiningResult {
+        val cleanQueries = playlistQueries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
+        if (cleanQueries.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
+
+        data class ScoredPlaylist(val id: String, val total: Int, val score: Float)
+        val discovered = coroutineScope {
+            cleanQueries.mapIndexed { qIdx, q ->
+                async(Dispatchers.IO) {
+                    val found = ArrayList<ScoredPlaylist>()
+                    val qEnc = try { URLEncoder.encode(q, "UTF-8") } catch (_: Exception) { return@async found }
+                    val body = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=playlist&market=IN&limit=8")
+                        ?: return@async found
+                    try {
+                        val items = JSONObject(body).optJSONObject("playlists")?.optJSONArray("items")
+                            ?: return@async found
+                        for (i in 0 until items.length()) {
+                            val pl = items.optJSONObject(i) ?: continue
+                            val id = pl.optString("id", "")
+                            val plName = pl.optString("name", "")
+                            val plDesc = pl.optString("description", "")
+                            val ownerId = pl.optJSONObject("owner")?.optString("id", "").orEmpty()
+                            val total = pl.optJSONObject("items")?.optInt("total", 0)
+                                ?: pl.optJSONObject("tracks")?.optInt("total", 0)
+                                ?: 0
+                            if (id.isBlank() || total < 4) continue
+                            if (ownerId.equals("spotify", ignoreCase = true)) continue
+                            if (plName.contains("beatwall", ignoreCase = true)) continue
+
+                            val hay = "$plName $plDesc".lowercase(Locale.US)
+                            val coreHits = if (coreTokens.isEmpty()) 1 else coreTokens.count { hay.contains(it) }
+                            if (coreTokens.isNotEmpty() && coreHits == 0) continue
+
+                            val rankBonus = (8 - i).coerceAtLeast(0) * 0.25f + (if (qIdx == 0) 0.8f else 0f)
+                            val score = (coreHits * 2.5f) + rankBonus
+                            found.add(ScoredPlaylist(id, total, score))
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    found
+                }
+            }.awaitAll().flatten()
+        }
+
+        val bestPlaylists = discovered
+            .distinctBy { it.id }
+            .sortedByDescending { it.score }
+            .take(maxPlaylists)
+        if (bestPlaylists.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
+
+        val perPlaylistSlices = coroutineScope {
+            bestPlaylists.map { pl ->
+                async(Dispatchers.IO) {
+                    val maxOff = (pl.total - 40).coerceIn(0, 60)
+                    val offset = if (maxOff > 0) Random.nextInt(minOf(maxOff, 20) + 1) else 0
+                    fetchPlaylistTracksSlice(token, pl.id, offset, limit = 40)
+                }
+            }.awaitAll()
+        }
+
+        val trackCo = HashMap<String, Int>()
+        val artistCo = HashMap<String, Int>()
+        val merged = ArrayList<SpotifyTrackCandidate>()
+        for (slice in perPlaylistSlices) {
+            val seenTracksInPl = HashSet<String>()
+            val seenArtistsInPl = HashSet<String>()
+            for (t in slice) {
+                merged.add(t)
+                if (seenTracksInPl.add(t.id)) {
+                    trackCo[t.id] = (trackCo[t.id] ?: 0) + 1
+                }
+                if (seenArtistsInPl.add(t.primaryArtistId)) {
+                    artistCo[t.primaryArtistId] = (artistCo[t.primaryArtistId] ?: 0) + 1
+                }
+            }
+        }
+        return PlaylistMiningResult(merged.distinctBy { it.id }, trackCo, artistCo)
+    }
+
     private fun parseTrack(obj: JSONObject): SpotifyTrackCandidate? {
         val id = obj.optString("id", "")
         val uri = obj.optString("uri", "")
@@ -1266,7 +1590,8 @@ object SpotifyMoodEngine {
     private suspend fun mineCommunityPlaylistsWithCoOccurrence(
         token: String,
         playlistQueries: List<String>,
-        maxPlaylists: Int = 4
+        maxPlaylists: Int = 4,
+        presetFilter: MoodPreset? = null
     ): PlaylistMiningResult {
         val cleanQueries = playlistQueries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
         if (cleanQueries.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
@@ -1294,6 +1619,7 @@ object SpotifyMoodEngine {
                             if (id.isBlank() || total < 5) continue
                             if (ownerId.equals("spotify", ignoreCase = true)) continue
                             if (plName.contains("beatwall", ignoreCase = true)) continue
+                            if (presetFilter != null && !MoodDialMatrix.isPlaylistTitleRelevantForPreset(presetFilter, plName)) continue
                             found.add(Pair(id, total))
                         }
                     } catch (_: Throwable) {
@@ -1893,11 +2219,11 @@ object SpotifyMoodEngine {
                 val artistCounts = HashMap<String, Int>()
                 val picked = ArrayList<SpotifyTrackCandidate>(targetCount)
 
-                val ranked = candidates.sortedByDescending { cand ->
+                val ranked = candidates.map { cand ->
                     val tCo = miningRes.trackCoOccurrence[cand.id] ?: 0
                     val aCo = miningRes.artistCoOccurrence[cand.primaryArtistId] ?: 0
-                    Random.nextFloat() + (maxOf(0, tCo - 1) * 0.35f) + (if (aCo >= 2) 0.14f else 0f)
-                }
+                    cand to (Random.nextFloat() + (maxOf(0, tCo - 1) * 0.35f) + (if (aCo >= 2) 0.14f else 0f))
+                }.sortedByDescending { it.second }.map { it.first }
 
                 for (t in ranked) {
                     if (picked.size >= targetCount) break

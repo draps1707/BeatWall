@@ -874,7 +874,8 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             MoodPreset.SHAKTI_TANDAV,
             MoodPreset.CLASSICAL,
             MoodPreset.SOOTHING,
-            MoodPreset.MONSOON_DRIVE
+            MoodPreset.MONSOON_DRIVE,
+            MoodPreset.MASHUPS
         )
         val currentId = if (isCar) SpotifyPrefsStore.getCarDefaultMoodId(this) else SpotifyPrefsStore.getBudsDefaultMoodId(this)
         val labels = presets.map { it.shortLabel }.toTypedArray()
@@ -1004,7 +1005,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         val bannedCount = SpotifyPrefsStore.getBannedTracksCount(this)
         val cooldownCount = SpotifyPrefsStore.getCooledDownArtists(this).size
         val mutedCount = SpotifyPrefsStore.getMutedArtists(this).size
+        val (curLabel, curItems) = SpotifyMoodEngine.getActiveQueueSnapshot(this)
         val summary = buildString {
+            if (curItems.isNotEmpty()) {
+                appendLine("• Active Mix: $curLabel (${curItems.size} tracks)")
+            }
             appendLine("• Loved Artists (Global): $lovedCount")
             appendLine("• Genre-Locked Artists: $moodArtistCount")
             appendLine("• 60-Day Banned Tracks: $bannedCount")
@@ -1014,13 +1019,31 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         AlertDialog.Builder(this)
             .setTitle("BeatWall DJ Brain & Taste DNA")
             .setMessage(summary)
-            .setPositiveButton("Reset Skipped & Banned") { _, _ ->
-                SpotifyPrefsStore.clearAllNegativeSignals(this)
-                Toast.makeText(this, "Cleared banned tracks, muted artists & skip cooldowns", Toast.LENGTH_SHORT).show()
+            .setPositiveButton("Save Mix to Spotify") { _, _ ->
+                Toast.makeText(this, "Saving current mix to Spotify...", Toast.LENGTH_SHORT).show()
+                moodUiScope.launch {
+                    try {
+                        val res = SpotifyMoodEngine.saveCurrentPlaylistSnapshot(applicationContext)
+                        Toast.makeText(this@MainActivity, res.message, Toast.LENGTH_LONG).show()
+                    } catch (_: Throwable) {
+                        Toast.makeText(this@MainActivity, "Could not save playlist right now", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
-            .setNeutralButton("Clear Taste DNA") { _, _ ->
-                SpotifyPrefsStore.clearTasteDna(this)
-                Toast.makeText(this, "Taste DNA reset — DJ will re-learn fresh", Toast.LENGTH_SHORT).show()
+            .setNeutralButton("Reset Skipped / DNA") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Reset DJ Signals")
+                    .setItems(arrayOf("Reset Skipped & Banned", "Clear Taste DNA")) { _, which ->
+                        if (which == 0) {
+                            SpotifyPrefsStore.clearAllNegativeSignals(this)
+                            Toast.makeText(this, "Cleared banned tracks, muted artists & skip cooldowns", Toast.LENGTH_SHORT).show()
+                        } else {
+                            SpotifyPrefsStore.clearTasteDna(this)
+                            Toast.makeText(this, "Taste DNA reset — DJ will re-learn fresh", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
             .setNegativeButton("Done", null)
             .show()

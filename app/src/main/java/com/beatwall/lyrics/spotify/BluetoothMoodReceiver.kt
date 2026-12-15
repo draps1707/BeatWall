@@ -124,6 +124,8 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                     Toast.makeText(appCtx, "$devName · ${res.message}", Toast.LENGTH_LONG).show()
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            } catch (_: Throwable) {
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             } finally {
                 finishOnce()
             }

@@ -40,6 +40,11 @@ class MoodLaunchActivity : Activity() {
                         Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                     }
                     MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+                } catch (_: Throwable) {
+                    mainHandler.post {
+                        Toast.makeText(appCtx, "Couldn't seed Radio ∞ — tap again", Toast.LENGTH_SHORT).show()
+                    }
+                    MoodDialWidgetProvider.refreshAllWidgets(appCtx)
                 } finally {
                     finishCleanly(mainHandler)
                 }
@@ -56,6 +61,11 @@ class MoodLaunchActivity : Activity() {
                 val res = SpotifyMoodEngine.triggerMood(this@MoodLaunchActivity, preset)
                 mainHandler.post {
                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                }
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            } catch (_: Throwable) {
+                mainHandler.post {
+                    Toast.makeText(appCtx, "Couldn't roll ${preset.shortLabel} — tap again", Toast.LENGTH_SHORT).show()
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             } finally {

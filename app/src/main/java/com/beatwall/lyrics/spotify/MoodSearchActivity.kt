@@ -2,6 +2,11 @@ package com.beatwall.lyrics.spotify
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.ImageView
+import com.beatwall.lyrics.R
+import java.util.Locale
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -37,6 +42,8 @@ import kotlinx.coroutines.launch
 class MoodSearchActivity : Activity() {
 
     private val scope get() = SpotifyMoodEngine.appIoScope
+    private var editInput: EditText? = null
+    private val REQ_VOICE_SEARCH = 4911
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,7 +158,26 @@ class MoodSearchActivity : Activity() {
             }
         }
 
+        editInput = edit
+        val micBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_widget_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Voice search"
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { startVoiceInput() }
+        }
+
         inputRow.addView(edit)
+        inputRow.addView(micBtn)
         inputRow.addView(playBtn)
         card.addView(inputRow)
 
@@ -242,8 +268,39 @@ class MoodSearchActivity : Activity() {
                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            } catch (_: Throwable) {
+                mainHandler.post {
+                    Toast.makeText(appCtx, "Search couldn't complete — try again", Toast.LENGTH_SHORT).show()
+                }
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             } finally {
                 mainHandler.post { finishCleanly() }
+            }
+        }
+    }
+
+    private fun startVoiceInput() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a mood, deity, artist, or song...")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_VOICE_SEARCH)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Voice input not available on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Uses standard Activity voice callback without AppCompat dependency")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VOICE_SEARCH && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotBlank()) {
+                editInput?.setText(spoken)
+                launchQuery(spoken)
             }
         }
     }

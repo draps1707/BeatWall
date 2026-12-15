@@ -77,6 +77,11 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                             Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                         }
                         refreshAllWidgets(appCtx)
+                    } catch (_: Throwable) {
+                        mainHandler.post {
+                            Toast.makeText(appCtx, "Couldn't roll ${preset.shortLabel} — tap again", Toast.LENGTH_SHORT).show()
+                        }
+                        refreshAllWidgets(appCtx)
                     } finally {
                         finishPending()
                     }
@@ -90,6 +95,8 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         mainHandler.post {
                             Toast.makeText(appCtx, res.message, Toast.LENGTH_SHORT).show()
                         }
+                        refreshAllWidgets(appCtx)
+                    } catch (_: Throwable) {
                         refreshAllWidgets(appCtx)
                     } finally {
                         finishPending()
@@ -105,6 +112,11 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         val res = SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
                         mainHandler.post {
                             Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                        }
+                        refreshAllWidgets(appCtx)
+                    } catch (_: Throwable) {
+                        mainHandler.post {
+                            Toast.makeText(appCtx, "Couldn't seed Radio ∞ — tap again", Toast.LENGTH_SHORT).show()
                         }
                         refreshAllWidgets(appCtx)
                     } finally {
@@ -127,6 +139,11 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                             val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
                             mainHandler.post {
                                 Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                            }
+                            refreshAllWidgets(appCtx)
+                        } catch (_: Throwable) {
+                            mainHandler.post {
+                                Toast.makeText(appCtx, "Couldn't start Auto-Pilot — tap again", Toast.LENGTH_SHORT).show()
                             }
                             refreshAllWidgets(appCtx)
                         } finally {
@@ -179,7 +196,8 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             Triple(R.id.btnWidgetClassical, MoodPreset.CLASSICAL, 111),
             Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 112),
             Triple(R.id.btnWidgetShaktiTandav, MoodPreset.SHAKTI_TANDAV, 113),
-            Triple(R.id.btnWidgetMonsoonDrive, MoodPreset.MONSOON_DRIVE, 114)
+            Triple(R.id.btnWidgetMonsoonDrive, MoodPreset.MONSOON_DRIVE, 114),
+            Triple(R.id.btnWidgetMashups, MoodPreset.MASHUPS, 115)
         )
 
         fun refreshAllWidgets(context: Context, statusOverride: String? = null) {
@@ -203,6 +221,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             MoodPreset.SOOTHING -> Color.parseColor("#818CF8")
             MoodPreset.SHAKTI_TANDAV -> Color.parseColor("#F43F5E")
             MoodPreset.MONSOON_DRIVE -> Color.parseColor("#2DD4BF")
+            MoodPreset.MASHUPS -> Color.parseColor("#FB923C")
             MoodPreset.AUTO_PILOT -> Color.parseColor("#4ADE80")
         }
 

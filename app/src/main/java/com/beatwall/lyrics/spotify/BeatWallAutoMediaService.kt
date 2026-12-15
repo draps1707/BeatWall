@@ -617,6 +617,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun matchVoicePreset(raw: String): MoodPreset? {
         val low = raw.lowercase(Locale.US)
         return when {
+            "mashup" in low || "medley" in low || "chetas" in low -> MoodPreset.MASHUPS
             "long drive" in low || "monsoon" in low || "rain" in low || "highway" in low -> MoodPreset.MONSOON_DRIVE
             "auto" in low || "drive" in low || "pilot" in low -> MoodPreset.AUTO_PILOT
             "sambalpuri" in low || "rangabati" in low -> MoodPreset.SAMBALPURI
@@ -868,6 +869,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt()),
             MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFEC4899.toInt()),
             MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Rain & Highway", "🛣", 0xFF0F766E.toInt(), 0xFF3B82F6.toInt()),
+            MoodCardSpec(MoodPreset.MASHUPS, "2010s Bollywood Mixes", "🎛", 0xFFEA580C.toInt(), 0xFFF43F5E.toInt()),
             MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt()),
             MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFFA855F7.toInt()),
             MoodCardSpec(MoodPreset.SOOTHING, "Night Calm & Sleep", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
