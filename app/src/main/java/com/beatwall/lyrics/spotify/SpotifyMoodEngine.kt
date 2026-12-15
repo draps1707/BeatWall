@@ -1536,7 +1536,7 @@ object SpotifyMoodEngine {
                 async(Dispatchers.IO) {
                     val maxOff = (pl.total - 40).coerceIn(0, 60)
                     val offset = if (maxOff > 0) Random.nextInt(minOf(maxOff, 20) + 1) else 0
-                    fetchPlaylistTracksSlice(token, pl.id, offset, limit = 40)
+                    fetchPlaylistTracksSlice(token, pl.id, offset)
                 }
             }.awaitAll()
         }
