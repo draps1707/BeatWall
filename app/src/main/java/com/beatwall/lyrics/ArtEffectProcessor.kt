@@ -1,6 +1,7 @@
 package com.beatwall.lyrics
 
 import android.graphics.Bitmap
+import com.beatwall.lyrics.spotify.MoodPreset
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -362,7 +363,7 @@ class ArtEffectProcessor {
     }
 
     @Synchronized
-    fun process(rawCover: Bitmap): ProcessedArt {
+    fun process(rawCover: Bitmap, moodPreset: MoodPreset? = null, artistGenres: Set<String> = emptySet()): ProcessedArt {
         val palette = Palette.from(rawCover).maximumColorCount(16).generate()
 
         // BeatWall v25.4 — True Chromatic Accent Scoring:
@@ -435,7 +436,16 @@ class ArtEffectProcessor {
         val domHsl = rankedChromatic.firstOrNull()?.hsl ?: palette.dominantSwatch?.hsl ?: palette.vibrantSwatch?.hsl
         val hue = domHsl?.getOrNull(0) ?: 210f
         val sat = domHsl?.getOrNull(1) ?: 0.35f
+        val genreJoined = if (artistGenres.isNotEmpty()) artistGenres.joinToString(" ").lowercase() else ""
         val (moodScale, breathSec, regime) = when {
+            moodPreset == MoodPreset.SOOTHING || genreJoined.contains("sleep") || genreJoined.contains("ambient") || genreJoined.contains("nature") ->
+                Triple(0.88f, 20.0, 0) // Serene slow Night Calm breathing
+            moodPreset == MoodPreset.CLASSICAL || moodPreset == MoodPreset.SACRED || genreJoined.contains("classical") || genreJoined.contains("hindustani") ->
+                Triple(0.96f, 17.5, 1) // Flowing silk drift for Classical & Sacred
+            moodPreset == MoodPreset.DJ_EDM || moodPreset == MoodPreset.MASHUPS || moodPreset == MoodPreset.ENERGETIC ||
+                moodPreset == MoodPreset.SHAKTI_TANDAV || moodPreset == MoodPreset.SAMBALPURI ||
+                genreJoined.contains("edm") || genreJoined.contains("hip hop") ->
+                Triple(1.18f, 10.5, 2) // Crisp kinetic pulse regardless of cover brightness
             sat < 0.14f -> Triple(0.90f, 16.0, 0)                // Deep Breathing Halo (monochrome covers only)
             hue <= 55f || hue >= 330f -> Triple(1.06f, 15.0, 1)  // Aurora Silk Drift
             sat > 0.50f -> Triple(1.18f, 12.5, 2)                // Binary Orbital Nebula

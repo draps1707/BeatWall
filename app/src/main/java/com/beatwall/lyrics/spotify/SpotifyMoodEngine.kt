@@ -57,7 +57,9 @@ data class SpotifyTrackCandidate(
 
 data class CachedTrackMeta(
     val albumName: String,
-    val durationMs: Long
+    val durationMs: Long,
+    val primaryArtistId: String = "",
+    val genres: Set<String> = emptySet()
 )
 
 data class QueueTrackItem(
@@ -166,6 +168,15 @@ object SpotifyMoodEngine {
     fun lookupCachedTrackMeta(title: String): CachedTrackMeta? {
         if (title.isBlank()) return null
         return metaCache.get(title.trim().lowercase(Locale.US))
+    }
+
+    fun lookupCachedGenres(title: String): Set<String> {
+        val meta = lookupCachedTrackMeta(title) ?: return emptySet()
+        if (meta.genres.isNotEmpty()) return meta.genres
+        if (meta.primaryArtistId.isNotBlank()) {
+            return artistGenresCache.get(meta.primaryArtistId) ?: emptySet()
+        }
+        return emptySet()
     }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
@@ -476,7 +487,7 @@ object SpotifyMoodEngine {
 
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
             }
         }
         val dnaLabel = "Search · $cleanQ"
@@ -649,7 +660,7 @@ object SpotifyMoodEngine {
 
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
             }
         }
         val dnaLabel = "Radio · $shortTitle"
@@ -917,7 +928,7 @@ object SpotifyMoodEngine {
             val orderedWarm = readyWarm.tracks
             for (t in orderedWarm) {
                 if (t.name.isNotBlank()) {
-                    metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
+                    metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
                 }
             }
             val (plId, plErr) = ensureMoodDialPlaylist(context, token, readyWarm.dnaSummary)
@@ -1229,7 +1240,7 @@ object SpotifyMoodEngine {
         // Cache exact album & duration metadata for BeatWall v21.5 word-by-word lyrics boost
         for (t in chosen) {
             if (t.name.isNotBlank()) {
-                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs))
+                metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
             }
         }
 

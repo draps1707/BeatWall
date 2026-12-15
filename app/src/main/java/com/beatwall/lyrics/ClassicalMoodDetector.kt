@@ -161,9 +161,10 @@ object ClassicalMoodDetector {
         return false
     }
 
-    fun detect(title: String, artist: String): ClassicalMood {
+    fun detect(title: String, artist: String, artistGenres: Set<String> = emptySet()): ClassicalMood {
         val titleLow = title.lowercase(Locale.US)
-        val hay = "$titleLow ${artist.lowercase(Locale.US)}"
+        val genreJoined = if (artistGenres.isNotEmpty()) artistGenres.joinToString(" ").lowercase(Locale.US) else ""
+        val hay = "$titleLow ${artist.lowercase(Locale.US)} $genreJoined"
 
         // Never classify DJ / Clubbing / Trance / Remix / Stotram / Chalisa tracks as Indian Classical Ragas
         if (NON_CLASSICAL_EXCLUSIONS.any { containsWholeWord(hay, it) }) {
@@ -237,6 +238,23 @@ object ClassicalMoodDetector {
                 badgeLabel = badge,
                 moodTintColor = 0xFF93C5FD.toInt()
             )
+        }
+
+        // 4. Spotify real artist genres[] fallback (catches tracks whose title lacks keywords)
+        if (genreJoined.isNotBlank()) {
+            when {
+                genreJoined.contains("hindustani") || genreJoined.contains("carnatic") ||
+                    genreJoined.contains("indian classical") || genreJoined.contains("sitar") ||
+                    genreJoined.contains("bansuri") || genreJoined.contains("tabla") ->
+                    return ClassicalMood(InstrumentalStyle.INDIAN_CLASSICAL, "Indian Classical", 0xFFF59E0B.toInt())
+                genreJoined.contains("bhajan") || genreJoined.contains("devotional") ||
+                    genreJoined.contains("kirtan") || genreJoined.contains("mantra") ->
+                    return ClassicalMood(InstrumentalStyle.SANSKRIT_DEVOTIONAL, "Sacred Devotional", 0xFFF59E0B.toInt())
+                genreJoined.contains("classical") || genreJoined.contains("orchestra") ||
+                    genreJoined.contains("baroque") || genreJoined.contains("romantic era") ||
+                    genreJoined.contains("chamber") ->
+                    return ClassicalMood(InstrumentalStyle.WESTERN_CLASSICAL, "Western Classical", 0xFF93C5FD.toInt())
+            }
         }
 
         return ClassicalMood(InstrumentalStyle.GENERAL)

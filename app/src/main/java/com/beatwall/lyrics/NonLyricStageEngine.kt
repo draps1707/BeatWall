@@ -1,6 +1,7 @@
 package com.beatwall.lyrics
 
 import android.graphics.Canvas
+import com.beatwall.lyrics.spotify.MoodPreset
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -126,7 +127,9 @@ class NonLyricStageEngine {
     fun resolveStageForTrack(
         trackKey: String,
         pref: NonLyricStageStyle,
-        isSacred: Boolean
+        isSacred: Boolean,
+        moodPreset: MoodPreset? = null,
+        artistGenres: Set<String> = emptySet()
     ): NonLyricStageStyle {
         if (pref != NonLyricStageStyle.AUTO_ROTATE) {
             currentStage = pref
@@ -135,26 +138,67 @@ class NonLyricStageEngine {
         if (trackKey == lastTrackKey) {
             return currentStage
         }
-        val picked = if (isSacred) {
-            val sacredPool = listOf(NonLyricStageStyle.GOLDEN_LOTUS_BREATH, NonLyricStageStyle.FLOATING_LANTERNS)
+        val genreJoined = if (artistGenres.isNotEmpty()) artistGenres.joinToString(" ").lowercase() else ""
+        val picked = if (isSacred || moodPreset == MoodPreset.SACRED || moodPreset == MoodPreset.SHAKTI_TANDAV) {
+            val sacredPool = if (moodPreset == MoodPreset.SHAKTI_TANDAV) {
+                listOf(NonLyricStageStyle.GOLDEN_LOTUS_BREATH, NonLyricStageStyle.FLOATING_LANTERNS, NonLyricStageStyle.DEEP_SPACE_NEBULA)
+            } else {
+                listOf(NonLyricStageStyle.GOLDEN_LOTUS_BREATH, NonLyricStageStyle.FLOATING_LANTERNS)
+            }
             sacredPool[(trackKey.hashCode() and 0x7FFFFFFF) % sacredPool.size]
         } else {
-            val poolAll = listOf(
-                NonLyricStageStyle.KINETIC_PRISM_BEAMS,
-                NonLyricStageStyle.LIQUID_CAUSTICS,
-                NonLyricStageStyle.HARMONIC_LISSAJOUS,
-                NonLyricStageStyle.MAGNETIC_FLOW_FIELD,
-                NonLyricStageStyle.BIOLUMINESCENT_FIREFLIES,
-                NonLyricStageStyle.DEEP_SPACE_NEBULA,
-                NonLyricStageStyle.GOLDEN_LOTUS_BREATH,
-                NonLyricStageStyle.ACOUSTIC_SILK_RIBBONS,
-                NonLyricStageStyle.CONSTELLATION_MESH,
-                NonLyricStageStyle.FLOATING_LANTERNS,
-                NonLyricStageStyle.TOPOGRAPHIC_WAVES,
-                NonLyricStageStyle.HORIZONTAL_AURORA_SILK,
-                NonLyricStageStyle.CITY_NIGHT_BOKEH,
-                NonLyricStageStyle.INK_WATER_PLUMES
-            )
+            val poolAll = when {
+                moodPreset == MoodPreset.SOOTHING || genreJoined.contains("sleep") || genreJoined.contains("ambient") || genreJoined.contains("nature") -> listOf(
+                    NonLyricStageStyle.LIQUID_CAUSTICS,
+                    NonLyricStageStyle.BIOLUMINESCENT_FIREFLIES,
+                    NonLyricStageStyle.DEEP_SPACE_NEBULA,
+                    NonLyricStageStyle.HORIZONTAL_AURORA_SILK,
+                    NonLyricStageStyle.INK_WATER_PLUMES,
+                    NonLyricStageStyle.TOPOGRAPHIC_WAVES
+                )
+                moodPreset == MoodPreset.CLASSICAL || genreJoined.contains("classical") || genreJoined.contains("hindustani") || genreJoined.contains("carnatic") -> listOf(
+                    NonLyricStageStyle.GOLDEN_LOTUS_BREATH,
+                    NonLyricStageStyle.ACOUSTIC_SILK_RIBBONS,
+                    NonLyricStageStyle.HARMONIC_LISSAJOUS,
+                    NonLyricStageStyle.INK_WATER_PLUMES
+                )
+                moodPreset == MoodPreset.DJ_EDM || moodPreset == MoodPreset.MASHUPS || moodPreset == MoodPreset.ENERGETIC ||
+                    genreJoined.contains("edm") || genreJoined.contains("electronic") || genreJoined.contains("hip hop") -> listOf(
+                    NonLyricStageStyle.KINETIC_PRISM_BEAMS,
+                    NonLyricStageStyle.MAGNETIC_FLOW_FIELD,
+                    NonLyricStageStyle.CONSTELLATION_MESH,
+                    NonLyricStageStyle.CITY_NIGHT_BOKEH
+                )
+                moodPreset == MoodPreset.MONSOON_DRIVE -> listOf(
+                    NonLyricStageStyle.LIQUID_CAUSTICS,
+                    NonLyricStageStyle.CITY_NIGHT_BOKEH,
+                    NonLyricStageStyle.HORIZONTAL_AURORA_SILK,
+                    NonLyricStageStyle.TOPOGRAPHIC_WAVES
+                )
+                moodPreset == MoodPreset.UNPLUGGED || moodPreset == MoodPreset.HINDI || moodPreset == MoodPreset.GOLD_2000S -> listOf(
+                    NonLyricStageStyle.ACOUSTIC_SILK_RIBBONS,
+                    NonLyricStageStyle.BIOLUMINESCENT_FIREFLIES,
+                    NonLyricStageStyle.FLOATING_LANTERNS,
+                    NonLyricStageStyle.CITY_NIGHT_BOKEH,
+                    NonLyricStageStyle.INK_WATER_PLUMES
+                )
+                else -> listOf(
+                    NonLyricStageStyle.KINETIC_PRISM_BEAMS,
+                    NonLyricStageStyle.LIQUID_CAUSTICS,
+                    NonLyricStageStyle.HARMONIC_LISSAJOUS,
+                    NonLyricStageStyle.MAGNETIC_FLOW_FIELD,
+                    NonLyricStageStyle.BIOLUMINESCENT_FIREFLIES,
+                    NonLyricStageStyle.DEEP_SPACE_NEBULA,
+                    NonLyricStageStyle.GOLDEN_LOTUS_BREATH,
+                    NonLyricStageStyle.ACOUSTIC_SILK_RIBBONS,
+                    NonLyricStageStyle.CONSTELLATION_MESH,
+                    NonLyricStageStyle.FLOATING_LANTERNS,
+                    NonLyricStageStyle.TOPOGRAPHIC_WAVES,
+                    NonLyricStageStyle.HORIZONTAL_AURORA_SILK,
+                    NonLyricStageStyle.CITY_NIGHT_BOKEH,
+                    NonLyricStageStyle.INK_WATER_PLUMES
+                )
+            }
             val fresh = poolAll.filter { it !in recentStages }
             val candidates = if (fresh.isNotEmpty()) fresh else poolAll
             val h = (trackKey.hashCode() and 0x7FFFFFFF)

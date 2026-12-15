@@ -28,6 +28,14 @@ class LrcLibClient(context: Context) {
     private val nonWordRegex = Regex("""[^\p{L}\p{N}\s]+""")
     private val multiSpaceRegex = Regex("""\s+""")
 
+    /** BeatWall v28.7 — Predictive Queue Pre-Fetch: silently warms upcoming tracks so lyrics appear at 0ms on beat 1. */
+    suspend fun prefetchTrack(rawTitle: String, rawArtist: String, durationMs: Long, rawAlbum: String = "") {
+        if (rawTitle.isBlank()) return
+        withTimeoutOrNull(4500L) {
+            fetchSyncedLyrics(rawTitle, rawArtist, durationMs, rawAlbum)
+        }
+    }
+
     fun clearCache() {
         memCache.evictAll()
         try {
@@ -44,7 +52,8 @@ class LrcLibClient(context: Context) {
         val clean = TitleSanitizer.clean(rawTitle, rawArtist)
         if (clean.title.isBlank()) return@withContext emptyList()
 
-        val cleanAlbum = TitleSanitizer.cleanAlbum(rawAlbum)
+        val movieAlbum = TitleSanitizer.extractMovieFromTitle(rawTitle)
+        val cleanAlbum = TitleSanitizer.cleanAlbum(rawAlbum).ifBlank { movieAlbum }
         val userScriptPref = GalleryPreferences.getLyricScriptPref(appContext)
         val scriptPref = resolveSmartScriptPref(userScriptPref, clean, rawTitle, rawArtist, cleanAlbum)
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
@@ -81,8 +90,9 @@ class LrcLibClient(context: Context) {
         val netReachable = AtomicBoolean(false)
         val lrclibTimedOut = AtomicBoolean(false)
         val secondaryArtist = clean.allArtists.getOrNull(1).orEmpty()
+        val tertiaryArtist = clean.allArtists.getOrNull(2).orEmpty()
 
-        // BeatWall v26.7 — Parallel Racing Engine with Generous Mobile Timeout & Anti-Poisoning Guard
+        // BeatWall v28.7 — Parallel Racing Engine (LyricsPlus + Unison + NetEase YRC + LRCLIB, up to 3 credited artists)
         var syncedLrc: String? = coroutineScope {
             val lyricsPlusDeferred = async(Dispatchers.IO) {
                 withTimeoutOrNull(3600L) {
@@ -90,12 +100,19 @@ class LrcLibClient(context: Context) {
                     if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
                         res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
                     }
+                    if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                        res = queryLyricsPlusApi(searchTitle, tertiaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    }
                     res
                 }
             }
             val unisonDeferred = async(Dispatchers.IO) {
                 withTimeoutOrNull(3000L) {
-                    queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                    var res = queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                    if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                        res = queryUnisonWordSync(searchTitle, secondaryArtist, cleanAlbum, durationSec, netReachable)
+                    }
+                    res
                 }
             }
             val netEaseYrcDeferred = async(Dispatchers.IO) {
@@ -134,19 +151,32 @@ class LrcLibClient(context: Context) {
             }
         }
 
-        // Fallback Tier 2: SimpMusic Lyrics API (tries primary + secondary credited artist for Bollywood Composer/Singer tracks)
+        // BeatWall v28.7 — Parallel Fallback Racing (SimpMusic + NetEase Line-LRC simultaneously, up to 3 credited artists)
         if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
-            if (syncedLrc.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                syncedLrc = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
-            }
-        }
-
-        // Fallback Tier 3: NetEase Cloud Music Public Line-LRC Search
-        if (syncedLrc.isNullOrBlank()) {
-            syncedLrc = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
-            if (syncedLrc.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                syncedLrc = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+            syncedLrc = coroutineScope {
+                val simpDef = async(Dispatchers.IO) {
+                    withTimeoutOrNull(3500L) {
+                        var r = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+                        if (r.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                            r = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+                        }
+                        if (r.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                            r = querySimpMusicApi(searchTitle, tertiaryArtist, durationSec, clean, scriptPref, netReachable)
+                        }
+                        r
+                    }
+                }
+                val neLineDef = async(Dispatchers.IO) {
+                    withTimeoutOrNull(3500L) {
+                        var r = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                        if (r.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                            r = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                        }
+                        r
+                    }
+                }
+                val simpRes = simpDef.await()
+                if (isValidCandidate(simpRes, durationMs, scriptPref)) simpRes else neLineDef.await()
             }
         }
 
@@ -207,6 +237,9 @@ class LrcLibClient(context: Context) {
             var res = querySearchEndpoint(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
             if (res.isNullOrBlank() && clean.allArtists.size >= 2) {
                 res = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, scriptPref, netReachable)
+            }
+            if (res.isNullOrBlank() && clean.allArtists.size >= 3) {
+                res = querySearchEndpoint(searchTitle, clean.allArtists[2], durationSec, clean, scriptPref, netReachable)
             }
             if (res.isNullOrBlank()) {
                 // BeatWall v28.2 — Regional/Stotram transliteration & subtitle-stripped fallback pass
@@ -323,9 +356,10 @@ class LrcLibClient(context: Context) {
             }
         }
 
-        // Strict duration gate: reject if duration differs by more than 6 seconds
+        // Smart duration gate: 6s default; stretches to 10s ONLY when title + artist overlap >= 90% (fixes Spotify remaster/fade deltas)
         val durDiff = if (targetDurSec > 0 && candDurSec > 0) abs(candDurSec - targetDurSec) else -1
-        if (durDiff > MAX_DURATION_DIFF_SEC) return -1f
+        val maxAllowedDurDiff = if (tScore >= 0.88f && aScore >= 0.50f) 10 else MAX_DURATION_DIFF_SEC
+        if (durDiff > maxAllowedDurDiff) return -1f
 
         // Strict artist gate: if we know the artist, require artist overlap unless title+duration are near-exact
         if (clean.artist.isNotBlank() && aScore < 0.30f) {
@@ -653,7 +687,7 @@ class LrcLibClient(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/28.6.0 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/28.7.0 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode

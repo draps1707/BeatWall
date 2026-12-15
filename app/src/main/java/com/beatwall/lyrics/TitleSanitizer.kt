@@ -44,6 +44,13 @@ object TitleSanitizer {
         val allArtists: List<String> = emptyList()
     )
 
+    private val FROM_MOVIE_REGEX = Regex("""\bfrom\s+["'“”]?([^"')\]]{2,45})["'“”]?""", RegexOption.IGNORE_CASE)
+
+    fun extractMovieFromTitle(raw: String): String {
+        val m = FROM_MOVIE_REGEX.find(raw) ?: return ""
+        return m.groupValues[1].trim().replace(MULTI_SPACE, " ")
+    }
+
     fun extractVersionTag(raw: String): String {
         val m = VERSION_MODIFIER_REGEX.find(raw) ?: return ""
         return m.groupValues[1].lowercase(Locale.US).replace(Regex("""[\s-]+"""), "")

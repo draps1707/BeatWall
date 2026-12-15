@@ -244,30 +244,29 @@ object LrcParser {
             }
             return 1f
         }
-        // Word-weighted vocal pacing for standard line-level LRC:
-        // Gives brief natural breath-pauses at punctuation (comma / danda / dash) and eases
-        // across word boundaries so the highlight feels natural instead of mechanical.
-        val raw = ((posMs - line.timeMs).toFloat() / (lineDurMs * 0.94f)).coerceIn(0f, 1f)
+        // BeatWall v28.7 — Syllable, Matra & Breath-Aware Vocal Pacing for standard line-level LRC:
+        // Holds longer on open vowels/Indic matras, collapses virama/halant conjuncts into one syllable,
+        // pauses naturally at punctuation, and eases gently on the final sung syllable.
+        val lin = ((posMs - line.timeMs).toFloat() / (lineDurMs * 0.93f)).coerceIn(0f, 1f)
+        val raw = if (lin <= 0.78f) lin else 0.78f + ((lin - 0.78f) / 0.22f).let { t -> 1f - (1f - t) * (1f - t) } * 0.22f
         val text = line.text
-        if (text.length < 6) return raw
-        var totalWeight = 0f
-        for (i in text.indices) {
-            val ch = text[i]
-            totalWeight += when {
-                ch == ',' || ch == ';' || ch == '।' || ch == '—' || ch == '-' -> 2.8f
-                ch.isWhitespace() -> 1.35f
-                else -> 1.0f
-            }
+        if (text.length < 4) return raw
+        fun charVocalWeight(ch: Char): Float = when {
+            ch == ',' || ch == ';' || ch == '।' || ch == '—' || ch == '-' -> 2.8f
+            ch.isWhitespace() -> 1.35f
+            // Devanagari & Odia virama/halant -> near-zero so conjuncts sweep as one smooth syllable
+            ch == '\u094D' || ch == '\u0B4D' -> 0.15f
+            // Held long vowel matras (Devanagari + Odia) & English open vowels
+            ch in "\u093E\u0940\u0942\u0947\u0948\u094B\u094C\u0B3E\u0B40\u0B42\u0B47\u0B48\u0B4B\u0B4CaeiouAEIOU" -> 1.32f
+            else -> 0.96f
         }
+        var totalWeight = 0f
+        for (i in text.indices) totalWeight += charVocalWeight(text[i])
+        if (totalWeight <= 0f) return raw
         val targetWeight = raw * totalWeight
         var acc = 0f
         for (i in text.indices) {
-            val ch = text[i]
-            val w = when {
-                ch == ',' || ch == ';' || ch == '।' || ch == '—' || ch == '-' -> 2.8f
-                ch.isWhitespace() -> 1.35f
-                else -> 1.0f
-            }
+            val w = charVocalWeight(text[i])
             if (acc + w >= targetWeight) {
                 val fracInChar = ((targetWeight - acc) / w).coerceIn(0f, 1f)
                 return ((i + fracInChar) / totalChars).coerceIn(0f, 1f)

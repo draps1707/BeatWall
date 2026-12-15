@@ -442,7 +442,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         isLock: Boolean = false,
         beatMid: Float = 0f,
         beatBass: Float = 0f,
-        beatHit: Float = 0f
+        beatHit: Float = 0f,
+        moodTintColor: Int = 0
     ) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastStepMs < 6L) return // Prevent 2x step speed if both Lock & Home draw simultaneously
@@ -516,14 +517,14 @@ class InfiniteGalleryEngine private constructor(context: Context) {
             val curAlpha = (eased * masterAlpha).toInt().coerceIn(0, 255)
             if (curAlpha > 1) {
                 if (weather != null) {
-                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
+                    weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, curAlpha, activeMode, intensityScale, if (moodTintColor != 0) ColorUtils.blendARGB(accentColor, moodTintColor, 0.24f) else accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
                 } else {
                     drawCrispCenterCrop(canvas, cur, width, height, curAlpha)
                 }
             }
         } else {
             if (weather != null) {
-                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
+                weatherEngine.drawPhotoWithWeather(canvas, cur, width, height, masterAlpha, activeMode, intensityScale, if (moodTintColor != 0) ColorUtils.blendARGB(accentColor, moodTintColor, 0.24f) else accentColor, weather, curSkyLuma, isDeepSpace, isPreviewMode, moonIllum, moonUp, beatMid, if (config.tiltShimmer) smoothTiltX else 0f, if (config.tiltShimmer) smoothTiltY else 0f)
             } else {
                 drawCrispCenterCrop(canvas, cur, width, height, masterAlpha)
             }

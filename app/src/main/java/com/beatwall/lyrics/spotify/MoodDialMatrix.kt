@@ -1387,19 +1387,19 @@ object MoodDialMatrix {
     fun preferredBiomeForMood(preset: MoodPreset): WorldBiome? = when (preset) {
         MoodPreset.SACRED -> WorldBiome.ODISHA_BANYAN_GHAT
         MoodPreset.SHAKTI_TANDAV -> WorldBiome.VOLCANIC_CALDERA
-        MoodPreset.CLASSICAL -> WorldBiome.KYOTO_TORII
+        MoodPreset.CLASSICAL -> WorldBiome.HIMALAYAN_MONASTERY
         MoodPreset.SOOTHING -> WorldBiome.AURORA_FJORD
-        MoodPreset.UNPLUGGED -> WorldBiome.HIMALAYAN_MONASTERY
+        MoodPreset.UNPLUGGED -> WorldBiome.KYOTO_TORII
         MoodPreset.DJ_EDM -> WorldBiome.VOLCANIC_CALDERA
         MoodPreset.ENERGETIC -> WorldBiome.FIREWATCH_LOOKOUT
         MoodPreset.SAMBALPURI -> WorldBiome.VALLEY_STAG
-        MoodPreset.ODIA -> WorldBiome.COASTAL_OCEAN
+        MoodPreset.ODIA -> WorldBiome.ODISHA_BANYAN_GHAT
         MoodPreset.SOUTH_FOLK -> WorldBiome.EMERALD_SAVANNA
         MoodPreset.HINDI -> WorldBiome.CAPPADOCIA_BALLOONS
         MoodPreset.ENGLISH -> WorldBiome.HIGHLAND_LOCH
         MoodPreset.GOLD_2000S -> WorldBiome.SAND_DUNES
         MoodPreset.MONSOON_DRIVE -> WorldBiome.COASTAL_OCEAN
-        MoodPreset.MASHUPS -> WorldBiome.VOLCANIC_CALDERA
+        MoodPreset.MASHUPS -> WorldBiome.SANTORINI_CLIFFSIDE
         MoodPreset.AUTO_PILOT -> null
     }
 }

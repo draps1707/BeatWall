@@ -672,13 +672,18 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
             lyricsJob?.cancel()
             if (!isNotebook) {
-            lyricsFetchedDurationMs = durationMs
+            val cachedSpotifyMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(clean.title)
+                ?: com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(rawTitle)
+            val preKnownDur = if (durationMs > 0L) durationMs else (cachedSpotifyMeta?.durationMs ?: 0L)
+            val preKnownAlbum = rawAlbum.ifBlank { cachedSpotifyMeta?.albumName.orEmpty() }
+            lyricsFetchedDurationMs = preKnownDur
             lyricsJob = scope.launch {
-                if (durationMs <= 0L) delay(350L)
+                if (preKnownDur <= 0L) delay(350L)
                 if (trackKey != currentTrackKey) return@launch
-                val effDur = currentState?.takeIf { it.trackKey == trackKey }?.durationMs?.takeIf { it > 0L } ?: durationMs
+                val effDur = currentState?.takeIf { it.trackKey == trackKey }?.durationMs?.takeIf { it > 0L } ?: preKnownDur
+                val effAlbum = currentRawAlbum.ifBlank { preKnownAlbum }
                 lyricsFetchedDurationMs = effDur
-                val lyrics = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, effDur, rawAlbum)
+                val lyrics = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, effDur, effAlbum)
                 if (trackKey != currentTrackKey) return@launch
                 if (pkg == youtubePkg && lyrics.isEmpty()) return@launch
 
@@ -709,6 +714,26 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     playbackSpeed = syncedSpeed
                 )
                 notifyListeners(currentState)
+                // BeatWall v28.7 — Predictively pre-fetch lyrics for next 2 upcoming queue tracks
+                scope.launch {
+                    try {
+                        val (_, qItems) = com.beatwall.lyrics.spotify.SpotifyMoodEngine.getActiveQueueSnapshot(appContext)
+                        val curIdx = qItems.indexOfFirst {
+                            it.title.equals(rawTitle, ignoreCase = true) || it.title.equals(clean.title, ignoreCase = true)
+                        }
+                        val nextTwo = if (curIdx >= 0) qItems.drop(curIdx + 1).take(2) else emptyList()
+                        for ((idx, nxt) in nextTwo.withIndex()) {
+                            if (trackKey != currentTrackKey) break
+                            val nxtMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(nxt.title)
+                            lrcClient.prefetchTrack(nxt.title, nxt.artist, nxtMeta?.durationMs ?: 0L, nxtMeta?.albumName.orEmpty())
+                            if (idx == 0) {
+                                withContext(Dispatchers.IO) {
+                                    fetchItunesArtworkCached(nxt.title, nxt.artist)
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
             }
             }
         }
@@ -735,8 +760,12 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
             if (trackKey != currentTrackKey) return@launch
 
+            val activeMood = com.beatwall.lyrics.spotify.MoodPreset.fromId(
+                com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
+            )
+            val artistGenres = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedGenres(clean.title)
             val processed = withContext(Dispatchers.Default) {
-                artProcessor.process(bmp)
+                artProcessor.process(bmp, activeMood, artistGenres)
             }
             if (trackKey != currentTrackKey) return@launch
             if (pkg == youtubePkg && (currentState?.trackKey != trackKey)) {
