@@ -70,13 +70,18 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
                 refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
 
-                SpotifyMoodEngine.appIoScope.launch {
+                activeMoodTapJob?.cancel()
+                activeMoodTapJob = SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.triggerMood(appCtx, preset)
-                        mainHandler.post {
-                            Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                        if (res.message != "Switched to newer mood") {
+                            mainHandler.post {
+                                Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                            }
+                            refreshAllWidgets(appCtx)
                         }
-                        refreshAllWidgets(appCtx)
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        // Superseded by a newer mood tap — exit silently
                     } catch (_: Throwable) {
                         mainHandler.post {
                             Toast.makeText(appCtx, "Couldn't roll ${preset.shortLabel} — tap again", Toast.LENGTH_SHORT).show()
@@ -170,6 +175,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        @Volatile private var activeMoodTapJob: kotlinx.coroutines.Job? = null
         const val ACTION_MOOD_TAP = "com.beatwall.lyrics.ACTION_MOOD_DIAL_TAP"
         const val ACTION_PLAYER_TOGGLE = "com.beatwall.lyrics.ACTION_MOOD_PLAYER_TOGGLE"
         const val ACTION_PLAY_PAUSE = "com.beatwall.lyrics.ACTION_MOOD_PLAY_PAUSE"

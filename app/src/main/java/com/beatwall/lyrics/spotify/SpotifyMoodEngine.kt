@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -91,6 +92,7 @@ object SpotifyMoodEngine {
     @Volatile private var lastQueuePublishedAtMs: Long = 0L
     @Volatile private var lastAutoRefillMs: Long = 0L
     private val isAutoRefilling = AtomicBoolean(false)
+    private val launchGeneration = AtomicLong(0L)
 
     fun getActiveQueueSnapshot(context: Context): Pair<String, List<QueueTrackItem>> {
         if (activeQueueItems.isNotEmpty()) return Pair(activeQueueLabel, activeQueueItems)
@@ -881,6 +883,7 @@ object SpotifyMoodEngine {
     }
 
     private suspend fun triggerSpotifyMood(context: Context, preset: MoodPreset): MoodLaunchResult {
+        val myGen = launchGeneration.incrementAndGet()
         if (!SpotifyPrefsStore.isConnected(context)) {
             return MoodLaunchResult(
                 false,
@@ -978,46 +981,56 @@ object SpotifyMoodEngine {
         val artistQueryNames = plan.queries.mapNotNull { spec ->
             val m = Regex("artist:\"([^\"]+)\"").find(spec.query)
             m?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-        }.distinct().take(2)
+        }.distinct().take(1)
 
         var recentIds: Set<String> = emptySet()
         var likedTracks: List<SpotifyTrackCandidate> = emptyList()
-        var tasteProfile = UserTasteProfile(emptySet(), emptyList())
+        var tasteProfile = cachedTasteProfile ?: UserTasteProfile(emptySet(), emptyList())
+        if (cachedTasteProfile == null || System.currentTimeMillis() - cachedTasteAtMs >= TASTE_CACHE_MS) {
+            // Warm heavy 8-call Taste Graph in background so it never stalls the active tap or triggers 429s
+            appIoScope.launch { try { fetchUserTasteProfileCached(token) } catch (_: Throwable) {} }
+        }
         var miningRes = PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
-        var rawCandidates: List<SpotifyTrackCandidate> = emptyList()
+        val collectedDiscog = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
+        val collectedSearch = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
 
-        coroutineScope {
-            val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
-            val likedDef = async(Dispatchers.IO) { fetchLikedTracksCached(context, token) }
-            val tasteDef = async(Dispatchers.IO) { fetchUserTasteProfileCached(token) }
-            val communityDef = async(Dispatchers.IO) {
-                mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 4, presetFilter = preset)
-            }
-            val artistDiscogDefs = artistQueryNames.map { aName ->
-                async(Dispatchers.IO) { fetchArtistDiscographyTracksByName(token, aName) }
-            }
-            val searchDefs = plan.queries.map { spec ->
-                async(Dispatchers.IO) {
-                    val primary = searchTracks(token, spec.query, spec.offset)
-                    if (primary.size < 3 && spec.offset > 0) {
-                        primary + searchTracks(token, spec.query, 0)
-                    } else {
-                        primary
+        // BeatWall v28.9 — Strict 3.5s discovery deadline so one slow/429 call NEVER stalls playback for 20-30s!
+        withTimeoutOrNull(3_500L) {
+            coroutineScope {
+                val recentDef = async(Dispatchers.IO) { recentIds = fetchRecentlyPlayedIds(token) }
+                val likedDef = async(Dispatchers.IO) { likedTracks = fetchLikedTracksCached(context, token) }
+                val communityDef = async(Dispatchers.IO) {
+                    miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 3, presetFilter = preset)
+                }
+                val artistDiscogDefs = artistQueryNames.map { aName ->
+                    async(Dispatchers.IO) { collectedDiscog.addAll(fetchArtistDiscographyTracksByName(token, aName)) }
+                }
+                val searchDefs = plan.queries.map { spec ->
+                    async(Dispatchers.IO) {
+                        val primary = searchTracks(token, spec.query, spec.offset)
+                        val res = if (primary.size < 3 && spec.offset > 0) {
+                            primary + searchTracks(token, spec.query, 0)
+                        } else {
+                            primary
+                        }
+                        collectedSearch.addAll(res)
                     }
                 }
+                recentDef.await()
+                likedDef.await()
+                communityDef.await()
+                artistDiscogDefs.awaitAll()
+                searchDefs.awaitAll()
             }
-            recentIds = recentDef.await()
-            likedTracks = likedDef.await()
-            tasteProfile = tasteDef.await()
-            miningRes = communityDef.await()
-            val discogFound = artistDiscogDefs.awaitAll().flatten()
-            val searchFound = searchDefs.awaitAll().flatten()
-            rawCandidates = miningRes.tracks + discogFound + searchFound
         }
+        if (launchGeneration.get() != myGen) {
+            return MoodLaunchResult(false, "Switched to newer mood")
+        }
+        val rawCandidates: List<SpotifyTrackCandidate> = miningRes.tracks + collectedDiscog.toList() + collectedSearch.toList()
 
-        // Batch-fetch real Spotify artist genres[] (GET /v1/artists?ids=..., up to 50/call, cached) for genre purity shield
+        // Batch-fetch real Spotify artist genres[] (capped at 1.8s so playback stays snappy)
         val candidateArtistIds = rawCandidates.map { it.primaryArtistId }.distinct().take(100)
-        fetchArtistGenresBatch(token, candidateArtistIds)
+        withTimeoutOrNull(1_800L) { fetchArtistGenresBatch(token, candidateArtistIds) }
 
         val personalAffinityArtists = tasteProfile.affinityArtistNames
         val combinedPersonalLibrary = (likedTracks + tasteProfile.personalTracks).distinctBy { it.id }
@@ -1247,6 +1260,9 @@ object SpotifyMoodEngine {
         val ordered = chosen
 
         // Step 4: Reuse or create single private "BeatWall MoodDial" playlist using 2026 /me/playlists endpoint
+        if (launchGeneration.get() != myGen) {
+            return MoodLaunchResult(false, "Switched to newer mood")
+        }
         val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, plan.dnaSummary)
         if (playlistId.isNullOrBlank()) {
             return MoodLaunchResult(false, "Playlist error ($plErr) — tap Test Connection once")
@@ -1948,11 +1964,16 @@ object SpotifyMoodEngine {
     private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): Pair<String?, String> {
         val savedId = SpotifyPrefsStore.getPlaylistId(context)
         if (savedId.isNotBlank()) {
-            val descBody = JSONObject()
-                .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
-                .toString()
-            val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody)
-            if (code in 200..299) return Pair(savedId, "OK")
+            // BeatWall v28.9 — Update description asynchronously so it never blocks music launch!
+            appIoScope.launch {
+                try {
+                    val descBody = JSONObject()
+                        .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
+                        .toString()
+                    apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody)
+                } catch (_: Throwable) {}
+            }
+            return Pair(savedId, "OK")
         }
 
         // Check existing user playlists for "BeatWall MoodDial"
@@ -2350,7 +2371,9 @@ object SpotifyMoodEngine {
         )
         if (devCode in 200..299) {
             if (offsetIndex == null) {
-                enforceLinearPlaybackModes(token, phoneId)
+                appIoScope.launch {
+                    try { enforceLinearPlaybackModes(token, phoneId) } catch (_: Throwable) {}
+                }
             }
             return true
         }
@@ -2381,14 +2404,14 @@ object SpotifyMoodEngine {
                 } else {
                     spCtrl.transportControls.play()
                 }
-                delay(1000L)
+                delay(500L)
                 if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
                 val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
                 if (offsetIndex == null && (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING)) {
                     return true
                 }
                 spCtrl.transportControls.play()
-                delay(900L)
+                delay(450L)
                 if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
             } catch (_: Throwable) {
             }
@@ -2397,8 +2420,8 @@ object SpotifyMoodEngine {
         // 3. Android 14/15 BAL-Bypass: Bind directly to Spotify's MediaBrowserService to cold-boot its audio engine!
         val wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
         if (wokeViaBrowser) {
-            for (attempt in 0 until 4) {
-                delay(if (attempt == 0) 700L else 800L)
+            for (attempt in 0 until 2) {
+                delay(450L)
                 if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
             }
             val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
@@ -2409,8 +2432,8 @@ object SpotifyMoodEngine {
 
         // 4. Secondary BAL-Bypass: Targeted ACTION_MEDIA_BUTTON (KEYCODE_MEDIA_PLAY) to Spotify's receiver
         if (sendTargetedMediaPlayButton(context, PKG_SPOTIFY)) {
-            for (attempt in 0 until 3) {
-                delay(if (attempt == 0) 1100L else 900L)
+            for (attempt in 0 until 2) {
+                delay(550L)
                 if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
             }
         }
@@ -2420,10 +2443,10 @@ object SpotifyMoodEngine {
         if (!wokeViaSearch) {
             launchSpotifyPlaylist(context, playlistId)
         }
-        delay(1500L)
+        delay(900L)
         var lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)
         if (!lockedIn) {
-            delay(1200L)
+            delay(700L)
             lockedIn = tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)
         }
         val stFinal = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
@@ -2489,7 +2512,7 @@ object SpotifyMoodEngine {
             }
         }
 
-        val ok = withTimeoutOrNull(3500L) { done.await() } ?: false
+        val ok = withTimeoutOrNull(2000L) { done.await() } ?: false
         mainHandler.postDelayed({
             try {
                 browserRef?.disconnect()

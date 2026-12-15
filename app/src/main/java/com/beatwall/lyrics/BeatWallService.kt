@@ -304,6 +304,13 @@ class BeatWallService : WallpaperService() {
         private var isLowBattery = false
         private var lastEnvCacheMs = 0L
         private var lastEnvMoodId: String = ""
+        private var cachedActivePreset: MoodPreset = MoodPreset.AUTO_PILOT
+        private var cachedTrackGenres: Set<String> = emptySet()
+        private var cachedTrackIsLoved: Boolean = false
+        private var cachedTrackMetaKey: String = ""
+        private var lastTrackMetaRefreshMs: Long = 0L
+        private var cachedAudioRouteOffsetMs: Long = 0L
+        private var lastAudioRouteCheckMs: Long = 0L
 
         // Tracks One UI launcher zoom (0f = Home screen, >0.12f = app open/close or drawer blur)
         // so BeatWall yields GPU budget to One UI's compositor during app transitions.
@@ -1142,8 +1149,16 @@ class BeatWallService : WallpaperService() {
                         lyricsAlphaVel = 0f
                     }
                     proceduralAnimator.setTrackSeed(state?.trackKey)
+                    cachedActivePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
+                    cachedTrackGenres = if (state != null) SpotifyMoodEngine.lookupCachedGenres(state.title) else emptySet()
+                    cachedTrackIsLoved = if (state != null && !state.isNotebookLm) {
+                        SpotifyPrefsStore.isTrackLoved(applicationContext, state.title, state.artist)
+                    } else false
+                    cachedTrackMetaKey = state?.trackKey.orEmpty()
+                    lastTrackMetaRefreshMs = SystemClock.elapsedRealtime()
+                    refreshAudioRouteOffset(force = true)
                     currentClassicalMood = if (state != null && !state.isNotebookLm) {
-                        ClassicalMoodDetector.detect(state.title, state.artist, SpotifyMoodEngine.lookupCachedGenres(state.title))
+                        ClassicalMoodDetector.detect(state.title, state.artist, cachedTrackGenres)
                     } else {
                         ClassicalMood(InstrumentalStyle.GENERAL)
                     }
@@ -1193,12 +1208,30 @@ class BeatWallService : WallpaperService() {
             }
         }
 
-        private fun audioRouteSyncCompensationMs(): Long {
-            return when (com.beatwall.lyrics.spotify.SpotifyPrefsStore.getRecentAudioRouteContext(applicationContext)) {
-                "BUDS" -> -190L
-                "CAR" -> -260L
-                else -> 0L
+        private fun refreshAudioRouteOffset(force: Boolean = false) {
+            val now = SystemClock.elapsedRealtime()
+            if (!force && now - lastAudioRouteCheckMs < 3_000L) return
+            lastAudioRouteCheckMs = now
+            val recentRoute = SpotifyPrefsStore.getRecentAudioRouteContext(applicationContext)
+            if (recentRoute == "CAR") {
+                cachedAudioRouteOffsetMs = -260L
+                return
             }
+            val isBtConnected = try {
+                val am = applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any { d ->
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+                } == true
+            } catch (_: Throwable) {
+                recentRoute == "BUDS"
+            }
+            cachedAudioRouteOffsetMs = if (isBtConnected) -190L else 0L
+        }
+
+        private fun audioRouteSyncCompensationMs(): Long {
+            refreshAudioRouteOffset(force = false)
+            return cachedAudioRouteOffsetMs
         }
 
         private fun effectiveLyricPosMs(st: ActiveTrackState): Long {
@@ -1960,16 +1993,17 @@ class BeatWallService : WallpaperService() {
                 // - Gestures, swipes, Lock<->Home, App<->Home, Music & Lyrics: instant native 120 Hz!
                 // Pillar 3: Never toggle surface.setFrameRate(120f <-> 0f); let Samsung One UI & LTPO stay in full control!
                 val isNightCalm = (cachedHourOfDay >= 23 || cachedHourOfDay < 5)
+                val snapState = activeState
                 val idleGapMs = when {
-                    activeState?.isPlaying == true -> when {
+                    snapState?.isPlaying == true -> when {
                         deviceSense.isHot -> 33L                                  // 30 fps thermal protection
                         cachedThermalThrottled || deviceSense.isWarm -> 22L       // 45 fps thermal governor
                         isNightCalm && lyricsAlpha < 0.05f -> 22L                 // 45 fps serene late-night ambient
                         else -> 16L                                               // Smooth 60 fps steady music (120 Hz on active lyric glide)
                     }
-                    activeState != null && !activeState!!.isPlaying -> 33L        // 30 fps calm paused state
+                    snapState != null && !snapState.isPlaying -> 33L              // 30 fps calm paused state
                     deviceSense.isWarm || cachedThermalThrottled -> 50L
-                    activeState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
+                    snapState == null && auraConfig.mode == WallpaperMode.BIOMES -> 50L
                     else -> 41L
                 }
                 val isMusicPlaying = (activeState?.isPlaying == true)
@@ -2126,9 +2160,17 @@ class BeatWallService : WallpaperService() {
             if (state == null) {
                 val sky = getSkySnapshot(isLock)
                 val nowMs = SystemClock.elapsedRealtime()
-                val curMoodId = SpotifyPrefsStore.getActiveMoodId(applicationContext)
-                if (nowMs - lastEnvCacheMs >= 15_000L || lastEnvCacheMs == 0L || curMoodId != lastEnvMoodId) {
-                    lastEnvMoodId = curMoodId
+                val moodCheckDue = (nowMs - lastTrackMetaRefreshMs >= 1_500L)
+                if (moodCheckDue) {
+                    lastTrackMetaRefreshMs = nowMs
+                    val curMoodId = SpotifyPrefsStore.getActiveMoodId(applicationContext)
+                    if (curMoodId != lastEnvMoodId) {
+                        lastEnvMoodId = curMoodId
+                        cachedActivePreset = MoodPreset.fromId(curMoodId)
+                        lastEnvCacheMs = 0L
+                    }
+                }
+                if (nowMs - lastEnvCacheMs >= 15_000L || lastEnvCacheMs == 0L) {
                     lastEnvCacheMs = nowMs
                     cachedDay = currentDayOfMonth()
                     val prevDoy = LocationStore.getPreviewDayOfYear(applicationContext)
@@ -2138,8 +2180,7 @@ class BeatWallService : WallpaperService() {
                         val cal = Calendar.getInstance()
                         val baseDay = landscapeEngine.shuffledLiveBiomeDay(cal.get(Calendar.YEAR), cal.get(Calendar.DAY_OF_YEAR))
                         if (auraConfig.genreMatchedWorld) {
-                            val activePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
-                            val prefBiome = MoodDialMatrix.preferredBiomeForMood(activePreset)
+                            val prefBiome = MoodDialMatrix.preferredBiomeForMood(cachedActivePreset)
                             if (prefBiome != null) prefBiome.ordinal + 1 else baseDay
                         } else baseDay
                     }
@@ -2152,7 +2193,7 @@ class BeatWallService : WallpaperService() {
                     val liveBeatMid = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.mid * beatReactor.liveMix) else 0f
                     val liveBeatBass = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.bass * beatReactor.liveMix) else 0f
                     val liveBeatHit = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.beatHit * beatReactor.liveMix) else 0f
-                    val idlePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
+                    val idlePreset = cachedActivePreset
                     val idleMoodTint = when (idlePreset) {
                         MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV -> 0xFFF59E0B.toInt()
                         MoodPreset.SOOTHING -> 0xFF38BDF8.toInt()
@@ -2297,11 +2338,19 @@ class BeatWallService : WallpaperService() {
                 return
             }
 
-            val activePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
-            val artistGenres = SpotifyMoodEngine.lookupCachedGenres(state.title)
+            val metaNowMs = SystemClock.elapsedRealtime()
+            if (state === activeState && (cachedTrackMetaKey != state.trackKey || metaNowMs - lastTrackMetaRefreshMs >= 2_500L)) {
+                cachedTrackMetaKey = state.trackKey
+                lastTrackMetaRefreshMs = metaNowMs
+                cachedActivePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
+                cachedTrackGenres = SpotifyMoodEngine.lookupCachedGenres(state.title)
+                cachedTrackIsLoved = SpotifyPrefsStore.isTrackLoved(applicationContext, state.title, state.artist)
+            }
+            val activePreset = cachedActivePreset
+            val artistGenres = if (state === activeState) cachedTrackGenres else emptySet()
             val genreMood = if (state === activeState) currentClassicalMood else ClassicalMoodDetector.detect(state.title, state.artist, artistGenres)
             val baseAccent = harmonizeGenreAccent(state, genreMood, accent)
-            val isLovedTrack = SpotifyPrefsStore.isTrackLoved(applicationContext, state.title, state.artist)
+            val isLovedTrack = if (state === activeState) cachedTrackIsLoved else false
             val displayAccent = if (isLovedTrack) ColorUtils.blendARGB(baseAccent, 0xFFFDA4AF.toInt(), 0.22f) else baseAccent
 
             // Living Liquid-Light Mesh Atmosphere + Velvet Cinema Vignette + Weightless Light Motes
