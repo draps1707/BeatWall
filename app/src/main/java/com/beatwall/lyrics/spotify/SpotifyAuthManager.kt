@@ -159,7 +159,27 @@ object SpotifyAuthManager {
             ?: return@withContext Result.failure(IllegalStateException("Not connected yet"))
         val name = fetchAndSaveProfile(context, token)
             ?: return@withContext Result.failure(IllegalStateException("Spotify rejected token (check Premium & Dashboard Redirect URI)"))
-        Result.success(name)
+        val topOk = checkEndpointOk(token, "https://api.spotify.com/v1/me/top/artists?limit=1")
+        val followOk = checkEndpointOk(token, "https://api.spotify.com/v1/me/following?type=artist&limit=1")
+        val topMark = if (topOk) "✓" else "✗"
+        val followMark = if (followOk) "✓" else "✗"
+        Result.success("$name · Top $topMark · Following $followMark")
+    }
+
+    private fun checkEndpointOk(accessToken: String, urlStr: String): Boolean {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("Authorization", "Bearer $accessToken")
+        }
+        return try {
+            conn.responseCode == 200
+        } catch (_: Throwable) {
+            false
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun fetchAndSaveProfile(context: Context, accessToken: String): String? {

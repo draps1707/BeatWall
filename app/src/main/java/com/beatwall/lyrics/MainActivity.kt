@@ -791,6 +791,25 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             }
         }
 
+        btnSpotifyConnect.setOnLongClickListener {
+            val enteredId = edtSpotifyClientId.text.toString().trim()
+            if (enteredId.isBlank()) {
+                Toast.makeText(this, "Paste your Spotify Client ID first", Toast.LENGTH_SHORT).show()
+                return@setOnLongClickListener true
+            }
+            SpotifyPrefsStore.setClientId(this, enteredId)
+            SpotifyPrefsStore.clearAuth(this)
+            SpotifyPrefsStore.invalidateLikedTracksCache(this)
+            SpotifyMoodEngine.invalidateTasteAndPreWarmCache()
+            val uri = SpotifyAuthManager.buildAuthorizeUri(this)
+            if (uri != null) {
+                txtSpotifyStatus.text = "Reconnecting Spotify..."
+                Toast.makeText(this, "Opening Spotify sign-in to refresh permissions...", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+            }
+            true
+        }
+
         btnSpotifyAutoPilot.setOnClickListener {
             SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(applicationContext)
             txtSpotifyStatus.text = "Rolling 9-Axis Circadian Auto-Pilot..."

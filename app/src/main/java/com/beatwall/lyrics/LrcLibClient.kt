@@ -653,7 +653,7 @@ class LrcLibClient(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/28.3.0 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/28.3.1 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode
