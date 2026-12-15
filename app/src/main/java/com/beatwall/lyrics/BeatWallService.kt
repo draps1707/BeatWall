@@ -1690,8 +1690,8 @@ class BeatWallService : WallpaperService() {
             if (lastReactorWanted) {
                 lastReactorWanted = false
                 beatReactor.setActive(false)
-                AmbientSoundscapeEngine.stop()
             }
+            AmbientSoundscapeEngine.stop()
             frameScheduled = false
             lowRateCallbackPending = false
             choreographer.removeFrameCallback(this)
@@ -1937,10 +1937,7 @@ class BeatWallService : WallpaperService() {
                 val minFrameGapNanos = idleGapMs * 1_000_000L
                 val shouldDrawNow = when {
                     highRate -> true
-                    isLyricActiveVsync -> {
-                        lyricVsyncParity = !lyricVsyncParity
-                        lyricVsyncParity
-                    }
+                    isLyricActiveVsync -> (frameTimeNanos - lastDrawNanos) >= 14_500_000L
                     else -> (frameTimeNanos - lastDrawNanos) >= (minFrameGapNanos - 2_000_000L)
                 }
                 if (shouldDrawNow) {

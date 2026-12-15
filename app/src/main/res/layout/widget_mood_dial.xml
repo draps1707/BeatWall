@@ -2,14 +2,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/transparent"
+    android:background="@drawable/widget_obsidian_container_bg"
     android:orientation="vertical"
-    android:padding="4dp">
+    android:padding="10dp">
 
-    <!-- Top Pure Player Selector + Quick Search (🔍), Love (♡), Radio (∞), Sleep Fade (☾) -->
+    <!-- Top Command Bar: Player Switcher + Clean Circular Quick Actions -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="28dp"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
@@ -21,12 +22,8 @@
             android:background="@drawable/widget_toggle_spotify_active_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="● Spotify"
-            android:textColor="#86EFAC"
+            android:textColor="#BBF7D0"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -34,36 +31,27 @@
             android:id="@+id/btnWidgetToggleYtMusic"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="YT Music"
-            android:textColor="#D1D1D6"
+            android:textColor="#A1A1AA"
             android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetSearch"
-            android:layout_width="30dp"
+            android:layout_width="28dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="4dp"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="🔍"
-            android:textColor="#E5E5EA"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
+            android:textColor="#F4F4F5"
+            android:textSize="10.5sp" />
 
         <TextView
             android:id="@+id/btnWidgetLove"
@@ -73,12 +61,8 @@
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="♡"
-            android:textColor="#E5E5EA"
+            android:textColor="#F4F4F5"
             android:textSize="12.5sp"
             android:textStyle="bold" />
 
@@ -90,37 +74,29 @@
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="∞"
-            android:textColor="#E5E5EA"
+            android:textColor="#F4F4F5"
             android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetSleep"
-            android:layout_width="32dp"
+            android:layout_width="30dp"
             android:layout_height="match_parent"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B0000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="☾"
-            android:textColor="#E5E5EA"
+            android:textColor="#F4F4F5"
             android:textSize="10.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Playable Hero Row: Auto-Pilot + Compact Play/Pause + Next -->
+    <!-- Hero Auto-Pilot & Live Transport Strip -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="6dp"
         android:layout_weight="1.15"
         android:orientation="horizontal">
 
@@ -133,8 +109,8 @@
             android:background="@drawable/widget_hero_spotify_bg"
             android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingStart="11dp"
-            android:paddingEnd="9dp">
+            android:paddingStart="12dp"
+            android:paddingEnd="10dp">
 
             <TextView
                 android:id="@+id/txtWidgetAutoTitle"
@@ -142,12 +118,8 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:shadowColor="#B8000000"
-                android:shadowDx="0"
-                android:shadowDy="1"
-                android:shadowRadius="2"
                 android:text="✦ Auto-Pilot"
-                android:textColor="#86EFAC"
+                android:textColor="#BBF7D0"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -158,93 +130,75 @@
                 android:layout_marginTop="1dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:shadowColor="#B8000000"
-                android:shadowDx="0"
-                android:shadowDy="1"
-                android:shadowRadius="2"
-                android:text="DJ Engine · Jewels + Fresh + Gems"
-                android:textColor="#F2F2F7"
-                android:textSize="10sp" />
+                android:text="DJ Engine · Tap to roll"
+                android:textColor="#D4D4D8"
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/btnWidgetPlayPause"
-            android:layout_width="42dp"
+            android:layout_width="40dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:background="@drawable/widget_glass_pill_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="▶"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetNext"
-            android:layout_width="42dp"
+            android:layout_width="40dp"
             android:layout_height="match_parent"
             android:background="@drawable/widget_glass_pill_bg"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
             android:text="⏭"
             android:textColor="#FFFFFF"
-            android:textSize="13.5sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 1: Energetic · DJ & EDM · Unplugged -->
+    <!-- Row 1: Power Mix · DJ & Bass · Unplugged -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="5dp"
-        android:layout_weight="1"
+        android:layout_weight="0.92"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btnWidgetEnergetic"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="Energetic"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="Power Mix"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetDjEdm"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="DJ &amp; EDM"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="DJ &amp; Bass"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -256,60 +210,51 @@
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
+            android:paddingHorizontal="4dp"
             android:text="Unplugged"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 2: Hindi · Odia · Sambalpuri -->
+    <!-- Row 2: Hindi Soul · Odia Albums · Sambalpuri -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
-        android:layout_weight="1"
+        android:layout_marginTop="4dp"
+        android:layout_weight="0.92"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btnWidgetHindi"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="Hindi"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="Hindi Soul"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetOdia"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="Odia"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="Odia Albums"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -321,60 +266,51 @@
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
+            android:paddingHorizontal="4dp"
             android:text="Sambalpuri"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 3: South & Folk · English · 2000s Gold -->
+    <!-- Row 3: South Cinema · English Pop · 2000s Gold -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
-        android:layout_weight="1"
+        android:layout_marginTop="4dp"
+        android:layout_weight="0.92"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btnWidgetSouthFolk"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="South &amp; Folk"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="South Cinema"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetEnglish"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="English"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="English Pop"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -386,60 +322,51 @@
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
+            android:paddingHorizontal="4dp"
             android:text="2000s Gold"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 4: Sacred · Classical · Soothing -->
+    <!-- Row 4: Temple Bhakti · Classical · Night Calm -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
-        android:layout_weight="1"
+        android:layout_marginTop="4dp"
+        android:layout_weight="0.92"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/btnWidgetSacred"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="Sacred"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="Temple Bhakti"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnWidgetClassical"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
+            android:paddingHorizontal="4dp"
             android:text="Classical"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -451,13 +378,50 @@
             android:ellipsize="end"
             android:gravity="center"
             android:maxLines="1"
-            android:shadowColor="#B8000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="Soothing"
-            android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:paddingHorizontal="4dp"
+            android:text="Night Calm"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Row 5: Shakti Tandav · Long Drive -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="0.92"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btnWidgetShaktiTandav"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_glass_pill_bg"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="4dp"
+            android:text="Shakti Tandav"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnWidgetMonsoonDrive"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_glass_pill_bg"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingHorizontal="4dp"
+            android:text="Long Drive"
+            android:textColor="#F4F4F5"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 

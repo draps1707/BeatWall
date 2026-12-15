@@ -938,10 +938,14 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 }
                 val effectiveListenMs = maxOf(lastObservedPlayPosMs, realElapsedMs)
                 if (prevArtist.isNotBlank() && lastObservedPlayDurMs >= 45_000L &&
-                    effectiveListenMs in 2_500L..15_000L &&
                     prevKey != fullListenRecordedTrackKey
                 ) {
-                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
+                    if (effectiveListenMs in 2_500L..15_000L) {
+                        com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
+                    } else if (effectiveListenMs >= (lastObservedPlayDurMs * 80L) / 100L) {
+                        fullListenRecordedTrackKey = prevKey
+                        com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, prevArtist)
+                    }
                 }
                 lastObservedTrackStartElapsedMs = nowElapsed
                 // BeatWall v26.5: Endless Highway Auto-Refill check on Spotify track change

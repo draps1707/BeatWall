@@ -41,6 +41,9 @@ object SpotifyPrefsStore {
     private const val KEY_SLEEP_END_MS = "sleep_fade_end_ms_v1"
     private const val KEY_AUDIO_ROUTE = "audio_route_ctx_v1"
     private const val KEY_AUDIO_ROUTE_TS = "audio_route_ts_v1"
+    private const val KEY_LIKED_CACHE_JSON = "liked_tracks_cache_v1"
+    private const val KEY_LIKED_CACHE_TS = "liked_tracks_cache_ts_v1"
+    private const val LIKED_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
     private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
     private const val ROUTE_TTL_MS = 3L * 60L * 60L * 1000L
     private const val MAX_LOVED_TRACKS = 500
@@ -387,6 +390,23 @@ object SpotifyPrefsStore {
         val ts = p.getLong(KEY_AUDIO_ROUTE_TS, 0L)
         if (System.currentTimeMillis() - ts > ROUTE_TTL_MS) return ""
         return p.getString(KEY_AUDIO_ROUTE, "").orEmpty()
+    }
+
+    /** Refreshes route context when triggered from phone widget or app so parked cars never stick in CAR mode. */
+    fun refreshPhoneOrBudsRouteContext(context: Context) {
+        val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val hasHeadset = try {
+            am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any { d ->
+                d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    d.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+            } == true
+        } catch (_: Throwable) {
+            false
+        }
+        setAudioRouteContext(context, if (hasHeadset) "BUDS" else "PHONE")
     }
 
     fun getRecentYtSeeds(context: Context): List<String> {
@@ -737,6 +757,24 @@ object SpotifyPrefsStore {
 
     fun getSleepDefaultMinutes(context: Context): Int =
         prefs(context).getInt(KEY_SLEEP_DEFAULT_MIN, 30).coerceIn(15, 60)
+
+    fun getCachedLikedTracksJson(context: Context): String? {
+        val p = prefs(context)
+        val ts = p.getLong(KEY_LIKED_CACHE_TS, 0L)
+        if (ts <= 0L || System.currentTimeMillis() - ts > LIKED_CACHE_TTL_MS) return null
+        return p.getString(KEY_LIKED_CACHE_JSON, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveCachedLikedTracksJson(context: Context, json: String) {
+        prefs(context).edit()
+            .putString(KEY_LIKED_CACHE_JSON, json)
+            .putLong(KEY_LIKED_CACHE_TS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun invalidateLikedTracksCache(context: Context) {
+        prefs(context).edit().putLong(KEY_LIKED_CACHE_TS, 0L).apply()
+    }
 
     fun setSleepDefaultMinutes(context: Context, mins: Int) {
         prefs(context).edit().putInt(KEY_SLEEP_DEFAULT_MIN, mins.coerceIn(15, 60)).apply()

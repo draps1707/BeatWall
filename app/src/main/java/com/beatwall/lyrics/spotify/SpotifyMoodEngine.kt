@@ -164,6 +164,7 @@ object SpotifyMoodEngine {
                     val payload = JSONObject().put("ids", JSONArray().put(trackId)).toString()
                     val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/tracks", payload)
                     if (code in 200..299) {
+                        SpotifyPrefsStore.invalidateLikedTracksCache(context)
                         return@withContext MoodLaunchResult(true, "♥ Saved \"$shortTitle\" to Spotify Liked Songs")
                     }
                     if (code == 403) {
@@ -614,17 +615,34 @@ object SpotifyMoodEngine {
             )
         }
         val token = SpotifyAuthManager.getValidAccessToken(context)
-            ?: return MoodLaunchResult(
-                false,
-                if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
-                    "Weak mobile signal — tap again to roll"
-                } else {
-                    "Spotify session expired — reconnect once in BeatWall Settings"
+        if (token == null) {
+            if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
+                val cached = SpotifyPrefsStore.getCachedMoodQueue(context, preset.id)
+                val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
+                val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                    ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+                if (!fallbackUri.isNullOrBlank()) {
+                    if (cached.isNotEmpty()) {
+                        publishActiveQueue(
+                            context,
+                            "Cached · ${preset.shortLabel}",
+                            cached.map { QueueTrackItem(it.first, it.second, it.third) }
+                        )
+                    }
+                    val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
+                        sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                    if (woke) {
+                        return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
+                    }
                 }
-            )
+                return MoodLaunchResult(false, "Weak mobile signal — tap again to roll")
+            }
+            return MoodLaunchResult(false, "Spotify session expired — reconnect once in BeatWall Settings")
+        }
 
         val plan = MoodDialMatrix.buildRollPlan(context, preset)
-        val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT) {
+        val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
             TARGET_TRACKS_SLEEP
         } else {
             TARGET_TRACKS_NORMAL
@@ -634,10 +652,10 @@ object SpotifyMoodEngine {
         val mutedArtists = SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context)
         val lovedArtists: Map<String, Int> = SpotifyPrefsStore.getLovedArtistWeights(context)
 
-        // Step 1: Fetch exclusion lists + 6 parallel 9-Axis Search queries simultaneously
+        // Step 1: Fetch exclusion lists + cached 250-track Liked Library + 6 parallel 9-Axis Search queries
         val (recentIds, likedTracks, rawCandidates) = coroutineScope {
             val recentDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
-            val likedDef = async(Dispatchers.IO) { fetchLikedTracks(token) }
+            val likedDef = async(Dispatchers.IO) { fetchLikedTracksCached(context, token) }
             val searchDefs = plan.queries.map { spec ->
                 async(Dispatchers.IO) {
                     val primary = searchTracks(token, spec.query, spec.offset)
@@ -667,8 +685,8 @@ object SpotifyMoodEngine {
         val usedTrackIds = HashSet<String>()
         val artistUseCounts = HashMap<String, Int>()
         val maxPerArtist = when (preset) {
-            MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.CLASSICAL -> 3
-            MoodPreset.SOUTH_FOLK -> 2
+            MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.CLASSICAL -> 3
+            MoodPreset.SOUTH_FOLK, MoodPreset.MONSOON_DRIVE -> 2
             else -> 1
         }
 
@@ -799,9 +817,7 @@ object SpotifyMoodEngine {
                     val (repOk, _) = replacePlaylistItems(token, savedPlId, rotated.map { it.uri })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", rotated)
                     val ctxUri = "spotify:playlist:$savedPlId"
-                    if (!tryStartPlaybackWithDeviceDiscovery(token, ctxUri)) {
-                        findActiveControllerForPackage(context, PKG_SPOTIFY)?.transportControls?.playFromUri(Uri.parse(ctxUri), null)
-                    }
+                    wakeAndPlaySpotifyContext(context, token, ctxUri, savedPlId)
                     val note = if (repOk) "Cached Mix" else "Offline Resume"
                     return MoodLaunchResult(true, "$note · ${preset.shortLabel}", plan.dnaSummary, rotated.size)
                 }
@@ -874,9 +890,75 @@ object SpotifyMoodEngine {
         return out
     }
 
-    private fun fetchLikedTracks(token: String): List<SpotifyTrackCandidate> {
+    private suspend fun fetchLikedTracksCached(context: Context, token: String): List<SpotifyTrackCandidate> {
+        val cachedJson = SpotifyPrefsStore.getCachedLikedTracksJson(context)
+        if (!cachedJson.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(cachedJson)
+                val restored = ArrayList<SpotifyTrackCandidate>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    val uri = o.optString("uri", "")
+                    if (id.isBlank() || uri.isBlank()) continue
+                    restored.add(
+                        SpotifyTrackCandidate(
+                            id = id,
+                            uri = uri,
+                            name = o.optString("n", ""),
+                            primaryArtistId = o.optString("aid", ""),
+                            primaryArtistName = o.optString("an", ""),
+                            albumName = o.optString("al", ""),
+                            popularity = o.optInt("p", 50),
+                            durationMs = o.optLong("d", 0L)
+                        )
+                    )
+                }
+                if (restored.isNotEmpty()) return restored
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Deep-fetch up to 250 Liked Songs (5 pages x 50) in parallel once every 12 hours
+        val offsets = listOf(0, 50, 100, 150, 200)
+        val pages = coroutineScope {
+            offsets.map { off ->
+                async(Dispatchers.IO) { fetchLikedTracksPage(token, off) }
+            }.awaitAll()
+        }
+        val seen = HashSet<String>()
+        val out = ArrayList<SpotifyTrackCandidate>(250)
+        for (page in pages) {
+            for (t in page) {
+                if (seen.add(t.id)) out.add(t)
+            }
+        }
+        if (out.isNotEmpty()) {
+            try {
+                val arr = JSONArray()
+                for (t in out) {
+                    arr.put(
+                        JSONObject()
+                            .put("id", t.id)
+                            .put("uri", t.uri)
+                            .put("n", t.name)
+                            .put("aid", t.primaryArtistId)
+                            .put("an", t.primaryArtistName)
+                            .put("al", t.albumName)
+                            .put("p", t.popularity)
+                            .put("d", t.durationMs)
+                    )
+                }
+                SpotifyPrefsStore.saveCachedLikedTracksJson(context, arr.toString())
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    private fun fetchLikedTracksPage(token: String, offset: Int): List<SpotifyTrackCandidate> {
         val out = ArrayList<SpotifyTrackCandidate>()
-        val body = apiGet(token, "https://api.spotify.com/v1/me/tracks?limit=50") ?: return out
+        val body = apiGet(token, "https://api.spotify.com/v1/me/tracks?limit=50&offset=$offset") ?: return out
         try {
             val items = JSONObject(body).optJSONArray("items") ?: return out
             for (i in 0 until items.length()) {
@@ -1037,7 +1119,7 @@ object SpotifyMoodEngine {
                 val servedVault = SpotifyPrefsStore.getServedTrackIds(appCtx)
                 val mutedArtists = SpotifyPrefsStore.getMutedArtists(appCtx)
                 val cooldownArtists = SpotifyPrefsStore.getCooledDownArtists(appCtx)
-                val maxPerArtist = if (preset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.SACRED)) 3 else 2
+                val maxPerArtist = if (preset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV)) 3 else 2
 
                 val seeds = plan.queries.shuffled().take(4)
                 val raw: List<SpotifyTrackCandidate> = coroutineScope {
@@ -1148,7 +1230,13 @@ object SpotifyMoodEngine {
             "https://api.spotify.com/v1/me/player/play?device_id=$encId",
             json.toString()
         )
-        return devCode in 200..299
+        if (devCode in 200..299) {
+            if (offsetIndex == null) {
+                enforceLinearPlaybackModes(token, phoneId)
+            }
+            return true
+        }
+        return false
     }
 
     /**
@@ -1318,6 +1406,24 @@ object SpotifyMoodEngine {
             true
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    /** Ensures Spotify plays our DJ-sequenced BeatWall MoodDial linearly (no accidental Shuffle or Repeat-One). */
+    private fun enforceLinearPlaybackModes(token: String, deviceId: String?) {
+        val devParam = if (!deviceId.isNullOrBlank()) {
+            val enc = try { URLEncoder.encode(deviceId, "UTF-8") } catch (_: Exception) { deviceId }
+            "&device_id=$enc"
+        } else {
+            ""
+        }
+        try {
+            apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/shuffle?state=false$devParam", "")
+        } catch (_: Throwable) {
+        }
+        try {
+            apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/repeat?state=off$devParam", "")
+        } catch (_: Throwable) {
         }
     }
 

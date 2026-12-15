@@ -20,6 +20,7 @@ import com.beatwall.lyrics.spotify.SpotifyPrefsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -670,6 +671,21 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             "Wallpaper API Keys (Saved) ▾",
             "Wallpaper API Keys (Saved) ▴"
         )
+        val headerSpotifySetup = findViewById<TextView>(R.id.headerSpotifySetupAccordion)
+        val bodySpotifySetup = findViewById<View>(R.id.bodySpotifySetupAccordion)
+        val spotifyConnectedInitially = SpotifyPrefsStore.isConnected(this)
+        bodySpotifySetup.visibility = if (spotifyConnectedInitially) View.GONE else View.VISIBLE
+        headerSpotifySetup.text = if (spotifyConnectedInitially) {
+            "Spotify Account & Setup ▸"
+        } else {
+            "Spotify Account & Setup ▾"
+        }
+        headerSpotifySetup.setOnClickListener {
+            val open = bodySpotifySetup.visibility != View.VISIBLE
+            bodySpotifySetup.visibility = if (open) View.VISIBLE else View.GONE
+            headerSpotifySetup.text = if (open) "Spotify Account & Setup ▾" else "Spotify Account & Setup ▸"
+        }
+
         wireAccordion(
             R.id.headerLyricsOffsetAccordion,
             R.id.bodyLyricsOffsetAccordion,
@@ -776,6 +792,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         }
 
         btnSpotifyAutoPilot.setOnClickListener {
+            SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(applicationContext)
             txtSpotifyStatus.text = "Rolling 9-Axis Circadian Auto-Pilot..."
             moodUiScope.launch {
                 val res = SpotifyMoodEngine.triggerMood(applicationContext, MoodPreset.AUTO_PILOT)
@@ -835,8 +852,10 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             MoodPreset.ENGLISH,
             MoodPreset.GOLD_2000S,
             MoodPreset.SACRED,
+            MoodPreset.SHAKTI_TANDAV,
             MoodPreset.CLASSICAL,
-            MoodPreset.SOOTHING
+            MoodPreset.SOOTHING,
+            MoodPreset.MONSOON_DRIVE
         )
         val currentId = if (isCar) SpotifyPrefsStore.getCarDefaultMoodId(this) else SpotifyPrefsStore.getBudsDefaultMoodId(this)
         val labels = presets.map { it.shortLabel }.toTypedArray()
@@ -1137,6 +1156,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     }
 
     override fun onDestroy() {
+        moodUiScope.cancel()
         if (!isChangingConfigurations) {
             LocationStore.setPreviewMinute(this, -1)
         }

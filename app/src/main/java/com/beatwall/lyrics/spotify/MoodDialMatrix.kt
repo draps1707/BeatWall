@@ -13,19 +13,21 @@ import java.util.Calendar
 import java.util.Locale
 
 enum class MoodPreset(val id: String, val label: String, val shortLabel: String) {
-    AUTO_PILOT("auto_pilot", "Auto-Pilot (Now)", "Auto-Pilot"),
-    ENERGETIC("energetic", "Energetic", "Energetic"),
-    DJ_EDM("dj_edm", "DJ & EDM", "DJ & EDM"),
-    UNPLUGGED("unplugged", "Unplugged", "Unplugged"),
-    HINDI("hindi", "Hindi", "Hindi"),
-    ODIA("odia", "Odia", "Odia"),
+    AUTO_PILOT("auto_pilot", "Auto-Pilot 2.0", "Auto-Pilot"),
+    ENERGETIC("energetic", "Adrenaline Power Mix", "Power Mix"),
+    DJ_EDM("dj_edm", "DJ & Bass", "DJ & Bass"),
+    UNPLUGGED("unplugged", "Unplugged & Acoustic", "Unplugged"),
+    HINDI("hindi", "Hindi Soul & Hits", "Hindi Soul"),
+    ODIA("odia", "Odia Albums & Classics", "Odia Albums"),
     SAMBALPURI("sambalpuri", "Sambalpuri", "Sambalpuri"),
-    SOUTH_FOLK("south_folk", "South & Folk", "South & Folk"),
-    ENGLISH("english", "English", "English"),
-    GOLD_2000S("gold_2000s", "2000s Gold", "2000s Gold"),
-    SACRED("sacred", "Sacred", "Sacred"),
-    CLASSICAL("classical", "Classical", "Classical"),
-    SOOTHING("soothing", "Soothing", "Soothing");
+    SOUTH_FOLK("south_folk", "South Cinema", "South Cinema"),
+    ENGLISH("english", "English Pop & Rock", "English Pop"),
+    GOLD_2000S("gold_2000s", "2000s–2010s Gold", "2000s Gold"),
+    SACRED("sacred", "Prabhati & Temple Bhakti", "Temple Bhakti"),
+    SHAKTI_TANDAV("shakti_tandav", "Shakti & Tandav", "Shakti Tandav"),
+    CLASSICAL("classical", "Raga & Classical", "Classical"),
+    SOOTHING("soothing", "Night Calm & Sleep", "Night Calm"),
+    MONSOON_DRIVE("monsoon_drive", "Monsoon & Long Drive", "Long Drive");
 
     companion object {
         fun fromId(id: String?): MoodPreset {
@@ -82,6 +84,7 @@ data class MoodRollPlan(
 object MoodDialMatrix {
 
     private val rng = SecureRandom()
+    @Volatile private var autoPilotBlendCursor = 0
 
     private val DECADES_ALL = listOf(
         "1970-1982", "1983-1993", "1994-2002", "2003-2010",
@@ -89,16 +92,37 @@ object MoodDialMatrix {
     )
     private val DECADES_MODERN = listOf("2012-2017", "2018-2021", "2022-2026")
 
+    // BeatWall v27.4 — Serene, Traditional Prabhati & Temple Bhakti (ZERO rock/rap/tandav crossover!)
     private val SEEDS_SACRED = listOf(
-        // Modern soulful & cinematic voices (exact artist/stotram phrasing — zero off-genre matches)
-        "artist:\"Agam Aggarwal\"", "artist:\"Nikhar Juneja\"", "Narci Shiv",
-        "Shankar Mahadevan stotram", "Kailash Kher Shiv", "Braj Mohan Odia bhajan",
-        "artist:\"Hansraj Raghuwanshi\"", "Uma Mohan Sanskrit", "Sounds of Isha Sanskrit",
-        "Shiv Tandav Stotram", "Ganesh Atharvashirsha", "Odia Jagannath bhajan",
-        "Odia bhakti geeta", "Annamayya Keerthanalu", "Telugu devotional keerthanalu",
-        "Vishnu Sahasranamam", "Mahishasura Mardini Stotram", "Hanuman Chalisa",
         "artist:\"Bhikari Bal\"", "artist:\"Arabinda Muduli\"", "artist:\"Namita Agrawal\"",
-        "S P Balasubrahmanyam devotional", "M S Subbulakshmi stotram", "Krishna bhajan"
+        "Braj Mohan Odia bhajan", "Odia Jagannath bhajan", "Odia bhakti geeta",
+        "artist:\"M. S. Subbulakshmi\"", "Uma Mohan Sanskrit", "Vishnu Sahasranamam",
+        "artist:\"Anuradha Paudwal\" bhajan", "artist:\"Hariharan\" bhajan",
+        "artist:\"Suresh Wadkar\" bhajan", "artist:\"Maithili Thakur\" bhajan",
+        "S P Balasubrahmanyam devotional", "Annamayya Keerthanalu",
+        "Ganesh Atharvashirsha", "Krishna bhajan", "Morning Prabhati bhajan"
+    )
+
+    // BeatWall v27.4 — Fierce, Cinematic & Goosebump Power Bhakti (ZERO slow traditional bhajan crossover!)
+    private val SEEDS_SHAKTI_TANDAV = listOf(
+        "Manoj Soni Rudra Bhasma", "Rudra Bhasma", "artist:\"Agam Aggarwal\"",
+        "Samarpit The Band", "Aigiri Nandini", "Rudrashtakam",
+        "Shiv Tandav Stotram", "Kaal Bhairav Ashtakam", "Mahishasura Mardini Stotram",
+        "artist:\"Hansraj Raghuwanshi\"", "Narci Shiv", "artist:\"Nikhar Juneja\"",
+        "Kailash Kher Shiv", "Shankar Mahadevan Shiv Tandav",
+        "Sounds of Isha", "Aarambh Hai Prachand", "Namo Namo Shankara",
+        "Deva Shree Ganesha", "Hanuman Chalisa rock"
+    )
+
+    // BeatWall v27.4 — Monsoon & Long Highway Drive Gems across Hindi, Odia & English
+    private val SEEDS_MONSOON_DRIVE = listOf(
+        "Barso Re A R Rahman", "Kabira Pritam", "Ilahi Yeh Jawaani",
+        "Safarnama Tamasha", "Sawan Aaya Hai", "Tip Tip Barsa Paani",
+        "Rim Jhim Gire Sawan", "Chaiyya Chaiyya", "Yun Hi Chala Chal",
+        "Dil Chahta Hai", "Hairat Anjaana Anjaani", "Khwabon Ke Parindey",
+        "Raag Megh Malhar", "Odia barsha song", "Odia romantic evergreen",
+        "Humane Sagar romantic", "Coldplay Paradise", "OneRepublic Counting Stars",
+        "Ed Sheeran Photograph", "A R Rahman monsoon acoustic"
     )
 
     private val SEEDS_CLASSICAL = listOf(
@@ -112,16 +136,15 @@ object MoodDialMatrix {
         "artist:\"Ludovico Einaudi\"", "artist:\"Max Richter\""
     )
 
+    // BeatWall v27.5 — Modern & Timeless Soulful Hindi (distinct from 2000s–2010s Gold nostalgia!)
     private val SEEDS_HINDI = listOf(
-        // Pure Bollywood & Hindi indie icons — exact artist queries (zero cover-album filler)
-        "artist:\"KK\"", "artist:\"Pritam\"", "artist:\"Mohit Chauhan\"",
-        "artist:\"Atif Aslam\"", "artist:\"Mithoon\"", "artist:\"Mustafa Zahid\"",
-        "artist:\"Shaan\"", "artist:\"Sonu Nigam\"", "artist:\"Shreya Ghoshal\"",
-        "artist:\"Vishal-Shekhar\"", "artist:\"Shankar-Ehsaan-Loy\"", "artist:\"A.R. Rahman\"",
-        "artist:\"Roop Kumar Rathod\"", "artist:\"Himesh Reshammiya\"", "artist:\"Arijit Singh\"",
-        "artist:\"Vishal Mishra\"", "artist:\"Sachet-Parampara\"", "artist:\"Amit Trivedi\"",
-        "artist:\"Jubin Nautiyal\"", "artist:\"Darshan Raval\"", "artist:\"Aditya Rikhari\"",
-        "artist:\"Anuv Jain\""
+        "artist:\"Arijit Singh\"", "artist:\"Vishal Mishra\"", "artist:\"Amit Trivedi\"",
+        "artist:\"Sachet-Parampara\"", "artist:\"Mithoon\"", "artist:\"Shreya Ghoshal\"",
+        "artist:\"A.R. Rahman\"", "artist:\"Jubin Nautiyal\"", "artist:\"Darshan Raval\"",
+        "artist:\"Aditya Rikhari\"", "artist:\"Anuv Jain\"", "artist:\"Armaan Malik\"",
+        "artist:\"Papon\"", "artist:\"Shilpa Rao\"", "artist:\"B Praak\"",
+        "artist:\"Asees Kaur\"", "artist:\"Stebin Ben\"", "artist:\"Sachin-Jigar\"",
+        "artist:\"Jasleen Royal\"", "artist:\"Gajendra Verma\""
     )
 
     private val SEEDS_ODIA = listOf(
@@ -144,13 +167,15 @@ object MoodDialMatrix {
         "Rasarkeli", "Sambalpuri", "Chumki Sambalpuri", "Rasia Sambalpuri"
     )
 
+    // BeatWall v27.5 — South Cinema (Telugu & Tamil Mass + Melody + Folk, incl. KGF/Leo/Salaar/Devara/Kalki)
     private val SEEDS_SOUTH_FOLK = listOf(
-        // High-Energy Telugu Folk & South Cinema — exact artists
-        "artist:\"Mangli\"", "artist:\"Ram Miriyala\"", "artist:\"Penchal Das\"",
-        "artist:\"Rahul Sipligunj\"", "artist:\"Anirudh Ravichander\"", "artist:\"Devi Sri Prasad\"",
-        "artist:\"Thaman S\"", "artist:\"M. M. Keeravani\"", "artist:\"Mani Sharma\"",
-        "artist:\"Harris Jayaraj\"", "artist:\"Yuvan Shankar Raja\"", "artist:\"Santhosh Narayanan\"",
-        "artist:\"Sid Sriram\"", "Telangana Folk", "Telugu Folk"
+        "artist:\"Anirudh Ravichander\"", "artist:\"Devi Sri Prasad\"", "artist:\"Thaman S\"",
+        "artist:\"M. M. Keeravani\"", "artist:\"Ravi Basrur\"", "artist:\"Santhosh Narayanan\"",
+        "artist:\"Sid Sriram\"", "artist:\"Yuvan Shankar Raja\"", "artist:\"Harris Jayaraj\"",
+        "artist:\"Mani Sharma\"", "artist:\"Mangli\"", "artist:\"Ram Miriyala\"",
+        "artist:\"Penchal Das\"", "artist:\"Rahul Sipligunj\"",
+        "Devara Anirudh", "Leo Anirudh", "KGF Ravi Basrur", "Salaar Ravi Basrur",
+        "Kalki 2898 AD", "Telangana Folk"
     )
 
     private val SEEDS_ENGLISH = listOf(
@@ -179,18 +204,19 @@ object MoodDialMatrix {
         "artist:\"Tapu Mishra\" year:2000-2015", "Chocolate Odia", "Sefali Sambalpuri"
     )
 
+    // BeatWall v27.5 — All-Language Adrenaline Power Mix (Hindi + English + Telugu + Tamil peak anthems)
     private val SEEDS_ENERGETIC = listOf(
-        // Real high-BPM pump-up anthems (Hindi, South Mass, English) — zero slow/ambient bands or vague adjectives!
         "Zinda Bhaag Milkha", "Sultan Vishal-Shekhar", "Malhari Bajirao",
-        "Kar Har Maidaan Fateh", "Chak De India", "Aarambh Hai Prachand",
-        "Bhaag D K Bose", "Apna Time Aayega", "Sher Aaya Sher",
-        "Zingaat Ajay-Atul", "Kala Chashma", "Badtameez Dil",
-        "Chaiyya Chaiyya", "Jhoome Jo Pathaan", "Naatu Naatu",
-        "Hukum Jailer Anirudh", "Vikram Title Track Anirudh", "Vaathi Coming",
-        "Rowdy Baby", "Oo Antava", "Butta Bomma",
+        "Kar Har Maidaan Fateh", "Chak De India", "Bhaag D K Bose",
+        "Apna Time Aayega", "Sher Aaya Sher", "Zingaat Ajay-Atul",
+        "Kala Chashma", "Badtameez Dil", "Jhoome Jo Pathaan",
+        "Naatu Naatu", "Hukum Jailer Anirudh", "Vikram Title Track Anirudh",
+        "Badass Leo Anirudh", "Fear Song Devara Anirudh", "Salaam Rocky Bhai KGF",
+        "Sooreede Salaar", "Vaathi Coming", "Rowdy Baby", "Oo Antava",
         "Believer Imagine Dragons", "Thunder Imagine Dragons", "Numb Linkin Park",
-        "Hall of Fame The Script", "Eye of the Tiger", "Can't Hold Us Macklemore",
-        "Unstoppable Sia", "Centuries Fall Out Boy"
+        "In the End Linkin Park", "Hall of Fame The Script", "Eye of the Tiger",
+        "Can't Hold Us Macklemore", "Unstoppable Sia", "Centuries Fall Out Boy",
+        "Blinding Lights The Weeknd"
     )
 
     private val SEEDS_DJ_EDM = listOf(
@@ -269,13 +295,14 @@ object MoodDialMatrix {
             weather.tempC <= 16f -> "Cool"
             else -> "Clear"
         }
+        val route = SpotifyPrefsStore.getRecentAudioRouteContext(context)
         val vibe = when (window) {
-            CircadianWindow.DAWN_WAKEUP -> "Bhajan · Sanskrit · Raga"
-            CircadianWindow.MORNING_FOCUS -> "Classical & Crisp Melodies"
-            CircadianWindow.AFTERNOON_CRUISE -> "Bollywood · Odia · Regional"
-            CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Fusion & Monsoon" else "Energetic · Rock · Fusion"
-            CircadianWindow.TWILIGHT_UNPLUGGED -> "Unplugged & Acoustic"
-            CircadianWindow.SLEEP_SANCTUARY -> "Soothing · Sleep-Safe"
+            CircadianWindow.DAWN_WAKEUP -> if (route == "CAR") "Prabhati · Shakti Lift" else "Prabhati · Temple Bhakti"
+            CircadianWindow.MORNING_FOCUS -> "Shakti · Raga · Crisp Hits"
+            CircadianWindow.AFTERNOON_CRUISE -> "Odia · 2000s · Hindi Pop"
+            CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Monsoon · Long Drive" else "Power Mix · Odisha · Global"
+            CircadianWindow.TWILIGHT_UNPLUGGED -> "Unplugged · Soulful Drive"
+            CircadianWindow.SLEEP_SANCTUARY -> if (route == "CAR") "Night Highway Cruise" else "Night Calm · Sleep-Safe"
         }
         return "${window.label} · $wTag · $vibe"
     }
@@ -285,9 +312,11 @@ object MoodDialMatrix {
         val loc = LocationStore.load(context)
         val weather = WeatherClient.getCachedOrRefresh(context, loc.lat, loc.lon)
         val isRain = weather.sky == SkyWeather.RAIN || weather.sky == SkyWeather.THUNDERSTORM
-        val isSunday = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
-        val pulse = ListeningPulseStore.getWeeklySummary(context)
-        val heavyClassicalWeek = pulse.trackCount >= 8 && pulse.classicalCount * 2 >= pulse.trackCount
+        val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val isWeekend = (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY)
+        val audioRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context)
+        val isCar = (audioRoute == "CAR")
+        val blendSlot = autoPilotBlendCursor++
 
         val weatherTag = when {
             weather.sky == SkyWeather.THUNDERSTORM -> "Storm"
@@ -298,12 +327,12 @@ object MoodDialMatrix {
         }
 
         val allowLong = when (preset) {
-            MoodPreset.SACRED, MoodPreset.CLASSICAL, MoodPreset.SOOTHING -> true
-            MoodPreset.AUTO_PILOT -> window.allowLongPieces
+            MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.CLASSICAL, MoodPreset.SOOTHING -> true
+            MoodPreset.AUTO_PILOT -> !isCar && window.allowLongPieces
             else -> false
         }
         val allowRemixes = preset == MoodPreset.DJ_EDM ||
-            (preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.EVENING_SURGE)
+            (preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.EVENING_SURGE && (blendSlot % 3 == 2))
 
         val pool = ArrayList<String>()
         val isDndFocus = try {
@@ -313,69 +342,113 @@ object MoodDialMatrix {
         } catch (_: Throwable) {
             false
         }
-        val audioRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context)
+        var autoBlendTag = ""
 
         when (preset) {
             MoodPreset.AUTO_PILOT -> {
-                if (isDndFocus) {
-                    // Auto Study / Focus Mode synced with Samsung DND: pure calming, classical & soothing focus
+                if (isDndFocus && !isCar) {
+                    autoBlendTag = "DND Focus"
                     pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(5))
                     pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(5))
-                } else if (audioRoute == "CAR" && window != CircadianWindow.SLEEP_SANCTUARY) {
-                    // Android Auto / Car Drive: upbeat anthems, South mass hits, Sambalpuri & 2000s road classics
-                    pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
-                    pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
-                    pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(2))
-                    pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(3))
-                    pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
                 } else {
                     when (window) {
                         CircadianWindow.DAWN_WAKEUP -> {
-                            pool.addAll(SEEDS_SACRED)
-                            pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
-                            if (isSunday) pool.addAll(SEEDS_CLASSICAL.take(4))
+                            if (isCar) {
+                                autoBlendTag = "Dawn Drive · Prabhati + Shakti"
+                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
+                            } else {
+                                autoBlendTag = "Dawn · Prabhati & Raga"
+                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
+                                pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
+                            }
                         }
                         CircadianWindow.MORNING_FOCUS -> {
-                            pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(5))
-                            if (heavyClassicalWeek) {
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                            if (isWeekend) {
+                                autoBlendTag = "Weekend Morning · Gold & Odia"
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(3))
+                            } else if (blendSlot % 2 == 0) {
+                                autoBlendTag = "Morning · Shakti & Raga"
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
                             } else {
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
-                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                                autoBlendTag = "Morning · Crisp Melodies"
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
                             }
                         }
                         CircadianWindow.AFTERNOON_CRUISE -> {
-                            pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
+                            if (isWeekend || blendSlot % 2 == 0) {
+                                autoBlendTag = "Afternoon · Odia & 2000s Gold"
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                if (isWeekend) pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
+                            } else {
+                                autoBlendTag = "Afternoon · Hindi & English"
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
+                            }
                         }
                         CircadianWindow.EVENING_SURGE -> {
-                            pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_DJ_EDM.shuffled(rng).take(2))
+                            if (isRain) {
+                                autoBlendTag = "Monsoon Evening Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(7))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
+                            } else {
+                                when (blendSlot % 3) {
+                                    0 -> {
+                                        autoBlendTag = "Highway Power · Mixed + Shakti"
+                                        pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(5))
+                                        pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
+                                        pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
+                                    }
+                                    1 -> {
+                                        autoBlendTag = "Odisha Pulse · Odia + Sambalpuri"
+                                        pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                        pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(4))
+                                        pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                    }
+                                    else -> {
+                                        autoBlendTag = "Global Surge · Pop + Bass + South"
+                                        pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
+                                        pool.addAll(SEEDS_DJ_EDM.shuffled(rng).take(3))
+                                        pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
+                                        pool.addAll(SEEDS_HINDI.shuffled(rng).take(2))
+                                    }
+                                }
+                            }
                         }
                         CircadianWindow.TWILIGHT_UNPLUGGED -> {
+                            autoBlendTag = "Twilight · Unplugged & Soul"
                             pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(5))
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
                             pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(3))
-                            pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(3))
                         }
                         CircadianWindow.SLEEP_SANCTUARY -> {
-                            pool.addAll(SEEDS_SOOTHING)
+                            if (isCar) {
+                                // NEVER play drowsy lullabies while driving! Smooth, alert Night Highway Cruise
+                                autoBlendTag = "Night Highway · Smooth Cruise"
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
+                            } else {
+                                autoBlendTag = "Night Calm · Sleep-Safe"
+                                pool.addAll(SEEDS_SOOTHING)
+                            }
                         }
                     }
-                    if (audioRoute == "BUDS" && window != CircadianWindow.SLEEP_SANCTUARY) {
-                        // Galaxy Buds2 Pro: richer unplugged, acoustic & classical immersion
-                        pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
-                        pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(2))
+                    if (audioRoute == "BUDS" && window != CircadianWindow.SLEEP_SANCTUARY && window != CircadianWindow.DAWN_WAKEUP) {
+                        pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
                     }
                 }
-                if (isRain && !isDndFocus && window != CircadianWindow.SLEEP_SANCTUARY) {
-                    pool.addAll(SEEDS_WEATHER_RAIN.shuffled(rng).take(3))
+                if (isRain && !isDndFocus && window != CircadianWindow.SLEEP_SANCTUARY && window != CircadianWindow.EVENING_SURGE) {
+                    pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(3))
                 }
             }
             MoodPreset.ENERGETIC -> pool.addAll(SEEDS_ENERGETIC)
@@ -388,6 +461,7 @@ object MoodDialMatrix {
             MoodPreset.ENGLISH -> pool.addAll(SEEDS_ENGLISH)
             MoodPreset.GOLD_2000S -> pool.addAll(SEEDS_GOLD_2000S)
             MoodPreset.SACRED -> pool.addAll(SEEDS_SACRED)
+            MoodPreset.SHAKTI_TANDAV -> pool.addAll(SEEDS_SHAKTI_TANDAV)
             MoodPreset.CLASSICAL -> {
                 pool.addAll(SEEDS_CLASSICAL)
                 if (window == CircadianWindow.DAWN_WAKEUP) pool.add("Raag Bhairav")
@@ -395,6 +469,7 @@ object MoodDialMatrix {
                 if (window == CircadianWindow.SLEEP_SANCTUARY) pool.add("Raag Darbari Kanada")
             }
             MoodPreset.SOOTHING -> pool.addAll(SEEDS_SOOTHING)
+            MoodPreset.MONSOON_DRIVE -> pool.addAll(SEEDS_MONSOON_DRIVE)
         }
 
         // BeatWall v26.0 — Organic Graph-Hopping: weave up to 2 learned Taste-DNA artists for this mood
@@ -424,8 +499,8 @@ object MoodDialMatrix {
         val specs = ArrayList<DiscoveryQuerySpec>(pickedSeeds.size)
         var headlineEra = if (preset == MoodPreset.GOLD_2000S) "2000-2016" else "Multi-Era"
         val maxDeepOffset = when (preset) {
-            MoodPreset.SACRED, MoodPreset.SAMBALPURI -> 8
-            MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> 12
+            MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.SAMBALPURI -> 8
+            MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED, MoodPreset.MONSOON_DRIVE -> 12
             else -> 16
         }
         for ((idx, seed) in pickedSeeds.withIndex()) {
@@ -462,7 +537,11 @@ object MoodDialMatrix {
             )
         }
 
-        val modeTitle = if (preset == MoodPreset.AUTO_PILOT) "${window.label} ($weatherTag)" else preset.shortLabel
+        val modeTitle = if (preset == MoodPreset.AUTO_PILOT) {
+            if (autoBlendTag.isNotBlank()) "$autoBlendTag ($weatherTag)" else "${window.label} ($weatherTag)"
+        } else {
+            preset.shortLabel
+        }
         val dna = "$modeTitle · $popLabel · $headlineEra"
         return MoodRollPlan(
             preset = preset,
@@ -541,17 +620,34 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
-    /** BeatWall v26.4 — Zero-Leakage 12/12 post-search purity gate across every single mood preset. */
+    private val SHAKTI_POWER_SIGNATURE_REGEX = Regex(
+        """\b(rudra\s*bhasma|manoj\s*soni|agam\s*aggarwal|samarpit|aigiri\s*nandini|rudrashtakam|shiv\s*tandav|tandav|kaal\s*bhairav|mahishasura|hansraj\s*raghuwanshi|narci|nikhar\s*juneja|rock|metal|rap|aarambh)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val ODIA_BHAJAN_BLOCK_REGEX = Regex(
+        """\b(bhajan|aarti|stotram|chalisa|stuti|kirtan|bhakti|jagannath|tarini|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SERENE_TEMPLE_SIGNATURE_REGEX = Regex(
+        """\b(bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|lullaby|sleep\s*mantra)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** BeatWall v27.4 — Zero-Leakage 14/14 post-search purity gate across every single mood preset. */
     fun isTrackAllowedForPreset(preset: MoodPreset, trackName: String, artistName: String, albumName: String): Boolean {
         val hay = "$trackName $artistName $albumName"
         if (GENERAL_JUNK_BLOCK_REGEX.containsMatchIn(hay)) return false
         return when (preset) {
-            MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName)
+            MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
+            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.ENERGETIC, MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> SAMBALPURI_VALID_REGEX.containsMatchIn(hay) && !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SOOTHING, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.ENGLISH -> !NON_ENGLISH_BLOCK_REGEX.containsMatchIn(hay)
-            MoodPreset.HINDI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.GOLD_2000S -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.ODIA -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !ODIA_BHAJAN_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.HINDI, MoodPreset.SOUTH_FOLK, MoodPreset.GOLD_2000S, MoodPreset.MONSOON_DRIVE -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.AUTO_PILOT -> true
         }
     }
@@ -609,24 +705,31 @@ object MoodDialMatrix {
         return when (preset) {
             MoodPreset.AUTO_PILOT -> true
             MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) &&
-                Regex("""\b(bhajan|mantra|stotram|aarti|chalisa|stuti|kirtan|shiv|shiva|mahadev|ganesh|ganpati|jagannath|krishna|ram|hanuman|durga|devi|narayan|vishnu|govinda|tarini|agam\s*aggarwal|nikhar\s*juneja|narci|kailash\s*kher|shankar\s*mahadevan|braj\s*mohan|bhikari\s*bal)\b""").containsMatchIn(hay)
+                !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay) &&
+                Regex("""\b(bhajan|mantra|stotram|aarti|stuti|kirtan|jagannath|krishna|ram|narayan|vishnu|govinda|tarini|braj\s*mohan|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|uma\s*mohan|subbulakshmi)\b""").containsMatchIn(hay)
+            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) &&
+                !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) &&
+                SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.CLASSICAL -> Regex("""\b(raag|raga|sitar|bansuri|santoor|sarod|tabla|veena|carnatic|hindustani|odissi|flute|classical|chaurasia|shankar|zakir|shivkumar|bhimsen|ms\s*subbulakshmi)\b""").containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> Regex("""\b(sambalpuri|rangabati|dalkhai|rasarkeli|mantu\s*chhuria|jitendra\s*haripal|umakanta|rukshana|shantanu\s*sahu|kalahandia|western\s*odisha)\b""").containsMatchIn(hay)
-            MoodPreset.ODIA -> Regex("""\b(odia|oriya|human\s*sagar|humane\s*sagar|akshaya\s*mohanty|aseema\s*panda|kuldeep\s*pattnaik|swayam\s*padhi|ira\s*mohanty|diptirekha|ananya\s*sritam|sefali|chocolate|abhijit\s*majumdar|prem\s*anand|goodly\s*rath)\b""").containsMatchIn(hay)
+            MoodPreset.ODIA -> !ODIA_BHAJAN_BLOCK_REGEX.containsMatchIn(hay) &&
+                Regex("""\b(odia|oriya|human\s*sagar|humane\s*sagar|akshaya\s*mohanty|aseema\s*panda|kuldeep\s*pattnaik|swayam\s*padhi|ira\s*mohanty|diptirekha|ananya\s*sritam|sefali|chocolate|abhijit\s*majumdar|prem\s*anand|goodly\s*rath)\b""").containsMatchIn(hay)
             MoodPreset.SOUTH_FOLK -> Regex("""\b(telugu|tamil|anirudh|devi\s*sri\s*prasad|thaman|keeravani|sid\s*sriram|mangli|folk|marfa|mass|pushpa|rrr|baahubali|vikram|leo|jailer|ala\s*vaikunthapurramuloo)\b""").containsMatchIn(hay)
             MoodPreset.ENGLISH -> Regex("""\b(lenka|britney|madonna|green\s*day|coldplay|imagine\s*dragons|onerepublic|linkin\s*park|ed\s*sheeran|the\s*weeknd|dua\s*lipa|billie\s*eilish|taylor\s*swift|maroon\s*5|bruno\s*mars|avicii|alan\s*walker)\b""").containsMatchIn(hay)
             MoodPreset.GOLD_2000S -> Regex("""\b(kk|sonu\s*nigam|shaan|atif\s*aslam|pritam|emraan|mohit\s*chauhan|shreya\s*ghoshal|sunidhi|vishal\s*shekhar|shankar\s*ehsaan\s*loy|himesh|rahat|roop\s*kumar|human\s*sagar|chocolate|lenka|green\s*day|britney)\b""").containsMatchIn(hay)
-            MoodPreset.HINDI -> Regex("""\b(arijit|shreya|sonu\s*nigam|kk|pritam|rahman|amit\s*trivedi|vishal\s*mishra|jubin|darshan\s*raval|atif|mohit\s*chauhan|bollywood|hindi)\b""").containsMatchIn(hay)
+            MoodPreset.HINDI -> Regex("""\b(arijit|shreya|rahman|amit\s*trivedi|vishal\s*mishra|sachet|parampara|mithoon|jubin|darshan\s*raval|aditya\s*rikhari|anuv\s*jain|armaan\s*malik|papon|shilpa\s*rao|b\s*praak|sachin\s*jigar|bollywood|hindi)\b""").containsMatchIn(hay)
             MoodPreset.UNPLUGGED -> Regex("""\b(unplugged|acoustic|coke\s*studio|mtv|live\s*session|reprise|stripped|piano\s*version)\b""").containsMatchIn(hay)
             MoodPreset.DJ_EDM -> Regex("""\b(remix|edm|dj|club|mashup|house|trance|bass|drop|avicii|martin\s*garrix|david\s*guetta|calvin\s*harris|marshmello|nucleya|kshmr)\b""").containsMatchIn(hay)
             MoodPreset.SOOTHING -> Regex("""\b(lofi|ambient|sleep|calm|rain|piano|flute|instrumental|peaceful|meditation|relax|soothing|acoustic)\b""").containsMatchIn(hay)
-            MoodPreset.ENERGETIC -> Regex("""\b(rock|anthem|workout|power|energy|narci|anirudh|imagine\s*dragons|linkin\s*park|green\s*day|eminem|skillet|mass|tandav|energetic)\b""").containsMatchIn(hay)
+            MoodPreset.ENERGETIC -> Regex("""\b(rock|anthem|workout|power|energy|narci|anirudh|imagine\s*dragons|linkin\s*park|green\s*day|eminem|skillet|mass|zinda|malhari|naatu|vikram|energetic)\b""").containsMatchIn(hay)
+            MoodPreset.MONSOON_DRIVE -> Regex("""\b(barso|rain|monsoon|sawan|barsha|malhar|safarnama|kabira|ilahi|chaiyya|drive|highway|coastal)\b""").containsMatchIn(hay)
         }
     }
 
-    /** BeatWall v26.6 — Genre-Matched Living Biome mapping. */
+    /** BeatWall v27.4 — Genre-Matched Living Biome mapping (all 14 moods). */
     fun preferredBiomeForMood(preset: MoodPreset): WorldBiome? = when (preset) {
         MoodPreset.SACRED -> WorldBiome.ODISHA_BANYAN_GHAT
+        MoodPreset.SHAKTI_TANDAV -> WorldBiome.VOLCANIC_CALDERA
         MoodPreset.CLASSICAL -> WorldBiome.KYOTO_TORII
         MoodPreset.SOOTHING -> WorldBiome.AURORA_FJORD
         MoodPreset.UNPLUGGED -> WorldBiome.HIMALAYAN_MONASTERY
@@ -638,6 +741,7 @@ object MoodDialMatrix {
         MoodPreset.HINDI -> WorldBiome.CAPPADOCIA_BALLOONS
         MoodPreset.ENGLISH -> WorldBiome.HIGHLAND_LOCH
         MoodPreset.GOLD_2000S -> WorldBiome.SAND_DUNES
+        MoodPreset.MONSOON_DRIVE -> WorldBiome.COASTAL_OCEAN
         MoodPreset.AUTO_PILOT -> null
     }
 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * BeatWall v22.0 — Zero-Tap Bluetooth Auto-Pilot (Galaxy Buds2 Pro & Android Auto / Car)
@@ -94,6 +95,13 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         }
         val pending = goAsync()
         val mainHandler = Handler(Looper.getMainLooper())
+        val finished = AtomicBoolean(false)
+        val finishOnce = {
+            if (finished.compareAndSet(false, true)) {
+                try { pending.finish() } catch (_: Throwable) {}
+            }
+        }
+        mainHandler.postDelayed({ finishOnce() }, 8_500L)
 
         SpotifyMoodEngine.appIoScope.launch {
             try {
@@ -117,7 +125,7 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             } finally {
-                pending.finish()
+                finishOnce()
             }
         }
     }

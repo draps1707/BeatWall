@@ -7,6 +7,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import androidx.core.graphics.ColorUtils
 import android.os.Handler
 import android.os.Looper
@@ -18,8 +21,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MoodDialWidgetProvider : AppWidgetProvider() {
+
+    private fun guardPendingResult(pending: PendingResult, mainHandler: Handler): () -> Unit {
+        val finished = AtomicBoolean(false)
+        val finishOnce = {
+            if (finished.compareAndSet(false, true)) {
+                try { pending.finish() } catch (_: Throwable) {}
+            }
+        }
+        mainHandler.postDelayed({ finishOnce() }, 8_500L)
+        return finishOnce
+    }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         SleepFadeController.ensureResumedIfActive(context)
@@ -50,7 +65,8 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             ACTION_MOOD_TAP -> {
                 val preset = MoodPreset.fromId(intent.getStringExtra(EXTRA_MOOD_ID))
-                val pending = goAsync()
+                val finishPending = guardPendingResult(goAsync(), mainHandler)
+                SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
                 refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
 
@@ -62,12 +78,12 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         }
                         refreshAllWidgets(appCtx)
                     } finally {
-                        pending.finish()
+                        finishPending()
                     }
                 }
             }
             ACTION_LOVE_TRACK -> {
-                val pending = goAsync()
+                val finishPending = guardPendingResult(goAsync(), mainHandler)
                 SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.loveCurrentTrack(appCtx)
@@ -76,12 +92,13 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         }
                         refreshAllWidgets(appCtx)
                     } finally {
-                        pending.finish()
+                        finishPending()
                     }
                 }
             }
             ACTION_MORE_LIKE_THIS -> {
-                val pending = goAsync()
+                val finishPending = guardPendingResult(goAsync(), mainHandler)
+                SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞...")
                 SpotifyMoodEngine.appIoScope.launch {
                     try {
@@ -91,7 +108,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         }
                         refreshAllWidgets(appCtx)
                     } finally {
-                        pending.finish()
+                        finishPending()
                     }
                 }
             }
@@ -101,7 +118,8 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             ACTION_PLAY_PAUSE -> {
                 val handled = MediaSessionTracker.getInstance(appCtx).togglePlayPause()
                 if (!handled) {
-                    val pending = goAsync()
+                    val finishPending = guardPendingResult(goAsync(), mainHandler)
+                    SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                     SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
                     refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
                     SpotifyMoodEngine.appIoScope.launch {
@@ -112,7 +130,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                             }
                             refreshAllWidgets(appCtx)
                         } finally {
-                            pending.finish()
+                            finishPending()
                         }
                     }
                 } else {
@@ -159,13 +177,33 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             Triple(R.id.btnWidgetGold2000s, MoodPreset.GOLD_2000S, 109),
             Triple(R.id.btnWidgetSacred, MoodPreset.SACRED, 110),
             Triple(R.id.btnWidgetClassical, MoodPreset.CLASSICAL, 111),
-            Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 112)
+            Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 112),
+            Triple(R.id.btnWidgetShaktiTandav, MoodPreset.SHAKTI_TANDAV, 113),
+            Triple(R.id.btnWidgetMonsoonDrive, MoodPreset.MONSOON_DRIVE, 114)
         )
 
         fun refreshAllWidgets(context: Context, statusOverride: String? = null) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MoodDialWidgetProvider::class.java))
             for (id in ids) updateWidget(context, mgr, id, statusOverride)
+        }
+
+        private fun moodAccentColor(preset: MoodPreset): Int = when (preset) {
+            MoodPreset.ENERGETIC -> Color.parseColor("#F97316")
+            MoodPreset.DJ_EDM -> Color.parseColor("#EC4899")
+            MoodPreset.UNPLUGGED -> Color.parseColor("#14B8A6")
+            MoodPreset.HINDI -> Color.parseColor("#38BDF8")
+            MoodPreset.ODIA -> Color.parseColor("#F59E0B")
+            MoodPreset.SAMBALPURI -> Color.parseColor("#FB7185")
+            MoodPreset.SOUTH_FOLK -> Color.parseColor("#EF4444")
+            MoodPreset.ENGLISH -> Color.parseColor("#A855F7")
+            MoodPreset.GOLD_2000S -> Color.parseColor("#EAB308")
+            MoodPreset.SACRED -> Color.parseColor("#FBBF24")
+            MoodPreset.CLASSICAL -> Color.parseColor("#C084FC")
+            MoodPreset.SOOTHING -> Color.parseColor("#818CF8")
+            MoodPreset.SHAKTI_TANDAV -> Color.parseColor("#F43F5E")
+            MoodPreset.MONSOON_DRIVE -> Color.parseColor("#2DD4BF")
+            MoodPreset.AUTO_PILOT -> Color.parseColor("#4ADE80")
         }
 
         private fun isYtMusicActive(context: Context): Boolean {
@@ -265,7 +303,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.txtWidgetAutoSub, liveSub)
 
-            // 3. 9 Playable Mood Pills — highlight whichever one is tapped/active in Green or Red
+            // 3. 14 Playable Mood Pills — subtle jewel-colored dot per mood inside unified obsidian glass
             for ((viewId, preset, reqCode) in PILL_BUTTONS) {
                 val isSelected = activeMoodId == preset.id
                 views.setInt(
@@ -273,10 +311,23 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     "setBackgroundResource",
                     if (isSelected) activePillBg else R.drawable.widget_glass_pill_bg
                 )
-                views.setTextColor(
-                    viewId,
-                    if (isSelected) activeTextColor else Color.WHITE
-                )
+                val dotColor = moodAccentColor(preset)
+                val label = "● ${preset.shortLabel}"
+                val span = SpannableString(label).apply {
+                    setSpan(
+                        ForegroundColorSpan(if (isSelected) activeTextColor else dotColor),
+                        0,
+                        1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    setSpan(
+                        ForegroundColorSpan(if (isSelected) Color.WHITE else Color.parseColor("#E4E4E7")),
+                        2,
+                        label.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                views.setTextViewText(viewId, span)
                 bindTap(context, views, viewId, preset, reqCode, ytActive)
             }
 

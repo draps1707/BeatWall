@@ -29,11 +29,13 @@ import com.beatwall.lyrics.MediaSessionTracker
 import com.beatwall.lyrics.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * BeatWall v26.3 — Android Auto Pro UI Edition
@@ -52,6 +54,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val mainHandler = Handler(Looper.getMainLooper())
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile private var isRollingCommand = false
+    @Volatile private var activeCommandJob: Job? = null
+    private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
     private var lastMirroredTrackKey = ""
     private var cachedAutoArtKey = ""
@@ -304,10 +308,17 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
 
         override fun onPause() {
-            tracker.togglePlayPause()
+            tracker.pauseIfPlaying()
         }
 
         override fun onSkipToNext() {
+            val cur = tracker.getCurrentState()
+            if (cur != null && cur.isPlaying && !cur.isNotebookLm && cur.artist.isNotBlank()) {
+                val pos = cur.currentPositionMs()
+                if (pos in 1_000L..12_000L) {
+                    SpotifyPrefsStore.recordQuickSkipArtist(applicationContext, cur.artist)
+                }
+            }
             tracker.skipToNext()
         }
 
@@ -323,13 +334,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             val idx = id.toInt()
             val (_, items) = SpotifyMoodEngine.getActiveQueueSnapshot(applicationContext)
             val targetTitle = items.getOrNull(idx)?.title?.ifBlank { "Track ${idx + 1}" } ?: "Track ${idx + 1}"
+            val seq = commandSeq.incrementAndGet()
+            activeCommandJob?.cancel()
             isRollingCommand = true
             mainHandler.removeCallbacks(playbackWatchdogRunnable)
             updateSessionStatus("Loading $targetTitle...", "BeatWall Queue", PlaybackStateCompat.STATE_BUFFERING)
-            serviceScope.launch {
-                val ok = SpotifyMoodEngine.playQueueTrackAt(applicationContext, idx)
-                isRollingCommand = false
+            activeCommandJob = serviceScope.launch {
+                val ok = try {
+                    SpotifyMoodEngine.playQueueTrackAt(applicationContext, idx)
+                } finally {
+                    if (commandSeq.get() == seq) isRollingCommand = false
+                }
+                if (commandSeq.get() != seq) return@launch
                 mainHandler.post {
+                    if (commandSeq.get() != seq) return@post
                     if (ok) {
                         val live = tracker.getCurrentState()
                         if (live != null && live.isPlaying) {
@@ -388,21 +406,30 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun triggerDriveMood(preset: MoodPreset) {
         val appCtx = applicationContext
+        val seq = commandSeq.incrementAndGet()
+        activeCommandJob?.cancel()
         isRollingCommand = true
         applyMoodPalette(preset)
         SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
         SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
         updateSessionStatus("Rolling ${preset.shortLabel}...", "BeatWall Drive", PlaybackStateCompat.STATE_BUFFERING)
 
-        serviceScope.launch {
-            val res = SpotifyMoodEngine.triggerMood(appCtx, preset)
+        activeCommandJob = serviceScope.launch {
+            val res = try {
+                SpotifyMoodEngine.triggerMood(appCtx, preset)
+            } finally {
+                if (commandSeq.get() == seq) isRollingCommand = false
+            }
+            if (commandSeq.get() != seq) return@launch
             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
-            finishAutoAction(preset.shortLabel, res)
+            finishAutoAction(seq, preset.shortLabel, res)
         }
     }
 
     private fun triggerDriveRadio() {
         val appCtx = applicationContext
+        val seq = commandSeq.incrementAndGet()
+        activeCommandJob?.cancel()
         isRollingCommand = true
         activeMoodColorA = 0xFF2563EB.toInt()
         activeMoodColorB = 0xFF9333EA.toInt()
@@ -410,10 +437,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
         updateSessionStatus("Seeding Radio ∞...", "BeatWall Drive", PlaybackStateCompat.STATE_BUFFERING)
 
-        serviceScope.launch {
-            val res = SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
+        activeCommandJob = serviceScope.launch {
+            val res = try {
+                SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
+            } finally {
+                if (commandSeq.get() == seq) isRollingCommand = false
+            }
+            if (commandSeq.get() != seq) return@launch
             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
-            finishAutoAction("More Like This", res)
+            finishAutoAction(seq, "More Like This", res)
         }
     }
 
@@ -460,21 +492,29 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun triggerDriveSearch(query: String) {
         val appCtx = applicationContext
+        val seq = commandSeq.incrementAndGet()
+        activeCommandJob?.cancel()
         isRollingCommand = true
         SpotifyPrefsStore.setAudioRouteContext(appCtx, "CAR")
         SpotifyPrefsStore.recordRecentSearch(appCtx, query)
         updateSessionStatus("Searching '$query'...", "BeatWall Drive", PlaybackStateCompat.STATE_BUFFERING)
 
-        serviceScope.launch {
-            val res = SpotifyMoodEngine.triggerCustomSearch(appCtx, query)
+        activeCommandJob = serviceScope.launch {
+            val res = try {
+                SpotifyMoodEngine.triggerCustomSearch(appCtx, query)
+            } finally {
+                if (commandSeq.get() == seq) isRollingCommand = false
+            }
+            if (commandSeq.get() != seq) return@launch
             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
-            finishAutoAction(query, res)
+            finishAutoAction(seq, query, res)
         }
     }
 
-    private fun finishAutoAction(title: String, res: MoodLaunchResult) {
-        isRollingCommand = false
+    private fun finishAutoAction(seq: Long, title: String, res: MoodLaunchResult) {
+        if (commandSeq.get() != seq) return
         mainHandler.post {
+            if (commandSeq.get() != seq) return@post
             mainHandler.removeCallbacks(playbackWatchdogRunnable)
             if (res.success) {
                 val live = tracker.getCurrentState()
@@ -577,12 +617,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private fun matchVoicePreset(raw: String): MoodPreset? {
         val low = raw.lowercase(Locale.US)
         return when {
+            "long drive" in low || "monsoon" in low || "rain" in low || "highway" in low -> MoodPreset.MONSOON_DRIVE
             "auto" in low || "drive" in low || "pilot" in low -> MoodPreset.AUTO_PILOT
             "sambalpuri" in low || "rangabati" in low -> MoodPreset.SAMBALPURI
             "south" in low || "telugu" in low || "tamil" in low -> MoodPreset.SOUTH_FOLK
             "2000" in low || "gold" in low || "nostalgia" in low -> MoodPreset.GOLD_2000S
             "odia" in low || "oriya" in low -> MoodPreset.ODIA
-            "sacred" in low || "bhajan" in low || "devotional" in low -> MoodPreset.SACRED
+            "shakti" in low || "tandav" in low || "rudra" in low || "aigiri" in low || "agam" in low || "samarpit" in low -> MoodPreset.SHAKTI_TANDAV
+            "sacred" in low || "temple" in low || "prabhati" in low || "bhikari" in low || "bhajan" in low || "devotional" in low -> MoodPreset.SACRED
             "classical" in low || "raga" in low || "raag" in low -> MoodPreset.CLASSICAL
             "unplugged" in low || "acoustic" in low -> MoodPreset.UNPLUGGED
             "soothing" in low || "calm" in low || "sleep" in low -> MoodPreset.SOOTHING
@@ -596,16 +638,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun pickSmartDriveMood(window: CircadianWindow): DrivePick {
         return when (window) {
-            CircadianWindow.DAWN_WAKEUP, CircadianWindow.MORNING_FOCUS ->
-                DrivePick(MoodPreset.SACRED, "Morning Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt())
+            CircadianWindow.DAWN_WAKEUP ->
+                DrivePick(MoodPreset.SACRED, "Prabhati Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt())
+            CircadianWindow.MORNING_FOCUS ->
+                DrivePick(MoodPreset.SHAKTI_TANDAV, "Shakti & Tandav", "🔱", 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt())
             CircadianWindow.AFTERNOON_CRUISE ->
                 DrivePick(MoodPreset.GOLD_2000S, "2000s Classics", "00s", 0xFFB45309.toInt(), 0xFFEAB308.toInt())
             CircadianWindow.EVENING_SURGE ->
-                DrivePick(MoodPreset.SAMBALPURI, "Evening Hits", "SM", 0xFFDB2777.toInt(), 0xFFF43F5E.toInt())
+                DrivePick(MoodPreset.ENERGETIC, "All-Lang Power", "⚡", 0xFFDC2626.toInt(), 0xFFF97316.toInt())
             CircadianWindow.TWILIGHT_UNPLUGGED ->
-                DrivePick(MoodPreset.SOUTH_FOLK, "Mass & Folk", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt())
+                DrivePick(MoodPreset.MONSOON_DRIVE, "Long Drive", "🛣", 0xFF0F766E.toInt(), 0xFF3B82F6.toInt())
             CircadianWindow.SLEEP_SANCTUARY ->
-                DrivePick(MoodPreset.SOOTHING, "Night Calm", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
+                DrivePick(MoodPreset.UNPLUGGED, "Night Cruise", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt())
         }
     }
 
@@ -813,18 +857,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
 
         private val MOOD_CARDS = listOf(
-            MoodCardSpec(MoodPreset.ENERGETIC, "High-BPM Anthems", "HI", 0xFFDC2626.toInt(), 0xFFF97316.toInt()),
-            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFEC4899.toInt()),
-            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt()),
-            MoodCardSpec(MoodPreset.HINDI, "Bollywood Hits", "हिं", 0xFFEA580C.toInt(), 0xFFF59E0B.toInt()),
-            MoodCardSpec(MoodPreset.ODIA, "Odia Classics", "ଓ", 0xFF0284C7.toInt(), 0xFF06B6D4.toInt()),
+            MoodCardSpec(MoodPreset.ENERGETIC, "Hindi · Eng · South", "⚡", 0xFFDC2626.toInt(), 0xFFF97316.toInt()),
+            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra · Agam · Power", "🔱", 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt()),
+            MoodCardSpec(MoodPreset.SACRED, "Prabhati · Temple", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt()),
+            MoodCardSpec(MoodPreset.ODIA, "Odia Albums & Hits", "ଓ", 0xFF0284C7.toInt(), 0xFF06B6D4.toInt()),
             MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "SM", 0xFFDB2777.toInt(), 0xFFF43F5E.toInt()),
-            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt()),
-            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0EA5E9.toInt()),
+            MoodCardSpec(MoodPreset.HINDI, "Bollywood Melodies", "हिं", 0xFFEA580C.toInt(), 0xFFF59E0B.toInt()),
             MoodCardSpec(MoodPreset.GOLD_2000S, "2000s–2010s Gold", "00s", 0xFFB45309.toInt(), 0xFFEAB308.toInt()),
-            MoodCardSpec(MoodPreset.SACRED, "Devotional", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt()),
-            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Strings", "♪", 0xFF4F46E5.toInt(), 0xFFA855F7.toInt()),
-            MoodCardSpec(MoodPreset.SOOTHING, "Calm & Night", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
+            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0EA5E9.toInt()),
+            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt()),
+            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFEC4899.toInt()),
+            MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Rain & Highway", "🛣", 0xFF0F766E.toInt(), 0xFF3B82F6.toInt()),
+            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt()),
+            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFFA855F7.toInt()),
+            MoodCardSpec(MoodPreset.SOOTHING, "Night Calm & Sleep", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
         )
     }
 }

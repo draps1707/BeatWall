@@ -28,7 +28,12 @@ object AmbientSoundscapeEngine {
 
     fun syncState(context: Context, enabled: Boolean, visible: Boolean, musicPlaying: Boolean) {
         val appCtx = context.applicationContext
-        val shouldPlay = enabled && visible && !musicPlaying && isHeadsetConnected(appCtx) && !isMusicOrCallActive(appCtx)
+        val externalBlocked = if (running) {
+            isExternalMediaOrCallActiveWhileRunning(appCtx)
+        } else {
+            isAnyMusicOrCallActive(appCtx)
+        }
+        val shouldPlay = enabled && visible && !musicPlaying && isHeadsetConnected(appCtx) && !externalBlocked
         if (shouldPlay && !running) {
             start(appCtx)
         } else if (!shouldPlay && running) {
@@ -67,15 +72,33 @@ object AmbientSoundscapeEngine {
         }
     }
 
-    private fun isMusicOrCallActive(context: Context): Boolean {
+    private fun isCallActive(context: Context): Boolean {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
         return try {
-            am.isMusicActive ||
-                am.mode == AudioManager.MODE_IN_CALL ||
+            am.mode == AudioManager.MODE_IN_CALL ||
                 am.mode == AudioManager.MODE_IN_COMMUNICATION ||
                 am.mode == AudioManager.MODE_RINGTONE
         } catch (_: Throwable) {
             true
+        }
+    }
+
+    private fun isAnyMusicOrCallActive(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return true
+        return try {
+            am.isMusicActive || isCallActive(context)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    /** While our own AudioTrack is running on USAGE_MEDIA, am.isMusicActive is always true; check calls + MediaSessionTracker instead. */
+    private fun isExternalMediaOrCallActiveWhileRunning(context: Context): Boolean {
+        if (isCallActive(context)) return true
+        return try {
+            MediaSessionTracker.getInstance(context).getCurrentState()?.isPlaying == true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -118,7 +141,7 @@ object AmbientSoundscapeEngine {
                 while (running && !Thread.currentThread().isInterrupted) {
                     if (++chunksSinceCheck >= 10) {
                         chunksSinceCheck = 0
-                        if (!isHeadsetConnected(appCtx) || isMusicOrCallActive(appCtx)) break
+                        if (!isHeadsetConnected(appCtx) || isExternalMediaOrCallActiveWhileRunning(appCtx)) break
                     }
                     for (i in 0 until bufSamples) {
                         val white = (Random.nextFloat() * 2f - 1f) * 0.22f
