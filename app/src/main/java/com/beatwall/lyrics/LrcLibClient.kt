@@ -50,7 +50,7 @@ class LrcLibClient(context: Context) {
         val durationSec = if (durationMs > 0L) (durationMs / 1000L).toInt() else 0
         val durBucket = if (durationSec > 0) (durationSec / 4) else 0
         // v7 cache key auto-upgrades cached songs with Smart Script Priority (Devanagari for Sanskrit/Sacred, Odia native, Hinglish/user pref for Bollywood)
-        val cacheKey = sha256("v9|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
+        val cacheKey = sha256("v10|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
         memCache.get(memKey)?.let { return@withContext it }
 
@@ -208,6 +208,17 @@ class LrcLibClient(context: Context) {
             if (res.isNullOrBlank() && clean.allArtists.size >= 2) {
                 res = querySearchEndpoint(searchTitle, clean.allArtists[1], durationSec, clean, scriptPref, netReachable)
             }
+            if (res.isNullOrBlank()) {
+                // BeatWall v28.2 — Regional/Stotram transliteration & subtitle-stripped fallback pass
+                for (altTitle in TitleSanitizer.generateAlternateTitles(searchTitle).take(2)) {
+                    res = querySearchEndpoint(altTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+                    if (!res.isNullOrBlank()) break
+                    if (primaryArtist.isNotBlank()) {
+                        res = querySearchEndpoint(altTitle, "", durationSec, clean, scriptPref, netReachable)
+                        if (!res.isNullOrBlank()) break
+                    }
+                }
+            }
             if (res.isNullOrBlank() && primaryArtist.isNotBlank()) {
                 // Final title-only search fallback (still strictly scored by artist + duration in scoreCandidate!)
                 res = querySearchEndpoint(searchTitle, "", durationSec, clean, scriptPref, netReachable)
@@ -255,6 +266,13 @@ class LrcLibClient(context: Context) {
             .replace(anyParensRegex, " ")
             .lowercase(Locale.US)
             .replace(nonWordRegex, " ")
+            .replace(Regex("""\bshiva\b"""), "shiv")
+            .replace(Regex("""\bganesha\b"""), "ganesh")
+            .replace(Regex("""\btandava\b"""), "tandav")
+            .replace(Regex("""\bstotram\b"""), "stotra")
+            .replace(Regex("""\brudrashtaka\b"""), "rudrashtakam")
+            .replace(Regex("""\b(shree|sri)\b"""), "shri")
+            .replace(Regex("""\baarti\b"""), "arti")
             .replace(multiSpaceRegex, " ")
             .trim()
         return stripped
@@ -635,7 +653,7 @@ class LrcLibClient(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/27.7.0 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/28.3.0 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode

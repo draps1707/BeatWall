@@ -70,6 +70,7 @@ data class MoodRollPlan(
     val weatherTag: String,
     val pacingArc: PacingArc,
     val queries: List<DiscoveryQuerySpec>,
+    val playlistQueries: List<String> = emptyList(),
     val dnaSummary: String,
     val allowLongPieces: Boolean,
     val allowRemixes: Boolean = false
@@ -92,38 +93,148 @@ object MoodDialMatrix {
     )
     private val DECADES_MODERN = listOf("2012-2017", "2018-2021", "2022-2026")
 
-    // BeatWall v27.4 — Serene, Traditional Prabhati & Temple Bhakti (ZERO rock/rap/tandav crossover!)
-    private val SEEDS_SACRED = listOf(
+    // BeatWall v28.0 — Balanced Multi-Deity Prabhati & Temple Bhakti Buckets
+    private val SACRED_ODIA_JAGANNATH = listOf(
         "artist:\"Bhikari Bal\"", "artist:\"Arabinda Muduli\"", "artist:\"Namita Agrawal\"",
-        "Braj Mohan Odia bhajan", "Odia Jagannath bhajan", "Odia bhakti geeta",
+        "Braj Mohan Odia bhajan", "Odia Jagannath bhajan", "Odia bhakti geeta"
+    )
+    private val SACRED_GANESH_VISHNU = listOf(
         "artist:\"M. S. Subbulakshmi\"", "Uma Mohan Sanskrit", "Vishnu Sahasranamam",
+        "Ganesh Atharvashirsha", "Annamayya Keerthanalu", "S P Balasubrahmanyam devotional"
+    )
+    private val SACRED_KRISHNA_RAM = listOf(
         "artist:\"Anuradha Paudwal\" bhajan", "artist:\"Hariharan\" bhajan",
         "artist:\"Suresh Wadkar\" bhajan", "artist:\"Maithili Thakur\" bhajan",
-        "S P Balasubrahmanyam devotional", "Annamayya Keerthanalu",
-        "Ganesh Atharvashirsha", "Krishna bhajan", "Morning Prabhati bhajan"
+        "Achyutam Keshavam", "Krishna bhajan morning"
     )
+    private val SEEDS_SACRED = SACRED_ODIA_JAGANNATH + SACRED_GANESH_VISHNU + SACRED_KRISHNA_RAM
 
-    // BeatWall v27.4 — Fierce, Cinematic & Goosebump Power Bhakti (ZERO slow traditional bhajan crossover!)
-    private val SEEDS_SHAKTI_TANDAV = listOf(
-        "Manoj Soni Rudra Bhasma", "Rudra Bhasma", "artist:\"Agam Aggarwal\"",
-        "Samarpit The Band", "Aigiri Nandini", "Rudrashtakam",
-        "Shiv Tandav Stotram", "Kaal Bhairav Ashtakam", "Mahishasura Mardini Stotram",
-        "artist:\"Hansraj Raghuwanshi\"", "Narci Shiv", "artist:\"Nikhar Juneja\"",
-        "Kailash Kher Shiv", "Shankar Mahadevan Shiv Tandav",
-        "Sounds of Isha", "Aarambh Hai Prachand", "Namo Namo Shankara",
-        "Deva Shree Ganesha", "Hanuman Chalisa rock"
+    // BeatWall v28.0 — Balanced 6-Deity Fierce & Goosebump Shakti Tandav Buckets (Shiva + Ganesh + Hanuman + Vishnu/Narasimha + Ram + Devi)
+    private val SHAKTI_SHIVA = listOf(
+        "artist:\"Manoj Soni\"", "artist:\"Agam Aggarwal\"", "artist:\"Hansraj Raghuwanshi\"",
+        "Kailash Kher Shiv", "Shankar Mahadevan Shiv", "Namo Namo Shankara"
     )
+    private val SHAKTI_GANESH = listOf(
+        "Deva Shree Ganesha Ajay-Atul", "Gajanana Sukhwinder Singh", "Mourya Re Shankar Mahadevan",
+        "Shree Ganeshay Dheemahi Shankar Mahadevan", "Sukh Karta Dukh Harta", "Sindoor Lal Chadhayo"
+    )
+    private val SHAKTI_HANUMAN = listOf(
+        "Aasman Ko Chukar Hanuman", "Hanuman Chalisa Shankar Mahadevan", "Bajrang Baan Agam Aggarwal",
+        "Narci Hanuman", "Sankat Mochan Hanuman", "Hanuman Ashtak"
+    )
+    private val SHAKTI_VISHNU_NARASIMHA = listOf(
+        "Ugram Veeram Narasimha", "Mahabharat Title Track Ajay-Atul", "Krishna Hai Vistaar",
+        "Narayan Mil Jayega", "Achyutam Keshavam", "Govind Bolo Hari Gopal"
+    )
+    private val SHAKTI_RAM = listOf(
+        "Ram Siya Ram Sachet-Parampara", "Mere Ghar Ram Aaye Hain", "Shri Ram Janki Baithe Hain",
+        "Mangal Bhavan Amangal Hari", "Raghupati Raghav Raja Ram", "Jai Shri Ram Ajay-Atul"
+    )
+    private val SHAKTI_DEVI = listOf(
+        "Aigiri Nandini", "Mahishasura Mardini Stotram", "Samarpit The Band",
+        "Ya Devi Sarvabhuteshu", "Durga Stotram", "artist:\"Nikhar Juneja\""
+    )
+    private val SEEDS_SHAKTI_TANDAV = SHAKTI_SHIVA + SHAKTI_GANESH + SHAKTI_HANUMAN + SHAKTI_VISHNU_NARASIMHA + SHAKTI_RAM + SHAKTI_DEVI
 
-    // BeatWall v27.4 — Monsoon & Long Highway Drive Gems across Hindi, Odia & English
-    private val SEEDS_MONSOON_DRIVE = listOf(
+    // BeatWall v28.0 — Balanced Multi-Language Monsoon & Long Highway Drive Buckets
+    private val MONSOON_HINDI = listOf(
         "Barso Re A R Rahman", "Kabira Pritam", "Ilahi Yeh Jawaani",
-        "Safarnama Tamasha", "Sawan Aaya Hai", "Tip Tip Barsa Paani",
-        "Rim Jhim Gire Sawan", "Chaiyya Chaiyya", "Yun Hi Chala Chal",
-        "Dil Chahta Hai", "Hairat Anjaana Anjaani", "Khwabon Ke Parindey",
-        "Raag Megh Malhar", "Odia barsha song", "Odia romantic evergreen",
-        "Humane Sagar romantic", "Coldplay Paradise", "OneRepublic Counting Stars",
-        "Ed Sheeran Photograph", "A R Rahman monsoon acoustic"
+        "Safarnama Tamasha", "Sawan Aaya Hai", "Chaiyya Chaiyya",
+        "Yun Hi Chala Chal", "Dil Chahta Hai", "Khwabon Ke Parindey"
     )
+    private val MONSOON_ODIA = listOf(
+        "artist:\"Humane Sagar\"", "artist:\"Swayam Padhi\"", "artist:\"Kuldeep Pattanaik\"",
+        "Odia barsha song", "Odia romantic evergreen"
+    )
+    private val MONSOON_ENGLISH = listOf(
+        "artist:\"Coldplay\"", "artist:\"OneRepublic\"", "artist:\"Ed Sheeran\"",
+        "artist:\"John Mayer\"", "artist:\"Passenger\""
+    )
+    private val SEEDS_MONSOON_DRIVE = MONSOON_HINDI + MONSOON_ODIA + MONSOON_ENGLISH
+
+    // BeatWall v28.0 — Community Playlist Mining Queries (Unlocks 100% of Spotify's Human-Curated Catalog!)
+    private fun playlistQueriesForPreset(preset: MoodPreset): List<String> = when (preset) {
+        MoodPreset.SHAKTI_TANDAV -> listOf(
+            "shiva ganesh hanuman powerful devotional",
+            "agam aggarwal manoj soni devotional",
+            "mahadev hanuman narasimha epic bhakti",
+            "hindu powerful stotram devotional hits",
+            "ganpati hanuman ram shakti songs"
+        )
+        MoodPreset.SACRED -> listOf(
+            "odia jagannath bhajan bhikari bal",
+            "morning prabhati bhajan hindi sanskrit",
+            "namita agrawal arabinda muduli bhajan",
+            "krishna ram ganesh peaceful bhajan",
+            "sanskrit stotram morning temple bhakti"
+        )
+        MoodPreset.ENERGETIC -> listOf(
+            "bollywood high energy gym workout hits",
+            "telugu tamil mass elevation songs anirudh",
+            "english workout motivational anthems",
+            "indian high adrenaline driving songs"
+        )
+        MoodPreset.DJ_EDM -> listOf(
+            "bollywood dj party remix hits",
+            "edm festival bangers avicii garrix",
+            "indian club bass drops nucleya"
+        )
+        MoodPreset.UNPLUGGED -> listOf(
+            "mtv unplugged india acoustic hits",
+            "coke studio india unplugged gems",
+            "bollywood acoustic stripped soulful"
+        )
+        MoodPreset.HINDI -> listOf(
+            "arijit singh vishal mishra soulful hindi",
+            "modern bollywood romantic melodies",
+            "amit trivedi mithoon soothing hindi"
+        )
+        MoodPreset.ODIA -> listOf(
+            "odia romantic evergreen album songs",
+            "humane sagar odia love hits",
+            "odia modern melody songs"
+        )
+        MoodPreset.SAMBALPURI -> listOf(
+            "sambalpuri hit songs mantu chhuria",
+            "sambalpuri folk dance hits",
+            "western odisha sambalpuri classics"
+        )
+        MoodPreset.SOUTH_FOLK -> listOf(
+            "telugu tamil mass hits anirudh dsp",
+            "tollywood kollywood blockbuster songs",
+            "telugu folk hits mangli ram miriyala"
+        )
+        MoodPreset.ENGLISH -> listOf(
+            "english pop rock all time hits",
+            "coldplay imagine dragons weeknd hits",
+            "feel good english pop classics"
+        )
+        MoodPreset.GOLD_2000S -> listOf(
+            "2000s bollywood nostalgia hits kk sonu",
+            "2000s hindi romantic classics emraan pritam",
+            "golden 2000s bollywood evergreen"
+        )
+        MoodPreset.CLASSICAL -> listOf(
+            "indian classical instrumental flute sitar",
+            "hindustani carnatic morning raga",
+            "western classical piano violin masterpieces"
+        )
+        MoodPreset.SOOTHING -> listOf(
+            "peaceful piano ambient sleep calm",
+            "soft instrumental flute night relax",
+            "calm acoustic late night unwind"
+        )
+        MoodPreset.MONSOON_DRIVE -> listOf(
+            "bollywood monsoon long drive songs",
+            "hindi road trip highway cruise",
+            "rainy day hindi odia romantic drive"
+        )
+        MoodPreset.AUTO_PILOT -> listOf(
+            "bollywood feel good driving hits",
+            "indian indie acoustic road trip",
+            "modern hindi english chill drive"
+        )
+    }
 
     private val SEEDS_CLASSICAL = listOf(
         // Pure Indian & Western classical masters — exact artist queries
@@ -472,20 +583,53 @@ object MoodDialMatrix {
             MoodPreset.MONSOON_DRIVE -> pool.addAll(SEEDS_MONSOON_DRIVE)
         }
 
-        // BeatWall v26.0 — Organic Graph-Hopping: weave up to 2 learned Taste-DNA artists for this mood
-        val learnedArtists = SpotifyPrefsStore.getTopArtistsForMood(context, preset.id)
+        // BeatWall v28.0 — Guaranteed Multi-Facet Balanced Seed Picking (no single deity/language takeover!)
         val pickedSeeds = ArrayList<String>(6)
-        val baseShuffled = pool.distinct().shuffled(rng)
-        if (learnedArtists.isNotEmpty() && preset != MoodPreset.AUTO_PILOT) {
-            val hops = learnedArtists.shuffled(rng).take(2)
-            for (artist in hops) {
-                if (pickedSeeds.size < 2) pickedSeeds.add(artist)
+        when (preset) {
+            MoodPreset.SHAKTI_TANDAV -> {
+                // Guaranteed 6-deity balance on EVERY roll: Shiva + Ganesh + Hanuman + Vishnu/Narasimha + Ram + Devi
+                pickedSeeds.add(SHAKTI_SHIVA[rng.nextInt(SHAKTI_SHIVA.size)])
+                pickedSeeds.add(SHAKTI_GANESH[rng.nextInt(SHAKTI_GANESH.size)])
+                pickedSeeds.add(SHAKTI_HANUMAN[rng.nextInt(SHAKTI_HANUMAN.size)])
+                pickedSeeds.add(SHAKTI_VISHNU_NARASIMHA[rng.nextInt(SHAKTI_VISHNU_NARASIMHA.size)])
+                pickedSeeds.add(SHAKTI_RAM[rng.nextInt(SHAKTI_RAM.size)])
+                pickedSeeds.add(SHAKTI_DEVI[rng.nextInt(SHAKTI_DEVI.size)])
+            }
+            MoodPreset.SACRED -> {
+                pickedSeeds.addAll(SACRED_ODIA_JAGANNATH.shuffled(rng).take(2))
+                pickedSeeds.addAll(SACRED_GANESH_VISHNU.shuffled(rng).take(2))
+                pickedSeeds.addAll(SACRED_KRISHNA_RAM.shuffled(rng).take(2))
+            }
+            MoodPreset.MONSOON_DRIVE -> {
+                pickedSeeds.addAll(MONSOON_HINDI.shuffled(rng).take(3))
+                pickedSeeds.addAll(MONSOON_ODIA.shuffled(rng).take(2))
+                pickedSeeds.addAll(MONSOON_ENGLISH.shuffled(rng).take(1))
+            }
+            MoodPreset.ENERGETIC -> {
+                val hindiE = SEEDS_ENERGETIC.take(12).shuffled(rng).take(2)
+                val southE = SEEDS_ENERGETIC.drop(12).take(10).shuffled(rng).take(2)
+                val engE = SEEDS_ENERGETIC.drop(22).shuffled(rng).take(2)
+                pickedSeeds.addAll(hindiE)
+                pickedSeeds.addAll(southE)
+                pickedSeeds.addAll(engE)
+            }
+            else -> {
+                val learnedArtists = SpotifyPrefsStore.getTopArtistsForMood(context, preset.id)
+                val baseShuffled = pool.distinct().shuffled(rng)
+                if (learnedArtists.isNotEmpty() && preset != MoodPreset.AUTO_PILOT) {
+                    val hops = learnedArtists.shuffled(rng).take(1)
+                    for (artist in hops) {
+                        val clean = artist.replace("\"", "").trim()
+                        if (clean.isNotBlank()) pickedSeeds.add("artist:\"$clean\"")
+                    }
+                }
+                for (seed in baseShuffled) {
+                    if (pickedSeeds.size >= 6) break
+                    if (seed !in pickedSeeds) pickedSeeds.add(seed)
+                }
             }
         }
-        for (seed in baseShuffled) {
-            if (pickedSeeds.size >= 6) break
-            if (seed !in pickedSeeds) pickedSeeds.add(seed)
-        }
+        pickedSeeds.shuffle(rng)
 
         val pacingArc = when {
             preset == MoodPreset.AUTO_PILOT && window == CircadianWindow.DAWN_WAKEUP -> PacingArc.SUNRISE_BUILD
@@ -508,21 +652,20 @@ object MoodDialMatrix {
             val (qMinPop, qMaxPop, offset, useYearFilter, era) = when (tier) {
                 0 -> {
                     val useYr = preset == MoodPreset.GOLD_2000S
-                    Quad(42, 100, rng.nextInt(4), useYr, if (useYr) "2000-2016" else "All-Era")
+                    Quad(42, 100, rng.nextInt(3), useYr, if (useYr) "2000-2016" else "All-Era")
                 }
                 1 -> {
-                    val useYr = preset !in setOf(MoodPreset.SACRED, MoodPreset.CLASSICAL, MoodPreset.SOOTHING, MoodPreset.GOLD_2000S, MoodPreset.SAMBALPURI)
-                    val yr = if (preset == MoodPreset.GOLD_2000S) "2005-2015" else "2021-2026"
-                    Quad(24, 92, rng.nextInt(6), useYr, if (useYr) yr else "All-Era")
+                    val useYr = preset == MoodPreset.GOLD_2000S
+                    Quad(24, 92, rng.nextInt(5), useYr, if (useYr) "2005-2015" else "All-Era")
                 }
                 else -> {
-                    val useYr = preset !in setOf(MoodPreset.SACRED, MoodPreset.CLASSICAL, MoodPreset.SOOTHING, MoodPreset.SAMBALPURI) && rng.nextBoolean()
-                    val yr = if (preset == MoodPreset.GOLD_2000S) "2000-2014" else DECADES_ALL[rng.nextInt(DECADES_ALL.size)]
-                    val deepOff = 3 + rng.nextInt(maxOf(4, maxDeepOffset - 2))
-                    Quad(8, 62, deepOff, useYr, if (useYr) yr else "All-Era")
+                    // BeatWall v28.0: NEVER bolt random 1970-1982 years onto modern/devotional queries (fixes Queen leak!)
+                    val useYr = preset == MoodPreset.GOLD_2000S
+                    val deepOff = 2 + rng.nextInt(maxOf(3, maxDeepOffset - 4))
+                    Quad(10, 70, deepOff, useYr, if (useYr) "2000-2014" else "All-Era")
                 }
             }
-            val skipYear = seed.startsWith("artist:") || preset == MoodPreset.ENERGETIC || preset == MoodPreset.SAMBALPURI || preset == MoodPreset.ODIA
+            val skipYear = seed.startsWith("artist:") || preset != MoodPreset.GOLD_2000S
             val fullQuery = if (useYearFilter && !skipYear && !seed.contains("year:")) "$seed year:$era" else seed
             specs.add(
                 DiscoveryQuerySpec(
@@ -543,12 +686,14 @@ object MoodDialMatrix {
             preset.shortLabel
         }
         val dna = "$modeTitle · $popLabel · $headlineEra"
+        val plQueries = playlistQueriesForPreset(preset).shuffled(rng).take(3)
         return MoodRollPlan(
             preset = preset,
             window = window,
             weatherTag = weatherTag,
             pacingArc = pacingArc,
             queries = specs,
+            playlistQueries = plQueries,
             dnaSummary = dna,
             allowLongPieces = allowLong,
             allowRemixes = allowRemixes
@@ -556,13 +701,44 @@ object MoodDialMatrix {
     }
 
     private val HARD_JUNK_REGEX = Regex(
-        """\b(karaoke|8d\s*audio|ringtone|tribute\s*to|made\s*famous\s*by)\b""",
+        """\b(karaoke|8d\s*audio|ringtone|tribute\s*to|made\s*famous\s*by|live\s+at|live\s+in|live\s+from|concert\s+version|cover\s+version)\b|\s-\s*live\b|\(live\)|\[live\]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FAKE_UPLOAD_ARTIST_REGEX = Regex(
+        """(\.wav|\.mp3|lofi|lo-fi|slowed|reverb|karaoke|ringtone|8d\s*audio|tribute|nightcore|sped\s*up)""",
         RegexOption.IGNORE_CASE
     )
     private val SLOWED_REMIX_REGEX = Regex(
-        """\b(slowed|reverb|sped\s*up|lofi\s*flip)\b""",
+        """\b(slowed|reverb|sped\s*up|lofi\s*flip|nightcore)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val TITLE_PAREN_REGEX = Regex("""\([^)]*\)|\[[^\]]*\]""")
+    private val TITLE_DASH_TAIL_REGEX = Regex("""\s[-–—|:]\s.*$""")
+    private val TITLE_NOISE_WORDS_REGEX = Regex(
+        """\b(stotram|stotra|stuti|mantra|ashtakam|ashtak|chalisa|aarti|arti|bhajan|version|remix|live|unplugged|acoustic|reprise|slowed|reverb|official|audio|song|track|full|original|the|shri|sri|shree|om)\b"""
+    )
+    private val TITLE_NON_ALNUM_REGEX = Regex("""[^a-z0-9\s]""")
+
+    fun isCleanArtist(artistName: String): Boolean {
+        if (artistName.isBlank()) return false
+        return !FAKE_UPLOAD_ARTIST_REGEX.containsMatchIn(artistName)
+    }
+
+    /** BeatWall v28.0 — Normalizes song title to its core root so 2 versions of Shiv Tandav / Rudrashtakam NEVER collide in one queue. */
+    fun normalizeTitleRoot(rawTitle: String): String {
+        var s = rawTitle.lowercase(Locale.US)
+        s = TITLE_PAREN_REGEX.replace(s, " ")
+        s = TITLE_DASH_TAIL_REGEX.replace(s, " ")
+        s = TITLE_NOISE_WORDS_REGEX.replace(s, " ")
+        s = TITLE_NON_ALNUM_REGEX.replace(s, " ")
+        s = s.replace(Regex("""\bshiva\b"""), "shiv")
+            .replace(Regex("""\bganesha\b"""), "ganesh")
+            .replace(Regex("""\brudrashtaka\b"""), "rudrashtakam")
+            .replace(Regex("""\btandava\b"""), "tandav")
+            .replace(Regex("""\bmahishasura\s*mardini\b"""), "aigiri nandini")
+        s = s.replace(Regex("""\s+"""), " ").trim()
+        return if (s.length >= 3) s else rawTitle.lowercase(Locale.US).replace(Regex("""[^a-z0-9]"""), "")
+    }
     private val HOLIDAY_REGEX = Regex(
         """\b(christmas|xmas|jingle\s*bells|santa\s*claus|silent\s*night|feliz\s*navidad|mistletoe)\b""",
         RegexOption.IGNORE_CASE
@@ -625,6 +801,12 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
+    /** Positive Indian devotional/epic grounding so Western rock (Queen) or random movie songs NEVER leak into Shakti Tandav. */
+    private val SHAKTI_POSITIVE_GROUNDING_REGEX = Regex(
+        """\b(shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|mourya|hanuman|bajrang|sankat\s*mochan|maruti|narasimha|ugram\s*veeram|vishnu|narayan|narayana|krishna|govind|mahabharat|ram|rama|siya|raghupati|ayodhya|devi|durga|kali|aigiri|mahishasura|bhavani|amba|stotram|stotra|ashtakam|chalisa|mantra|stuti|bhasma|aarambh\s*hai\s*prachand|namo\s*namo|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|nikhar\s*juneja|sounds\s*of\s*isha)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val ODIA_BHAJAN_BLOCK_REGEX = Regex(
         """\b(bhajan|aarti|stotram|chalisa|stuti|kirtan|bhakti|jagannath|tarini|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan)\b""",
         RegexOption.IGNORE_CASE
@@ -641,7 +823,7 @@ object MoodDialMatrix {
         if (GENERAL_JUNK_BLOCK_REGEX.containsMatchIn(hay)) return false
         return when (preset) {
             MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
-            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay)
+            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && SHAKTI_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay)
             MoodPreset.ENERGETIC, MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> SAMBALPURI_VALID_REGEX.containsMatchIn(hay) && !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SOOTHING, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
@@ -650,6 +832,103 @@ object MoodDialMatrix {
             MoodPreset.HINDI, MoodPreset.SOUTH_FOLK, MoodPreset.GOLD_2000S, MoodPreset.MONSOON_DRIVE -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.AUTO_PILOT -> true
         }
+    }
+
+    // BeatWall v28.1 — Real Spotify Artist Genre Purity Shield (from batch GET /v1/artists?ids=...)
+    private val GENRE_INDIAN_WHITELIST = Regex(
+        """(indian|hindi|bollywood|filmi|desi|devotional|bhajan|hindu|mantra|odia|oriya|sambalpuri|bengali|marathi|punjabi|gujarati|tamil|telugu|malayalam|kannada|tollywood|kollywood|mollywood|sandalwood|carnatic|hindustani|classical|raga|qawwali|folk|bhangra|indipop)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GENRE_WESTERN_ROCK_POP_BLOCK = Regex(
+        """(classic rock|hard rock|glam rock|album rock|punk|heavy metal|death metal|thrash|country|k-pop|j-pop|reggaeton|latin|hip hop|gangster rap|trap|drill|edm|dubstep|house|techno)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GENRE_LOUD_BLOCK = Regex(
+        """(heavy metal|death metal|black metal|hardstyle|dubstep|phonk|drill|trap|edm|electro house|big room|rave|punk)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GENRE_NON_ENGLISH_BLOCK = Regex(
+        """(filmi|bollywood|tollywood|kollywood|mollywood|sandalwood|bhajan|devotional|odia|oriya|sambalpuri|bhojpuri|haryanvi|punjabi|marathi|gujarati|bengali|carnatic|hindustani)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Uses real Spotify artist genres[] (batch-fetched via GET /v1/artists) to block genre leaks without penalizing untagged regional artists. */
+    fun isArtistGenreAllowedForPreset(preset: MoodPreset, artistGenres: Set<String>): Boolean {
+        if (artistGenres.isEmpty()) return true
+        val joined = artistGenres.joinToString(" | ")
+        val hasIndian = GENRE_INDIAN_WHITELIST.containsMatchIn(joined)
+        return when (preset) {
+            MoodPreset.SHAKTI_TANDAV, MoodPreset.SACRED -> {
+                if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false else true
+            }
+            MoodPreset.ODIA, MoodPreset.SAMBALPURI -> {
+                if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false else true
+            }
+            MoodPreset.CLASSICAL, MoodPreset.SOOTHING, MoodPreset.UNPLUGGED -> {
+                !GENRE_LOUD_BLOCK.containsMatchIn(joined)
+            }
+            MoodPreset.ENGLISH -> {
+                !GENRE_NON_ENGLISH_BLOCK.containsMatchIn(joined)
+            }
+            else -> true
+        }
+    }
+
+    // BeatWall v28.1 — Sub-Bucket Classifier & Hard Quota Allocator for Multi-Faceted Moods
+    private val BKT_SHIVA = Regex("""\b(shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|bhasma|kedarnath|kaal\s*bhairav|nataraj)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_GANESH = Regex("""\b(ganesh|ganesha|ganpati|gajanana|mourya|morya|vinayak|vakratunda|atharvashirsha|siddhivinayak|bappa)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_HANUMAN = Regex("""\b(hanuman|bajrang|sankat\s*mochan|maruti|anjaneya|pavanputra|kesari\s*nandan)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_VISHNU = Regex("""\b(vishnu|narasimha|ugram\s*veeram|narayan|narayana|krishna|govind|govinda|madhav|achyutam|keshavam|hari|mahabharat|dwarkadhish|jagannath)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_RAM = Regex("""\b(ram|rama|siya|raghupati|ayodhya|raghunandan|janaki|ramayan|ramayana|shri\s*ram)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_DEVI = Regex("""\b(devi|durga|kali|aigiri|mahishasura|bhavani|amba|shakti|navdurga|chamunda|tarini|lakshmi|saraswati|maa)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_ODIA_SACRED = Regex("""\b(jagannath|kalia|srikhetra|puri|tarini|odia|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan|chaka\s*akhi|neelachala)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_SOUTH = Regex("""\b(telugu|tamil|malayalam|kannada|anirudh|thaman|devi\s*sri\s*prasad|dsp|rahman|sid\s*sriram|yuvan|harris\s*jayaraj|sushin\s*shyam|hesam|gv\s*prakash|santhosh\s*narayanan|vikram|leo|jailer|kgf|salaar|rrr|pushpa|baahubali|kalki|devara|animal)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_ODIA = Regex("""\b(odia|odisha|sambalpuri|humane\s*sagar|human\s*sagar|aseema\s*panda|kuldeep\s*pattanaik|swayam\s*padhi|akshaya\s*mohanty|diptirekha|antaras|mantu\s*chhuria|gourav\s*anand|bhabani)\b""", RegexOption.IGNORE_CASE)
+    private val BKT_ENGLISH = Regex("""\b(coldplay|imagine\s*dragons|the\s*weeknd|ed\s*sheeran|linkin\s*park|onerepublic|avicii|alan\s*walker|david\s*guetta|calvin\s*harris|marshmello|dua\s*lipa|maroon\s*5|taylor\s*swift|bruno\s*mars|post\s*malone|billie\s*eilish|hozier|cigarettes\s*after\s*sex|arctic\s*monkeys)\b""", RegexOption.IGNORE_CASE)
+
+    fun classifyTrackBucket(preset: MoodPreset, trackName: String, artistName: String, albumName: String): String {
+        val hay = "$trackName $artistName $albumName"
+        return when (preset) {
+            MoodPreset.SHAKTI_TANDAV -> when {
+                BKT_GANESH.containsMatchIn(hay) -> "ganesh"
+                BKT_HANUMAN.containsMatchIn(hay) -> "hanuman"
+                BKT_VISHNU.containsMatchIn(hay) -> "vishnu"
+                BKT_RAM.containsMatchIn(hay) -> "ram"
+                BKT_DEVI.containsMatchIn(hay) -> "devi"
+                BKT_SHIVA.containsMatchIn(hay) -> "shiva"
+                else -> "epic_other"
+            }
+            MoodPreset.SACRED -> when {
+                BKT_ODIA_SACRED.containsMatchIn(hay) -> "odia_jagannath"
+                BKT_GANESH.containsMatchIn(hay) -> "ganesh"
+                BKT_HANUMAN.containsMatchIn(hay) || BKT_RAM.containsMatchIn(hay) -> "hanuman_ram"
+                BKT_VISHNU.containsMatchIn(hay) -> "krishna_vishnu"
+                BKT_DEVI.containsMatchIn(hay) -> "devi"
+                BKT_SHIVA.containsMatchIn(hay) -> "shiva"
+                else -> "sanskrit_other"
+            }
+            MoodPreset.ENERGETIC -> when {
+                BKT_SOUTH.containsMatchIn(hay) -> "south"
+                BKT_ENGLISH.containsMatchIn(hay) -> "english"
+                else -> "hindi"
+            }
+            MoodPreset.MONSOON_DRIVE -> when {
+                BKT_ODIA.containsMatchIn(hay) -> "odia"
+                BKT_SOUTH.containsMatchIn(hay) -> "south"
+                BKT_ENGLISH.containsMatchIn(hay) -> "english"
+                else -> "hindi"
+            }
+            else -> "default"
+        }
+    }
+
+    /** Hard cap per sub-bucket in a queue so no single deity/language can hog a multi-faceted mood. */
+    fun maxPerBucketForPreset(preset: MoodPreset, targetCount: Int): Int = when (preset) {
+        MoodPreset.SHAKTI_TANDAV -> maxOf(4, (targetCount + 4) / 5)
+        MoodPreset.SACRED -> maxOf(4, (targetCount + 4) / 5)
+        MoodPreset.ENERGETIC -> maxOf(8, (targetCount * 45) / 100)
+        MoodPreset.MONSOON_DRIVE -> maxOf(7, (targetCount * 42) / 100)
+        else -> targetCount
     }
 
     /** Smart query expansion for the widget's 🔍 Quick Mood Search button. */

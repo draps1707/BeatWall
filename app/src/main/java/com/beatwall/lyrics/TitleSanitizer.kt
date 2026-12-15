@@ -156,4 +156,57 @@ object TitleSanitizer {
         }
         return s.replace(MULTI_SPACE, " ").trim()
     }
+
+    /**
+     * BeatWall v28.2 — Generates clean alternate search titles for Indian, Odia, South, and Sanskrit Stotram tracks
+     * (strips subtitles after ':' / '–' / '-', removes leading 'Shri'/'Om', and swaps common transliteration pairs).
+     */
+    fun generateAlternateTitles(title: String): List<String> {
+        val base = title.trim()
+        if (base.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+
+        // 1. Strip subtitle after colon or dash (e.g. "Bhasma Stuti – Ash of Truth" -> "Bhasma Stuti")
+        val beforeSep = base.split(Regex("""\s*[:\u2013\u2014]\s*|\s+-\s+"""), limit = 2).firstOrNull().orEmpty().trim()
+        if (beforeSep.length >= 3 && !beforeSep.equals(base, ignoreCase = true)) {
+            out.add(beforeSep)
+        }
+
+        // 2. Strip leading honorifics ("Shri Hanuman Chalisa" -> "Hanuman Chalisa")
+        val noHonorific = base.replace(Regex("""^(?:shri|sri|shree|om)\s+""", RegexOption.IGNORE_CASE), "").trim()
+        if (noHonorific.length >= 3 && !noHonorific.equals(base, ignoreCase = true)) {
+            out.add(noHonorific)
+        }
+
+        // 3. Common Indian / Sanskrit transliteration variants
+        var swapped = base
+        val swaps = listOf(
+            Regex("""\bShiva\b""", RegexOption.IGNORE_CASE) to "Shiv",
+            Regex("""\bShiv\b""", RegexOption.IGNORE_CASE) to "Shiva",
+            Regex("""\bGanesha\b""", RegexOption.IGNORE_CASE) to "Ganesh",
+            Regex("""\bGanesh\b""", RegexOption.IGNORE_CASE) to "Ganesha",
+            Regex("""\bTandava\b""", RegexOption.IGNORE_CASE) to "Tandav",
+            Regex("""\bTandav\b""", RegexOption.IGNORE_CASE) to "Tandava",
+            Regex("""\bStotram\b""", RegexOption.IGNORE_CASE) to "Stotra",
+            Regex("""\bRudrashtaka\b""", RegexOption.IGNORE_CASE) to "Rudrashtakam",
+            Regex("""\bAarti\b""", RegexOption.IGNORE_CASE) to "Arti",
+            Regex("""\bShree\b""", RegexOption.IGNORE_CASE) to "Shri"
+        )
+        for ((rx, rep) in swaps) {
+            if (rx.containsMatchIn(base)) {
+                val cand = rx.replace(base, rep).trim()
+                if (!cand.equals(base, ignoreCase = true)) {
+                    swapped = cand
+                    out.add(cand)
+                    break
+                }
+            }
+        }
+        if (swapped != base && noHonorific != base) {
+            val combo = swapped.replace(Regex("""^(?:shri|sri|shree|om)\s+""", RegexOption.IGNORE_CASE), "").trim()
+            if (combo.length >= 3 && !combo.equals(base, ignoreCase = true)) out.add(combo)
+        }
+
+        return out.toList().take(3)
+    }
 }

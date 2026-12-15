@@ -1079,6 +1079,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         refreshUi()
         refreshSkyCard()
         refreshGalleryCard()
+        SpotifyMoodEngine.scheduleBackgroundPreWarm(this, delayMs = 2500L)
         MoodDialWidgetProvider.refreshAllWidgets(applicationContext)
         updateBeatAudioUi()
         updateScriptPills()

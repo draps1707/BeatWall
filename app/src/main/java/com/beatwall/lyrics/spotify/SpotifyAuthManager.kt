@@ -23,7 +23,7 @@ object SpotifyAuthManager {
     private const val AUTH_URL = "https://accounts.spotify.com/authorize"
     private const val TOKEN_URL = "https://accounts.spotify.com/api/token"
     private const val SCOPES =
-        "user-read-private user-library-read user-library-modify user-read-recently-played " +
+        "user-read-private user-library-read user-library-modify user-read-recently-played user-top-read user-follow-read " +
             "playlist-read-private playlist-modify-private playlist-modify-public " +
             "user-modify-playback-state user-read-playback-state"
 
@@ -105,6 +105,8 @@ object SpotifyAuthManager {
             return@withContext Result.failure(IllegalStateException("Empty access token"))
         }
         SpotifyPrefsStore.saveTokens(context, access, refresh, expiresIn)
+        SpotifyPrefsStore.invalidateLikedTracksCache(context)
+        SpotifyMoodEngine.invalidateTasteAndPreWarmCache()
         val profile = fetchAndSaveProfile(context, access)
         Result.success(profile ?: "Spotify Connected")
     }
