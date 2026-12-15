@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
+import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -442,8 +443,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         isLock: Boolean = false,
         beatMid: Float = 0f,
         beatBass: Float = 0f,
-        beatHit: Float = 0f,
-        moodTintColor: Int = 0
+        beatHit: Float = 0f
     ) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastStepMs < 6L) return // Prevent 2x step speed if both Lock & Home draw simultaneously
@@ -479,7 +479,8 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         isLock: Boolean = false,
         beatMid: Float = 0f,
         beatBass: Float = 0f,
-        beatHit: Float = 0f
+        beatHit: Float = 0f,
+        moodTintColor: Int = 0
     ) {
         if (width <= 0 || height <= 0 || masterAlpha <= 2) return
 
