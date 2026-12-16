@@ -114,6 +114,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="5300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -127,6 +129,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetAutoTitle"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -138,6 +141,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetAutoSub"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
@@ -157,6 +161,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetHeroPeekLabel"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -168,6 +173,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetHeroPeekTrack"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
@@ -188,6 +194,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetHeroRouteLabel"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
@@ -199,6 +206,7 @@
 
                     <TextView
                         android:id="@+id/txtWidgetHeroRouteSub"
+                        android:includeFontPadding="false"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
@@ -259,6 +267,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="6100"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -321,6 +331,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="8900"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -382,6 +394,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="11300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -452,6 +466,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="7300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -514,6 +530,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="10300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -575,6 +593,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="13100"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -645,6 +665,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="6700"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -707,6 +729,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="9700"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -768,6 +792,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="12700"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -838,6 +864,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="7900"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -900,6 +928,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="10900"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -961,6 +991,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="13700"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -1031,6 +1063,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="8300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -1093,6 +1127,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="12100"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
@@ -1154,6 +1190,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:flipInterval="14900"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">

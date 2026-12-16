@@ -303,11 +303,14 @@ class MoodSearchActivity : Activity() {
         }
         val appCtx = applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
+        val modeToUse = selectedMode
         SpotifyPrefsStore.recordRecentSearch(appCtx, q)
-        MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Searching \"$q\"...")
+        MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "AI DJ · Rolling \"$q\"...")
+        // BeatWall v30.1 — Dismiss popup IMMEDIATELY (0 ms) so UI never freezes while AI DJ rolls!
+        finishCleanly()
         scope.launch {
             try {
-                val res = SpotifyMoodEngine.triggerCustomSearch(this@MoodSearchActivity, q, selectedMode)
+                val res = SpotifyMoodEngine.triggerCustomSearch(appCtx, q, modeToUse)
                 mainHandler.post {
                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                 }
@@ -317,8 +320,6 @@ class MoodSearchActivity : Activity() {
                     Toast.makeText(appCtx, "Search couldn't complete — try again", Toast.LENGTH_SHORT).show()
                 }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
-            } finally {
-                mainHandler.post { finishCleanly() }
             }
         }
     }

@@ -244,7 +244,7 @@ Rules:
 - wallpaper_mood must be one of: ENERGETIC, DJ_EDM, UNPLUGGED, HINDI, ODIA, SAMBALPURI, SOUTH_FOLK, ENGLISH, GOLD_2000S, SACRED, CLASSICAL, SOOTHING, SHAKTI_TANDAV, MONSOON_DRIVE, MASHUPS, AUTO_PILOT.
 - arc_mode must be one of: BUILD_PEAK, CRUISE, WIND_DOWN, TWO_ACT.
 Return ONLY valid JSON:
-{"intent":"CONTEXT_MOOD","operator_queries":["..."],"broad_queries":["...","..."],"yt_music_query":"...","allow_remixes_mashups":false,"exclude_terms":["..."],"min_energy":null,"max_energy":null,"target_energy":0.7,"target_bpm":115,"arc_mode":"CRUISE","wallpaper_mood":"HINDI","dj_badge":"DJ · Short Label","seed_from_now":false}
+{"intent":"CONTEXT_MOOD","operator_queries":["..."],"broad_queries":["...","..."],"yt_music_query":"...","allow_remixes_mashups":false,"exclude_terms":["..."],"min_energy":null,"max_energy":null,"target_energy":0.7,"target_bpm":115,"arc_mode":"CRUISE","wallpaper_mood":"HINDI","dj_badge":"DJ · Shiv Tandav","seed_from_now":false}
 """.trimIndent()
     }
 
@@ -263,7 +263,11 @@ Return ONLY valid JSON:
             val targetBpm = optNullableFloat(o, "target_bpm", 55f, 195f) ?: local.targetBpm
             val arc = DjArcMode.fromId(o.optString("arc_mode", local.arcMode.id))
             val wpMood = parseMoodPresetOrNull(o.optString("wallpaper_mood", "")) ?: local.wallpaperMood
-            val badge = o.optString("dj_badge", "").trim().take(28).ifBlank { local.djBadge }
+            val rawBadge = o.optString("dj_badge", "").trim().take(28)
+            val badgeLow = rawBadge.lowercase(Locale.US)
+            val badge = if (rawBadge.isBlank() || badgeLow.contains("short label") || badgeLow.contains("vibe title") || rawBadge.contains("<")) {
+                local.djBadge
+            } else rawBadge
             val seedNow = o.optBoolean("seed_from_now", local.seedFromNowPlaying)
             val needsPass2 = intent !in setOf("EXACT_SONG", "ALBUM") || excludes.isNotEmpty() || allowRemix
 
