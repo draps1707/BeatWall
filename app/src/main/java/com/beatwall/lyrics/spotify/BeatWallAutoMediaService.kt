@@ -14,6 +14,10 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import android.net.Uri
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -50,6 +54,60 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var tracker: MediaSessionTracker
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var pausedByTransientFocus: Boolean = false
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val cur = tracker.getCurrentState()
+                if (cur != null && cur.isPlaying) {
+                    pausedByTransientFocus = true
+                    tracker.pauseIfPlaying()
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByTransientFocus) {
+                    pausedByTransientFocus = false
+                    mainHandler.postDelayed({
+                        val resumed = tracker.resumePlayback()
+                        if (!resumed) {
+                            serviceScope.launch {
+                                SpotifyMoodEngine.resumePausedSpotifyPlayback(applicationContext)
+                            }
+                        }
+                    }, 280L)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocus = false
+            }
+        }
+    }
+
+    private fun requestCarAudioFocus() {
+        try {
+            val am = audioManager ?: return
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                .build().also { audioFocusRequest = it }
+            am.requestAudioFocus(req)
+        } catch (_: Throwable) {}
+    }
+
+    private fun abandonCarAudioFocus() {
+        try {
+            val am = audioManager ?: return
+            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } catch (_: Throwable) {}
+    }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
@@ -87,6 +145,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     override fun onCreate() {
         super.onCreate()
         tracker = MediaSessionTracker.getInstance(applicationContext)
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         mediaSession = MediaSessionCompat(this, "BeatWallAutoSession").apply {
             setCallback(sessionCallback)
             setPlaybackState(buildPlaybackState(PlaybackStateCompat.STATE_PAUSED, 0L, null))
@@ -151,8 +210,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             }
             if (state.isPlaying) {
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
+                requestCarAudioFocus()
             }
-            val displaySubtitle = transientStatusText ?: state.artist.ifBlank { "BeatWall Drive" }
+            val activeMoodLabel = SpotifyPrefsStore.getLastDnaLabel(applicationContext)
+                .replace(" · Mixed Bag · Multi-Era", "")
+                .trim()
+                .take(24)
+            val artistClean = state.artist.ifBlank { "BeatWall Drive" }
+            val displaySubtitle = transientStatusText ?: if (activeMoodLabel.isNotBlank() && !artistClean.contains(activeMoodLabel, ignoreCase = true)) {
+                "$artistClean · $activeMoodLabel"
+            } else {
+                artistClean
+            }
             val albumLabel = resolveAlbumLabel(state.title)
             val metaBuilder = MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title.ifBlank { "BeatWall MoodDial" })
@@ -244,6 +313,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             ROOT_ID -> {
                 items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive))
                 items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods))
+                items.add(buildBrowsableTab(TAB_AI_DJ, "AI DJ", R.drawable.ic_auto_tab_ai))
             }
             TAB_DRIVE -> {
                 val window = MoodDialMatrix.detectLiveWindow(applicationContext)
@@ -281,14 +351,75 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             }
             TAB_MOODS -> {
                 for (entry in MOOD_CARDS) {
+                    val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(applicationContext, entry.preset.id)
+                    val liveSub = cachedQ.firstOrNull()?.let { (_, t, a) ->
+                        if (t.isNotBlank()) "▶ $t${if (a.isNotBlank()) " · $a" else ""}" else entry.subtitle
+                    } ?: entry.subtitle
                     items.add(
                         buildPlayableItem(
                             mediaId = "$PREFIX_MOOD${entry.preset.id}",
                             title = entry.preset.shortLabel,
-                            subtitle = entry.subtitle,
+                            subtitle = liveSub,
                             monogram = entry.monogram,
                             accentColor = entry.accentColor,
                             secondaryColor = entry.secondaryColor
+                        )
+                    )
+                }
+            }
+            TAB_AI_DJ -> {
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_AI_UPBEAT,
+                        title = "⚡ More Upbeat",
+                        subtitle = "Raise BPM & energy from current song",
+                        monogram = "⚡",
+                        accentColor = 0xFFF97316.toInt(),
+                        secondaryColor = 0xFF9A3412.toInt()
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_AI_CALM,
+                        title = "🌙 Slow It Down",
+                        subtitle = "Shift to soothing acoustic & lower BPM",
+                        monogram = "🌙",
+                        accentColor = 0xFF14B8A6.toInt(),
+                        secondaryColor = 0xFF115E59.toInt()
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_AI_PIVOT,
+                        title = "🎯 Pivot Vibe",
+                        subtitle = "Steer away from current track via ReccoBeats + Groq",
+                        monogram = "🎯",
+                        accentColor = 0xFFA855F7.toInt(),
+                        secondaryColor = 0xFF581C87.toInt()
+                    )
+                )
+                val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
+                val curPlayerLabel = if (curPref == MoodPlayerPref.YT_MUSIC) "YT Music → Tap for Spotify" else "Spotify → Tap for YT Music"
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_SWITCH_PLAYER,
+                        title = "🔀 Switch Player",
+                        subtitle = curPlayerLabel,
+                        monogram = "⇄",
+                        accentColor = 0xFF38BDF8.toInt(),
+                        secondaryColor = 0xFF075985.toInt()
+                    )
+                )
+                val recents = SpotifyPrefsStore.getRecentSearches(applicationContext).take(6)
+                for (q in recents) {
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = "$PREFIX_AI_SEARCH$q",
+                            title = "✦ $q",
+                            subtitle = "Recent AI DJ Search",
+                            monogram = "DJ",
+                            accentColor = 0xFF4ADE80.toInt(),
+                            secondaryColor = 0xFF14532D.toInt()
                         )
                     )
                 }
@@ -299,12 +430,33 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {
         override fun onPlay() {
+            requestCarAudioFocus()
+            pausedByTransientFocus = false
             val cur = tracker.getCurrentState()
-            if (cur != null && !cur.isPlaying && cur.title.isNotBlank()) {
-                tracker.togglePlayPause()
-            } else {
-                triggerDriveMood(MoodPreset.AUTO_PILOT)
+            val lastKnownTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(applicationContext)
+            if (cur != null && cur.title.isNotBlank()) {
+                if (!cur.isPlaying) {
+                    val ok = tracker.resumePlayback()
+                    if (!ok) {
+                        serviceScope.launch {
+                            SpotifyMoodEngine.resumePausedSpotifyPlayback(applicationContext)
+                        }
+                    }
+                }
+                return
             }
+            if (!lastKnownTitle.isNullOrBlank()) {
+                val ok = tracker.resumePlayback()
+                if (ok) return
+                serviceScope.launch {
+                    val webOk = SpotifyMoodEngine.resumePausedSpotifyPlayback(applicationContext)
+                    if (!webOk) {
+                        triggerDriveMood(MoodPreset.AUTO_PILOT)
+                    }
+                }
+                return
+            }
+            triggerDriveMood(MoodPreset.AUTO_PILOT)
         }
 
         override fun onPause() {
@@ -373,6 +525,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 CUSTOM_ACTION_LOVE -> triggerDriveLove()
                 CUSTOM_ACTION_RADIO -> triggerDriveRadio()
                 CUSTOM_ACTION_DISLIKE -> triggerDriveDislike()
+                CUSTOM_ACTION_PIVOT -> triggerDrivePivot()
+                CUSTOM_ACTION_SWITCH_PLAYER -> triggerDriveSwitchPlayer()
             }
         }
 
@@ -381,6 +535,11 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             when {
                 id == ACTION_RADIO -> triggerDriveRadio()
                 id == ACTION_LOVE -> triggerDriveLove()
+                id == ACTION_AI_UPBEAT -> triggerDriveSearch("more upbeat than this")
+                id == ACTION_AI_CALM -> triggerDriveSearch("slow it down acoustic calm")
+                id == ACTION_AI_PIVOT -> triggerDrivePivot()
+                id == ACTION_SWITCH_PLAYER -> triggerDriveSwitchPlayer()
+                id.startsWith(PREFIX_AI_SEARCH) -> triggerDriveSearch(id.removePrefix(PREFIX_AI_SEARCH))
                 id.startsWith(PREFIX_MOOD) -> {
                     val preset = MoodPreset.fromId(id.removePrefix(PREFIX_MOOD))
                     triggerDriveMood(preset)
@@ -401,6 +560,39 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             } else {
                 triggerDriveSearch(clean)
             }
+        }
+    }
+
+    private fun triggerDrivePivot() {
+        val appCtx = applicationContext
+        val seq = commandSeq.incrementAndGet()
+        activeCommandJob?.cancel()
+        isRollingCommand = true
+        updateSessionStatus("Pivoting Vibe...", "AI DJ · ReccoBeats + Groq", PlaybackStateCompat.STATE_BUFFERING)
+        activeCommandJob = serviceScope.launch {
+            try {
+                val res = SpotifyMoodEngine.triggerManualPivotVibe(appCtx)
+                if (seq == commandSeq.get()) {
+                    isRollingCommand = false
+                    updateSessionStatus(res.dnaSummary.ifBlank { "DJ · Pivoted" }, res.message, if (res.success) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED)
+                }
+            } catch (_: Throwable) {
+                if (seq == commandSeq.get()) isRollingCommand = false
+            }
+        }
+    }
+
+    private fun triggerDriveSwitchPlayer() {
+        val appCtx = applicationContext
+        val cur = SpotifyPrefsStore.getPlayerPref(appCtx)
+        val next = if (cur == MoodPlayerPref.YT_MUSIC) MoodPlayerPref.SPOTIFY else MoodPlayerPref.YT_MUSIC
+        SpotifyPrefsStore.setPlayerPref(appCtx, next)
+        val label = if (next == MoodPlayerPref.YT_MUSIC) "YouTube Music" else "Spotify"
+        MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+        notifyChildrenChanged(TAB_AI_DJ)
+        mainHandler.post {
+            Toast.makeText(appCtx, "Player → $label", Toast.LENGTH_SHORT).show()
+            updateSessionStatus("Player → $label", "BeatWall AI DJ", PlaybackStateCompat.STATE_PAUSED)
         }
     }
 
@@ -608,6 +800,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     R.drawable.ic_auto_dislike
                 ).build()
             )
+            .addCustomAction(
+                PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_ACTION_PIVOT,
+                    "Pivot Vibe",
+                    R.drawable.ic_auto_pivot
+                ).build()
+            )
+            .addCustomAction(
+                PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_ACTION_SWITCH_PLAYER,
+                    "Switch Player",
+                    R.drawable.ic_auto_tab_ai
+                ).build()
+            )
         if (!errorMessage.isNullOrBlank()) {
             builder.setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, errorMessage)
         }
@@ -769,15 +975,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val cx = size * 0.5f
         val cy = size * 0.5f
 
-        // Full-bleed rich diagonal dual-tone jewel gradient
+        // BeatWall v30.2 — Dark OLED Metro Tile (deep #0E1017 + subtle tint + bold left accent bar)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, size.toFloat(), size.toFloat(),
-                colorA, colorB,
+                ColorUtils.blendARGB(0xFF0E1017.toInt(), colorA, 0.24f),
+                ColorUtils.blendARGB(0xFF090A0F.toInt(), colorB, 0.18f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorA }
+        canvas.drawRect(0f, 0f, size * 0.085f, size.toFloat(), barPaint)
 
         // Luminous top-left specular bloom for depth & glass richness
         val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -844,6 +1053,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val ROOT_ID = "beatwall_root"
         private const val TAB_DRIVE = "tab_drive"
         private const val TAB_MOODS = "tab_moods"
+        private const val TAB_AI_DJ = "tab_ai_dj"
+        private const val ACTION_AI_UPBEAT = "action:ai_upbeat"
+        private const val ACTION_AI_CALM = "action:ai_calm"
+        private const val ACTION_AI_PIVOT = "action:ai_pivot"
+        private const val ACTION_SWITCH_PLAYER = "action:switch_player"
+        private const val PREFIX_AI_SEARCH = "aisearch:"
+        private const val CUSTOM_ACTION_PIVOT = "com.beatwall.lyrics.AUTO_PIVOT"
+        private const val CUSTOM_ACTION_SWITCH_PLAYER = "com.beatwall.lyrics.AUTO_SWITCH_PLAYER"
         private const val PREFIX_MOOD = "play:"
         private const val ACTION_RADIO = "action:radio"
         private const val ACTION_LOVE = "action:love"

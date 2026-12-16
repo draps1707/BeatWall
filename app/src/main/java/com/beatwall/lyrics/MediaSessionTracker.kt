@@ -213,6 +213,19 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
     }
 
+    fun resumePlayback(): Boolean {
+        val ctrl = resolveBestController() ?: return false
+        return try {
+            val st = ctrl.playbackState?.state
+            if (st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) {
+                ctrl.transportControls.play()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun skipToNext(): Boolean {
         val ctrl = resolveBestController() ?: return false
         return try {

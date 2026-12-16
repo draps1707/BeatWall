@@ -2352,6 +2352,89 @@ object SpotifyMoodEngine {
         }
     }
 
+    /**
+     * BeatWall v30.2 — True Resume for Android Auto Play button & post-Voice-Search recovery:
+     * Sends a 1-shot PUT /v1/me/player/play with NO context_uri (resumes exact paused track at
+     * exact millisecond via cached S23 Ultra device ID), falling back to targeted MEDIA_PLAY.
+     */
+    suspend fun resumePausedSpotifyPlayback(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        if (SpotifyPrefsStore.isConnected(appCtx)) {
+            val token = SpotifyAuthManager.getValidAccessToken(appCtx)
+            if (!token.isNullOrBlank()) {
+                val phoneId = lastKnownPhoneDeviceId ?: findSmartphoneDeviceId(token)?.also { lastKnownPhoneDeviceId = it }
+                if (!phoneId.isNullOrBlank()) {
+                    val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
+                    val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$encId", "")
+                    if (code in 200..299) return@withContext true
+                }
+            }
+        }
+        sendTargetedMediaPlayButton(appCtx, PKG_SPOTIFY)
+    }
+
+    /**
+     * BeatWall v30.2 — 1-Tap Manual "Pivot Vibe" for Android Auto AI DJ tab & overflow menu:
+     * Uses the currently playing track as negativeSeed in ReccoBeats + Groq Pass 2 to shift the
+     * queue immediately to a fresher, related vibe.
+     */
+    suspend fun triggerManualPivotVibe(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
+        val nowArtist = SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx)
+        val token = SpotifyAuthManager.getValidAccessToken(appCtx)
+            ?: return@withContext MoodLaunchResult(false, "Connect Spotify first")
+        val (_, qSnap) = getActiveQueueSnapshot(appCtx)
+        val lowNow = nowTitle.trim().lowercase(Locale.US)
+        val curId = qSnap.firstOrNull { it.title.trim().lowercase(Locale.US) == lowNow }
+            ?.uri?.substringAfterLast(":")?.trim().orEmpty()
+        val negSeeds = if (curId.isNotBlank()) listOf(curId) else emptyList()
+        val posSeeds = qSnap.map { it.uri.substringAfterLast(":") }
+            .filter { it.isNotBlank() && it !in negSeeds }
+            .shuffled().take(2)
+        if (posSeeds.isEmpty()) {
+            return@withContext triggerCustomSearch(appCtx, "fresh upbeat mix without $nowArtist".trim(), SearchModeFilter.AUTO)
+        }
+        val recs = ReccoBeatsClient.fetchRecommendationCandidates(
+            seeds = posSeeds,
+            negativeSeeds = negSeeds,
+            size = 18,
+            timeoutMs = 1_100
+        )
+        val clean = recs.filter { t ->
+            t.id !in negSeeds &&
+                MoodDialMatrix.isCleanArtist(t.primaryArtistName) &&
+                MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false)
+        }
+        if (clean.size < 4) {
+            return@withContext triggerCustomSearch(appCtx, "fresh mix without $nowArtist".trim(), SearchModeFilter.AUTO)
+        }
+        val phys = ReccoBeatsClient.fetchAudioFeaturesBatch(clean.map { it.id }, timeoutMs = 800)
+        val bp = DjSearchBlueprint(
+            rawQuery = "Pivot away from $nowArtist to a fresher vibe",
+            cleanQuery = "fresher vibe",
+            intent = "CONTEXT_MOOD",
+            spotifyOperatorQueries = emptyList(),
+            spotifyBroadQueries = emptyList(),
+            ytMusicQuery = "",
+            allowRemixesMashups = false,
+            excludeTerms = listOf(nowArtist.lowercase(Locale.US)).filter { it.isNotBlank() },
+            djBadge = "DJ · Pivoted Vibe",
+            needsGroqPass2 = true
+        )
+        val curated = AiDjBrain.curateTracklistWithGroq(appCtx, bp, clean, phys)
+        val finalTracks = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(curated, phys, DjArcMode.CRUISE, false)).take(18)
+        val (plId, plErr) = ensureMoodDialPlaylist(appCtx, token, "DJ · Pivoted Vibe")
+        if (plId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
+        val (ok, repErr) = replacePlaylistItems(token, plId, finalTracks.map { it.uri })
+        if (!ok) return@withContext MoodLaunchResult(false, "Could not pivot ($repErr)")
+        SpotifyPrefsStore.recordServedTrackIds(appCtx, finalTracks.map { it.id })
+        SpotifyPrefsStore.setLastDnaLabel(appCtx, "DJ · Pivoted Vibe")
+        publishActiveQueue(appCtx, "DJ · Pivoted Vibe", finalTracks.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) })
+        wakeAndPlaySpotifyContext(appCtx, token, "spotify:playlist:$plId", plId)
+        MoodLaunchResult(true, "Pivoted Vibe · ${finalTracks.size} fresh tracks", "DJ · Pivoted Vibe", finalTracks.size)
+    }
+
     /** BeatWall v26.5 — Endless Highway Auto-Refill: silently appends 12 fresh purity-gated tracks near queue end. */
     fun onTrackChangedCheckAutoRefill(context: Context, title: String, artist: String, packageName: String) {
         if (packageName != PKG_SPOTIFY || title.isBlank()) return

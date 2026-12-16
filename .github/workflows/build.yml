@@ -1,4 +1,4 @@
-name: Build BeatWall v30.1 APK
+name: Build BeatWall v30.2 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v30.1)
+      - name: Build Signed Release APK (v30.2)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v30.1.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v30.2.apk
 
-      - name: Upload BeatWall v30.1 Release APK Artifact
+      - name: Upload BeatWall v30.2 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v30.1-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v30.1.apk"
+          name: BeatWall-v30.2-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v30.2.apk"
 
-      - name: Publish GitHub Release v30.1
+      - name: Publish GitHub Release v30.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v30.1
-          name: BeatWall v30.1
-          body: "BeatWall v30.1 Lyrics Perfection & The Ultimate Edition — 24 Lyric Designs, 10 Fonts & 14 Audio-Art Worlds — Parallel LRCLIB + multi-artist retry & en-dash title cleaner (zero missing mega-hits, zero poisoned cache), 8 genuinely distinct upright lyric designs (Editorial Margin, Cinema Monolith, Ghost Echo Watermark, Swiss Timecode, Duet Left/Right Split, Zero-Wobble Kinetic Spotlight, Book Poetry Serif, Sacred Manuscript) with anti-repeat rotation & Settings style picker, vsync-locked zero-stutter scrolling, smooth mid-song lyric fade-in, dimmed margin-biased golden notes, and schwa-clean offline Devanagari/Odia Romanizer."
-          files: "**/app/build/outputs/apk/release/BeatWall-v30.1.apk"
+          tag_name: v30.2
+          name: BeatWall v30.2
+          body: "BeatWall v30.2 Lyrics Perfection & The Ultimate Edition — 24 Lyric Designs, 10 Fonts & 14 Audio-Art Worlds — Parallel LRCLIB + multi-artist retry & en-dash title cleaner (zero missing mega-hits, zero poisoned cache), 8 genuinely distinct upright lyric designs (Editorial Margin, Cinema Monolith, Ghost Echo Watermark, Swiss Timecode, Duet Left/Right Split, Zero-Wobble Kinetic Spotlight, Book Poetry Serif, Sacred Manuscript) with anti-repeat rotation & Settings style picker, vsync-locked zero-stutter scrolling, smooth mid-song lyric fade-in, dimmed margin-biased golden notes, and schwa-clean offline Devanagari/Odia Romanizer."
+          files: "**/app/build/outputs/apk/release/BeatWall-v30.2.apk"
           fail_on_unmatched_files: false

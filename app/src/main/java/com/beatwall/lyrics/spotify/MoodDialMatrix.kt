@@ -440,8 +440,8 @@ object MoodDialMatrix {
         }
         val route = SpotifyPrefsStore.getRecentAudioRouteContext(context)
         val vibe = when (window) {
-            CircadianWindow.DAWN_WAKEUP -> if (route == "CAR") "Prabhati · Shakti Lift" else "Prabhati · Temple Bhakti"
-            CircadianWindow.MORNING_FOCUS -> "Shakti · Raga · Crisp Hits"
+            CircadianWindow.DAWN_WAKEUP -> "Prabhati · Temple Bhakti"
+            CircadianWindow.MORNING_FOCUS -> "Morning Bhakti · Shakti Stotram"
             CircadianWindow.AFTERNOON_CRUISE -> "Odia · 2000s · Hindi Pop"
             CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Monsoon · Long Drive" else "Power Mix · Odisha · Global"
             CircadianWindow.TWILIGHT_UNPLUGGED -> "Unplugged · Soulful Drive"
