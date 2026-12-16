@@ -640,6 +640,12 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitFullListen(appContext, outgoingState.artist)
                 } else if (playedMs in 2_500L..15_000L) {
                     com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitShortSkip(appContext, outgoingState.artist)
+                    com.beatwall.lyrics.spotify.SpotifyMoodEngine.onShortSkipCheckPivot(
+                        appContext,
+                        outgoingState.title,
+                        outgoingState.artist,
+                        outgoingState.packageName
+                    )
                 }
             }
             artLoadedForTrackKey = null

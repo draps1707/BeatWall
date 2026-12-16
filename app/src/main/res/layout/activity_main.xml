@@ -1038,6 +1038,108 @@
                                 android:textStyle="bold"
                                 app:backgroundTint="#86EFAC"
                                 app:cornerRadius="14dp" />
+
+                            <!-- BeatWall v30.0: Personal AI DJ Brain (Tier 1 Offline + Gemini + Groq + ReccoBeats) -->
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:letterSpacing="0.06"
+                                android:text="PERSONAL AI DJ BRAIN (FREE)"
+                                android:textColor="#A7F3D0"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnAiDjToggle"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:layout_marginTop="6dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="AI DJ Brain: ON (Hybrid)"
+                                android:textAllCaps="false"
+                                android:textColor="#052E16"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="#4ADE80"
+                                app:cornerRadius="12dp" />
+
+                            <EditText
+                                android:id="@+id/edtGeminiApiKey"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:backgroundTint="#3F3F46"
+                                android:hint="Google Gemini API Key (optional, free)"
+                                android:inputType="textPassword|textNoSuggestions"
+                                android:singleLine="true"
+                                android:textColor="#F4F4F5"
+                                android:textColorHint="#71717A"
+                                android:textSize="12sp" />
+
+                            <EditText
+                                android:id="@+id/edtGeminiModelId"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:backgroundTint="#3F3F46"
+                                android:hint="Gemini Model (gemini-3.1-flash-lite)"
+                                android:inputType="textNoSuggestions"
+                                android:singleLine="true"
+                                android:textColor="#E4E4E7"
+                                android:textColorHint="#71717A"
+                                android:textSize="11.5sp" />
+
+                            <EditText
+                                android:id="@+id/edtGroqApiKey"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:backgroundTint="#3F3F46"
+                                android:hint="Groq API Key (optional, free)"
+                                android:inputType="textPassword|textNoSuggestions"
+                                android:singleLine="true"
+                                android:textColor="#F4F4F5"
+                                android:textColorHint="#71717A"
+                                android:textSize="12sp" />
+
+                            <EditText
+                                android:id="@+id/edtGroqModelId"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:backgroundTint="#3F3F46"
+                                android:hint="Groq Model (openai/gpt-oss-20b)"
+                                android:inputType="textNoSuggestions"
+                                android:singleLine="true"
+                                android:textColor="#E4E4E7"
+                                android:textColorHint="#71717A"
+                                android:textSize="11.5sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnSaveTestAiKeys"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="8dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="Save &amp; Test AI DJ Keys"
+                                android:textAllCaps="false"
+                                android:textColor="#E0E7FF"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="#312E81"
+                                app:cornerRadius="12dp" />
+
+                            <TextView
+                                android:id="@+id/txtAiDjStatus"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:text="Tier 1 Offline Brain + ReccoBeats Ready"
+                                android:textColor="#94A3B8"
+                                android:textSize="11sp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>

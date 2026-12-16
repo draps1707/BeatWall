@@ -130,6 +130,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var txtSpotifyStatus: TextView
     private lateinit var btnCopySpotifyUri: Button
     private lateinit var edtSpotifyClientId: EditText
+    private lateinit var btnAiDjToggle: Button
+    private lateinit var edtGeminiApiKey: EditText
+    private lateinit var edtGeminiModelId: EditText
+    private lateinit var edtGroqApiKey: EditText
+    private lateinit var edtGroqModelId: EditText
+    private lateinit var btnSaveTestAiKeys: Button
+    private lateinit var txtAiDjStatus: TextView
     private lateinit var btnDiscoveryPure: Button
     private lateinit var btnDiscoveryBalanced: Button
     private lateinit var btnPlayerAuto: Button
@@ -268,6 +275,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         txtSpotifyStatus = findViewById(R.id.txtSpotifyStatus)
         btnCopySpotifyUri = findViewById(R.id.btnCopySpotifyUri)
         edtSpotifyClientId = findViewById(R.id.edtSpotifyClientId)
+        btnAiDjToggle = findViewById(R.id.btnAiDjToggle)
+        edtGeminiApiKey = findViewById(R.id.edtGeminiApiKey)
+        edtGeminiModelId = findViewById(R.id.edtGeminiModelId)
+        edtGroqApiKey = findViewById(R.id.edtGroqApiKey)
+        edtGroqModelId = findViewById(R.id.edtGroqModelId)
+        btnSaveTestAiKeys = findViewById(R.id.btnSaveTestAiKeys)
+        txtAiDjStatus = findViewById(R.id.txtAiDjStatus)
         btnDiscoveryPure = findViewById(R.id.btnDiscoveryPure)
         btnDiscoveryBalanced = findViewById(R.id.btnDiscoveryBalanced)
         btnPlayerAuto = findViewById(R.id.btnPlayerAuto)
@@ -696,6 +710,52 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
 
     private fun setupSpotifyMoodDialCard() {
         edtSpotifyClientId.setText(SpotifyPrefsStore.getClientId(this))
+        edtGeminiApiKey.setText(SpotifyPrefsStore.getGeminiApiKey(this))
+        edtGeminiModelId.setText(SpotifyPrefsStore.getGeminiModelId(this))
+        edtGroqApiKey.setText(SpotifyPrefsStore.getGroqApiKey(this))
+        edtGroqModelId.setText(SpotifyPrefsStore.getGroqModelId(this))
+
+        fun refreshAiDjUi() {
+            val on = SpotifyPrefsStore.isAiDjEnabled(this)
+            btnAiDjToggle.text = if (on) "AI DJ Brain: ON (Hybrid)" else "AI DJ Brain: OFF (Offline Local Only)"
+            btnAiDjToggle.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (on) "#4ADE80" else "#334155")
+            )
+            btnAiDjToggle.setTextColor(Color.parseColor(if (on) "#052E16" else "#E2E8F0"))
+            val hasG = SpotifyPrefsStore.getGeminiApiKey(this).isNotBlank()
+            val hasQ = SpotifyPrefsStore.getGroqApiKey(this).isNotBlank()
+            txtAiDjStatus.text = when {
+                !on -> "Tier 1 Offline Brain + ReccoBeats active (Cloud paused)"
+                hasG && hasQ -> "Dual-Pass Active: Gemini (${SpotifyPrefsStore.getGeminiModelId(this)}) + Groq (${SpotifyPrefsStore.getGroqModelId(this)})"
+                hasG -> "Gemini (${SpotifyPrefsStore.getGeminiModelId(this)}) + Tier 1 Local + ReccoBeats"
+                hasQ -> "Groq (${SpotifyPrefsStore.getGroqModelId(this)}) + Tier 1 Local + ReccoBeats"
+                else -> "Tier 1 Offline Brain + ReccoBeats Ready (paste Gemini/Groq keys for Dual-Pass)"
+            }
+        }
+        refreshAiDjUi()
+
+        btnAiDjToggle.setOnClickListener {
+            val next = !SpotifyPrefsStore.isAiDjEnabled(this)
+            SpotifyPrefsStore.setAiDjEnabled(this, next)
+            refreshAiDjUi()
+        }
+
+        btnSaveTestAiKeys.setOnClickListener {
+            SpotifyPrefsStore.setGeminiApiKey(this, edtGeminiApiKey.text.toString())
+            SpotifyPrefsStore.setGeminiModelId(this, edtGeminiModelId.text.toString())
+            SpotifyPrefsStore.setGroqApiKey(this, edtGroqApiKey.text.toString())
+            SpotifyPrefsStore.setGroqModelId(this, edtGroqModelId.text.toString())
+            txtAiDjStatus.text = "Testing Gemini, Groq & ReccoBeats..."
+            btnSaveTestAiKeys.isEnabled = false
+            Thread {
+                val res = com.beatwall.lyrics.spotify.AiDjBrain.testConnectivity(applicationContext)
+                runOnUiThread {
+                    btnSaveTestAiKeys.isEnabled = true
+                    txtAiDjStatus.text = res
+                    Toast.makeText(this, "AI DJ Saved · $res", Toast.LENGTH_LONG).show()
+                }
+            }.start()
+        }
         updateSpotifyMoodDialUi()
 
         btnCopySpotifyUri.setOnClickListener {

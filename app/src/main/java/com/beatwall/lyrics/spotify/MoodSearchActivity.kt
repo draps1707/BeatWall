@@ -43,6 +43,7 @@ class MoodSearchActivity : Activity() {
 
     private val scope get() = SpotifyMoodEngine.appIoScope
     private var editInput: EditText? = null
+    private var selectedMode: SearchModeFilter = SearchModeFilter.AUTO
     private val REQ_VOICE_SEARCH = 4911
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +85,7 @@ class MoodSearchActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(this).apply {
-            text = "Search · $activePlayer"
+            text = "AI DJ · $activePlayer"
             setTextColor(Color.parseColor("#F8FAFC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
@@ -111,7 +112,7 @@ class MoodSearchActivity : Activity() {
         }
 
         val edit = EditText(this).apply {
-            hint = "Search mood, artist, or song..."
+            hint = "Ask DJ: mood, song, lyrics, or vibe..."
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.parseColor("#FFFFFF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
@@ -180,6 +181,49 @@ class MoodSearchActivity : Activity() {
         inputRow.addView(micBtn)
         inputRow.addView(playBtn)
         card.addView(inputRow)
+
+        // BeatWall v30.0 — Sleek 1-row Quick Mode Filter (Auto · Song · Artist · Album · Playlist)
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val modeChips = ArrayList<Pair<SearchModeFilter, TextView>>()
+        fun styleModeChips() {
+            for ((mode, tv) in modeChips) {
+                val active = mode == selectedMode
+                tv.setTextColor(if (active) Color.parseColor("#052E16") else Color.parseColor("#CBD5E1"))
+                tv.typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                    setColor(if (active) Color.parseColor("#4ADE80") else Color.parseColor("#1E293B"))
+                    if (!active) setStroke(dp(1), Color.parseColor("#29FFFFFF"))
+                }
+            }
+        }
+        for ((idx, mode) in SearchModeFilter.values().withIndex()) {
+            val chip = TextView(this).apply {
+                text = mode.label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dp(5)
+                }
+                setOnClickListener {
+                    selectedMode = mode
+                    styleModeChips()
+                }
+            }
+            modeChips.add(mode to chip)
+            modeRow.addView(chip)
+        }
+        styleModeChips()
+        card.addView(modeRow)
 
         // Recent Custom Searches row (up to 4 remembered searches)
         val recents = SpotifyPrefsStore.getRecentSearches(this)
@@ -263,7 +307,7 @@ class MoodSearchActivity : Activity() {
         MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Searching \"$q\"...")
         scope.launch {
             try {
-                val res = SpotifyMoodEngine.triggerCustomSearch(this@MoodSearchActivity, q)
+                val res = SpotifyMoodEngine.triggerCustomSearch(this@MoodSearchActivity, q, selectedMode)
                 mainHandler.post {
                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                 }

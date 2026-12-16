@@ -54,6 +54,14 @@ object SpotifyPrefsStore {
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
     private const val KEY_YT_VIDEO_VAULT = "served_yt_videos_v1"
+    private const val KEY_AI_DJ_ENABLED = "ai_dj_enabled_v1"
+    private const val KEY_GEMINI_API_KEY = "ai_gemini_api_key_v1"
+    private const val KEY_GEMINI_MODEL_ID = "ai_gemini_model_id_v1"
+    private const val KEY_GROQ_API_KEY = "ai_groq_api_key_v1"
+    private const val KEY_GROQ_MODEL_ID = "ai_groq_model_id_v1"
+    const val DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+    const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+
     private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
     private const val MAX_VAULT_ENTRIES = 1200
     private const val MAX_YT_SEEDS = 40
@@ -830,5 +838,62 @@ object SpotifyPrefsStore {
 
     fun setSleepDefaultMinutes(context: Context, mins: Int) {
         prefs(context).edit().putInt(KEY_SLEEP_DEFAULT_MIN, mins.coerceIn(15, 60)).apply()
+    }
+
+    // ==================== BeatWall v30.0: Personal AI DJ Settings ====================
+
+    fun isAiDjEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AI_DJ_ENABLED, true)
+
+    fun setAiDjEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AI_DJ_ENABLED, enabled).apply()
+    }
+
+    fun getGeminiApiKey(context: Context): String =
+        prefs(context).getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
+
+    fun setGeminiApiKey(context: Context, key: String) {
+        prefs(context).edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+    }
+
+    fun getGeminiModelId(context: Context): String =
+        prefs(context).getString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
+            .orEmpty().trim().ifBlank { DEFAULT_GEMINI_MODEL }
+
+    fun setGeminiModelId(context: Context, model: String) {
+        val clean = model.trim().ifBlank { DEFAULT_GEMINI_MODEL }
+        prefs(context).edit().putString(KEY_GEMINI_MODEL_ID, clean).apply()
+    }
+
+    fun getGroqApiKey(context: Context): String =
+        prefs(context).getString(KEY_GROQ_API_KEY, "").orEmpty().trim()
+
+    fun setGroqApiKey(context: Context, key: String) {
+        prefs(context).edit().putString(KEY_GROQ_API_KEY, key.trim()).apply()
+    }
+
+    fun getGroqModelId(context: Context): String =
+        prefs(context).getString(KEY_GROQ_MODEL_ID, DEFAULT_GROQ_MODEL)
+            .orEmpty().trim().ifBlank { DEFAULT_GROQ_MODEL }
+
+    fun setGroqModelId(context: Context, model: String) {
+        val clean = model.trim().ifBlank { DEFAULT_GROQ_MODEL }
+        prefs(context).edit().putString(KEY_GROQ_MODEL_ID, clean).apply()
+    }
+
+    fun getRecentLovedLabels(context: Context, max: Int = 3): List<String> {
+        val raw = prefs(context).getString(KEY_LOVED_TRACKS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<String>(max)
+            for (i in 0 until arr.length()) {
+                if (out.size >= max) break
+                val s = arr.optString(i, "").trim()
+                if (s.isNotBlank()) out.add(s.replace("|", " - "))
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 }
