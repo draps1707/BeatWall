@@ -856,7 +856,7 @@ object SpotifyMoodEngine {
         val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
         publishActiveQueue(context, "Up Next · Radio", queueItems)
         val contextUri = "spotify:playlist:$playlistId"
-        val started = wakeAndPlaySpotifyContext(context, validToken, contextUri, playlistId)
+        val started = wakeAndPlaySpotifyContext(context, token, contextUri, playlistId)
         if (!started) {
             return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
@@ -2304,7 +2304,7 @@ object SpotifyMoodEngine {
                     t.id !in triggerIds &&
                         t.primaryArtistName.trim().lowercase(Locale.US) !in muted &&
                         MoodDialMatrix.isCleanArtist(t.primaryArtistName) &&
-                        MoodDialMatrix.isCleanTrack(t.name, t.durationMs)
+                        MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false)
                 }
                 if (cleanRecs.size < 3) return@launch
 
