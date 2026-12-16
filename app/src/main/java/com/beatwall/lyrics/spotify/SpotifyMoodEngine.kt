@@ -1833,6 +1833,8 @@ object SpotifyMoodEngine {
         return SpotifyTrackCandidate(id, uri, name, albumName, artistId, artistName, pop, dur)
     }
 
+    /**
+     * Mines community playlists matching playlistQueries,
      * skips owner=="spotify" and "BeatWall" playlists, and counts cross-playlist co-occurrence
      * for every track & artist to recreate collaborative filtering without /recommendations.
      */
