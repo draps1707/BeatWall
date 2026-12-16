@@ -52,6 +52,7 @@ object SpotifyPrefsStore {
     private const val KEY_BT_LAST_TRIGGER = "bt_last_trigger_ms"
     private const val KEY_AA_AUTO_PLAY = "android_auto_auto_play_enabled"
     private const val KEY_AA_LAST_TRIGGER = "android_auto_last_trigger_ms"
+    private const val KEY_AA_REVERSE_RESUME = "android_auto_reverse_resume_enabled"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
@@ -596,6 +597,13 @@ object SpotifyPrefsStore {
 
     fun setLastAndroidAutoTriggerMs(context: Context, ts: Long) {
         prefs(context).edit().putLong(KEY_AA_LAST_TRIGGER, ts).apply()
+    }
+
+    fun isAndroidAutoReverseResumeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AA_REVERSE_RESUME, true)
+
+    fun setAndroidAutoReverseResumeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AA_REVERSE_RESUME, enabled).apply()
     }
 
     fun getMutedArtists(context: Context): Set<String> =

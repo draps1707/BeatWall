@@ -1274,7 +1274,7 @@ object SpotifyMoodEngine {
             if (t.id in recentIds) return false
             if (enforceLocalVault && t.id in hardExclude) return false
             if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
-            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName)) return false
+            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) return false
             val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
             if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, aGenres)) return false
             val root = MoodDialMatrix.normalizeTitleRoot(t.name)
@@ -1331,7 +1331,7 @@ object SpotifyMoodEngine {
         val validCandidates = rawCandidates.filter {
             !SpotifyPrefsStore.isTrackBanned(context, it.name, it.primaryArtistName) &&
                 MoodDialMatrix.isCleanArtist(it.primaryArtistName) &&
-                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName) &&
+                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName, plan.window) &&
                 MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(it.primaryArtistId) ?: emptySet())
         }
         val popsSorted = validCandidates.map { it.popularity }.sorted()
@@ -2549,7 +2549,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName)) continue
+                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in existingRoots) continue
@@ -2695,7 +2695,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName)) continue
+                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in usedRoots) continue

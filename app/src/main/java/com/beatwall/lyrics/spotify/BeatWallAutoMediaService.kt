@@ -14,7 +14,9 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import android.net.Uri
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -167,10 +169,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 passiveResumeJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
             } else if (androidAutoConnected &&
+                isActuallyInCarMode() &&
+                SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
                 !isRollingCommand &&
                 lastObservedPlayingAtMs > 0L &&
                 (nowElapsed - lastObservedPlayingAtMs) in 1L..5_000L &&
-                (nowElapsed - userPausedAtMs) > 4_000L
+                (nowElapsed - maxOf(userPausedAtMs, externalUserPausedAtMs)) > 4_000L
             ) {
                 schedulePassiveCarResumeGuard(pauseStampMs = nowElapsed)
             }
@@ -272,6 +276,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         return BrowserRoot(ROOT_ID, extras)
     }
 
+    private fun isActuallyInCarMode(): Boolean {
+        val ui = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager ?: return false
+        return try {
+            ui.currentModeType == Configuration.UI_MODE_TYPE_CAR
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun isPhoneCallActive(): Boolean {
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         return try {
@@ -327,23 +340,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (passiveResumeJob?.isActive == true) return
         val appCtx = applicationContext
         passiveResumeJob = serviceScope.launch {
-            val checkDelays = longArrayOf(2_200L, 2_800L, 3_500L)
-            for (waitMs in checkDelays) {
-                delay(waitMs)
-                if (!androidAutoConnected || isRollingCommand) return@launch
-                if (userPausedAtMs >= pauseStampMs - 4_000L) return@launch
-                val live = tracker.getCurrentState()
-                if (live != null && live.isPlaying) return@launch
-                if (isPhoneCallActive()) continue
-                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                // If Assistant/nav is actively speaking on non-music stream, wait for next check
-                if (am?.isMusicActive == true) return@launch
-                val ok = tracker.resumePlayback()
-                if (!ok) {
-                    SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
-                }
-                delay(900L)
-                if (tracker.getCurrentState()?.isPlaying == true) return@launch
+            delay(2_600L)
+            if (!androidAutoConnected || !isActuallyInCarMode() || isRollingCommand) return@launch
+            if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
+            if (maxOf(userPausedAtMs, externalUserPausedAtMs) >= pauseStampMs - 4_000L) return@launch
+            if (isPhoneCallActive()) return@launch
+            val live = tracker.getCurrentState()
+            if (live != null && live.isPlaying) return@launch
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am?.isMusicActive == true) return@launch
+            val ok = tracker.resumePlayback()
+            if (!ok) {
+                SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
             }
         }
     }
@@ -1116,6 +1124,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     )
 
     companion object {
+        @Volatile private var externalUserPausedAtMs: Long = 0L
+
+        fun notifyExternalUserPause() {
+            externalUserPausedAtMs = System.currentTimeMillis()
+        }
+
         private const val ROOT_ID = "beatwall_root"
         private const val TAB_DRIVE = "tab_drive"
         private const val TAB_MOODS = "tab_moods"

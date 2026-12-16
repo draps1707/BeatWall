@@ -1120,11 +1120,15 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             return
         }
         val saved = SpotifyPrefsStore.getAutoPlayBtDevices(this)
-        val aaLabel = "Android Auto (Wired / Wireless Car)"
-        val namesArr = (listOf(aaLabel) + bonded).toTypedArray()
+        val aaLabel = "Android Auto (Auto-Play on Connect)"
+        val revLabel = "Car Reverse / Voice Auto-Resume"
+        val namesArr = (listOf(aaLabel, revLabel) + bonded).toTypedArray()
         val checked = BooleanArray(namesArr.size) { i ->
-            if (i == 0) SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(this)
-            else saved.contains(namesArr[i])
+            when (i) {
+                0 -> SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(this)
+                1 -> SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(this)
+                else -> saved.contains(namesArr[i])
+            }
         }
         AlertDialog.Builder(this)
             .setTitle("Auto-Pilot on Connect (Buds / Car)")
@@ -1133,8 +1137,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             }
             .setPositiveButton("Save") { _, _ ->
                 SpotifyPrefsStore.setAndroidAutoAutoPlayEnabled(this, checked[0])
+                SpotifyPrefsStore.setAndroidAutoReverseResumeEnabled(this, checked[1])
                 val picked = HashSet<String>()
-                for (i in 1 until namesArr.size) {
+                for (i in 2 until namesArr.size) {
                     if (checked[i]) picked.add(namesArr[i])
                 }
                 SpotifyPrefsStore.setAutoPlayBtDevices(this, picked)

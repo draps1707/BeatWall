@@ -212,16 +212,16 @@ object ReccoBeatsClient {
             }
             DjArcMode.TWO_ACT -> {
                 // First half high-energy peak act, second half smooth wind-down act
-                val sorted = withPhys.sortedByDescending { physics[it.id]!!.energy }
+                val sorted = withPhys.sortedByDescending { (physics[it.id]?.energy ?: 0.5f) }
                 val mid = sorted.size / 2
                 val act1 = smoothBpmWalk(sorted.take(mid), physics)
-                val act2 = sorted.drop(mid).sortedByDescending { physics[it.id]!!.energy }
+                val act2 = sorted.drop(mid).sortedByDescending { (physics[it.id]?.energy ?: 0.5f) }
                 act1 + act2
             }
             DjArcMode.BUILD_PEAK -> {
                 // Keep Track #1 (strongest DJ opener), then smooth BPM/energy build into peak & breather
-                val opener = withPhys.first()
-                val rest = withPhys.drop(1).sortedByDescending { physics[it.id]!!.energy }
+                val opener = withPhys.firstOrNull() ?: return tracks
+                val rest = withPhys.drop(1).sortedByDescending { (physics[it.id]?.energy ?: 0.5f) }
                 val peakCount = (rest.size * 0.65f).toInt().coerceAtLeast(2)
                 val peakTracks = smoothBpmWalk(rest.take(peakCount), physics, anchor = opener)
                 val breatherTracks = smoothBpmWalk(rest.drop(peakCount), physics, anchor = peakTracks.lastOrNull() ?: opener)

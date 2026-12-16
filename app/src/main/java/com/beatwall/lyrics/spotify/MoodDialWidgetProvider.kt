@@ -20,6 +20,7 @@ import com.beatwall.lyrics.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -133,22 +134,35 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 SleepFadeController.toggle30Min(appCtx)
             }
             ACTION_PLAY_PAUSE -> {
-                val handled = MediaSessionTracker.getInstance(appCtx).togglePlayPause()
+                val tracker = MediaSessionTracker.getInstance(appCtx)
+                val wasPlaying = tracker.getCurrentState()?.isPlaying == true
+                if (wasPlaying) {
+                    BeatWallAutoMediaService.notifyExternalUserPause()
+                }
+                val handled = tracker.togglePlayPause()
                 if (!handled) {
                     val finishPending = guardPendingResult(goAsync(), mainHandler)
                     SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
-                    SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
-                    refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
+                    refreshAllWidgets(appCtx, statusOverride = "Resuming playback...")
                     SpotifyMoodEngine.appIoScope.launch {
                         try {
-                            val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
-                            mainHandler.post {
-                                Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                            // Try resuming paused Spotify playback first before ever rolling Auto-Pilot
+                            val resumed = SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
+                            if (resumed) {
+                                delay(350L)
+                                refreshAllWidgets(appCtx)
+                            } else {
+                                SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
+                                refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
+                                val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
+                                mainHandler.post {
+                                    Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                                }
+                                refreshAllWidgets(appCtx)
                             }
-                            refreshAllWidgets(appCtx)
                         } catch (_: Throwable) {
                             mainHandler.post {
-                                Toast.makeText(appCtx, "Couldn't start Auto-Pilot — tap again", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(appCtx, "Couldn't start playback — tap again", Toast.LENGTH_SHORT).show()
                             }
                             refreshAllWidgets(appCtx)
                         } finally {

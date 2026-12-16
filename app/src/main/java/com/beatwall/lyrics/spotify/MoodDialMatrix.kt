@@ -898,9 +898,20 @@ object MoodDialMatrix {
     )
 
     /** BeatWall v28.6 — Zero-Leakage 15/15 post-search purity gate across every single mood preset. */
-    fun isTrackAllowedForPreset(preset: MoodPreset, trackName: String, artistName: String, albumName: String): Boolean {
+    fun isTrackAllowedForPreset(
+        preset: MoodPreset,
+        trackName: String,
+        artistName: String,
+        albumName: String,
+        window: CircadianWindow? = null
+    ): Boolean {
         val hay = "$trackName $artistName $albumName"
         if (GENERAL_JUNK_BLOCK_REGEX.containsMatchIn(hay)) return false
+        if (preset == MoodPreset.AUTO_PILOT &&
+            (window == CircadianWindow.DAWN_WAKEUP || window == CircadianWindow.MORNING_FOCUS)
+        ) {
+            return isSacredTrackAllowed(trackName, artistName, albumName)
+        }
         return when (preset) {
             MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && SHAKTI_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay)
