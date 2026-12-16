@@ -328,7 +328,30 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.txtWidgetAutoSub, liveSub)
 
-            // 3. 14 Playable Mood Pills — subtle jewel-colored dot per mood inside unified obsidian glass
+            // 2b. BeatWall v29.0 — Hero Live Tile Back Face (Up Next from live queue or Circadian DNA)
+            val (_, liveQ) = SpotifyMoodEngine.getActiveQueueSnapshot(context)
+            val curLow = nowTitle.orEmpty().trim().lowercase()
+            val curQIdx = if (curLow.isNotBlank()) liveQ.indexOfFirst { it.title.trim().lowercase() == curLow } else -1
+            val nextUp = when {
+                curQIdx >= 0 && curQIdx + 1 < liveQ.size -> liveQ[curQIdx + 1]
+                liveQ.isNotEmpty() -> liveQ.first()
+                else -> null
+            }
+            if (nextUp != null) {
+                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "UP NEXT · ${liveQ.size} IN QUEUE")
+                val upText = "${nextUp.title} · ${nextUp.artist}".let { if (it.length > 34) it.take(33).trimEnd() + "…" else it }
+                views.setTextViewText(R.id.txtWidgetHeroPeekTrack, upText)
+            } else {
+                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "AUTO-PILOT · ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()}")
+                views.setTextViewText(R.id.txtWidgetHeroPeekTrack, MoodDialMatrix.getLiveWidgetSubtitle(context))
+            }
+
+            // 3. 15 Playable Dark OLED Metro Mood Tiles (Row 5 uses flipping Live Tile containers)
+            val liveTileFrontMap = mapOf(
+                R.id.btnWidgetShaktiTandav to Pair(R.id.txtTileShaktiFront, R.id.txtTileShaktiBack),
+                R.id.btnWidgetMonsoonDrive to Pair(R.id.txtTileDriveFront, R.id.txtTileDriveBack),
+                R.id.btnWidgetMashups to Pair(R.id.txtTileMashupsFront, R.id.txtTileMashupsBack)
+            )
             for ((viewId, preset, reqCode) in PILL_BUTTONS) {
                 val isSelected = activeMoodId == preset.id
                 views.setInt(
@@ -337,7 +360,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     if (isSelected) activePillBg else R.drawable.widget_glass_pill_bg
                 )
                 val dotColor = moodAccentColor(preset)
-                val label = "● ${preset.shortLabel}"
+                val label = "▪ ${preset.shortLabel}"
                 val span = SpannableString(label).apply {
                     setSpan(
                         ForegroundColorSpan(if (isSelected) activeTextColor else dotColor),
@@ -352,7 +375,26 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
-                views.setTextViewText(viewId, span)
+                val livePair = liveTileFrontMap[viewId]
+                if (livePair != null) {
+                    views.setTextViewText(livePair.first, span)
+                    val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(context, preset.id)
+                    val peekStr = if (cachedQ.isNotEmpty()) {
+                        val firstTrack = cachedQ.first()
+                        val raw = if (firstTrack.second.isNotBlank()) firstTrack.second else firstTrack.third
+                        if (raw.length > 16) raw.take(15).trimEnd() + "…" else raw
+                    } else {
+                        when (preset) {
+                            MoodPreset.SHAKTI_TANDAV -> "Shiv Tandav · Live"
+                            MoodPreset.MONSOON_DRIVE -> "Highway Mix"
+                            MoodPreset.MASHUPS -> "DJ Chetas · 2010s"
+                            else -> "Tap to Roll"
+                        }
+                    }
+                    views.setTextViewText(livePair.second, peekStr)
+                } else {
+                    views.setTextViewText(viewId, span)
+                }
                 bindTap(context, views, viewId, preset, reqCode, ytActive)
             }
 

@@ -628,9 +628,20 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
 
         val isNewTrack = trackKey != currentTrackKey
+        val outgoingState = if (isNewTrack) currentState else null
         currentTrackKey = trackKey
         currentArtSignature = artSig
         if (isNewTrack) {
+            // BeatWall v29.0 — Implicit Listening Habit Brain (zero-tap completion boost & early-skip cooldown)
+            if (outgoingState != null && !outgoingState.isNotebookLm && outgoingState.durationMs >= 60_000L && outgoingState.artist.isNotBlank()) {
+                val playedMs = outgoingState.currentPositionMs()
+                val frac = playedMs.toFloat() / outgoingState.durationMs.toFloat()
+                if (frac >= 0.75f) {
+                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitFullListen(appContext, outgoingState.artist)
+                } else if (playedMs in 2_500L..15_000L) {
+                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitShortSkip(appContext, outgoingState.artist)
+                }
+            }
             artLoadedForTrackKey = null
             pendingYouTubeArt = null
             lyricsFetchedDurationMs = -1L

@@ -99,40 +99,85 @@
         android:layout_weight="1.0"
         android:orientation="horizontal">
 
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/btnWidgetAuto"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="5dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_hero_spotify_bg"
-            android:gravity="center_vertical"
-            android:orientation="vertical"
-            android:paddingStart="12dp"
-            android:paddingEnd="10dp">
+            android:paddingStart="11dp"
+            android:paddingEnd="8dp">
 
-            <TextView
-                android:id="@+id/txtWidgetAutoTitle"
+            <ViewFlipper
+                android:id="@+id/flipWidgetHero"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="✦ Auto-Pilot"
-                android:textColor="#BBF7D0"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="4800"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
 
-            <TextView
-                android:id="@+id/txtWidgetAutoSub"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="1dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="DJ Engine · Tap to roll"
-                android:textColor="#D4D4D8"
-                android:textSize="9.5sp" />
-        </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtWidgetAutoTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="✦ Auto-Pilot"
+                        android:textColor="#BBF7D0"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtWidgetAutoSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="DJ Engine · Tap to roll"
+                        android:textColor="#D4D4D8"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtWidgetHeroPeekLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="UP NEXT · LIVE QUEUE"
+                        android:textColor="#93C5FD"
+                        android:textSize="8.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtWidgetHeroPeekTrack"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Tap any Metro tile to play"
+                        android:textColor="#F4F4F5"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
 
         <TextView
             android:id="@+id/btnWidgetPlayPause"
@@ -384,60 +429,140 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 5: Shakti Tandav · Long Drive · Mashups -->
+    <!-- Row 5: Metro Live Tiles (Staggered Peek Flip: Shakti Tandav · Long Drive · Mashups) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_weight="0.92"
+        android:layout_marginTop="3dp"
+        android:layout_weight="0.95"
         android:orientation="horizontal">
 
-        <TextView
+        <FrameLayout
             android:id="@+id/btnWidgetShaktiTandav"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Shakti Tandav"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:paddingHorizontal="4dp">
 
-        <TextView
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="6200"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileShaktiFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Shakti Tandav"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtTileShaktiBack"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Shiv Tandav · Live"
+                    android:textColor="#FDA4AF"
+                    android:textSize="8.8sp"
+                    android:textStyle="bold" />
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/btnWidgetMonsoonDrive"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Long Drive"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:paddingHorizontal="4dp">
 
-        <TextView
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="7400"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileDriveFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Long Drive"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtTileDriveBack"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Highway Mix · Ready"
+                    android:textColor="#5EEAD4"
+                    android:textSize="8.8sp"
+                    android:textStyle="bold" />
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/btnWidgetMashups"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Mashups"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:paddingHorizontal="4dp">
 
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="8300"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileMashupsFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Mashups"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtTileMashupsBack"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="DJ Chetas · 2010s"
+                    android:textColor="#FDBA74"
+                    android:textSize="8.8sp"
+                    android:textStyle="bold" />
+            </ViewFlipper>
+        </FrameLayout>
+    </LinearLayout>
 </LinearLayout>

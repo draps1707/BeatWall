@@ -341,7 +341,7 @@ object SpotifyPrefsStore {
         }
     }
 
-    fun recordQuickSkipArtist(context: Context, artistName: String) {
+    fun recordQuickSkipArtist(context: Context, artistName: String, cooldownMs: Long = THIRTY_DAYS_MS) {
         val primary = normalizeArtistPrimary(artistName)
         if (primary.length < 2) return
         val now = System.currentTimeMillis()
@@ -358,8 +358,60 @@ object SpotifyPrefsStore {
             val exp = obj.optLong(k, 0L)
             if (exp > now) clean.put(k, exp)
         }
-        clean.put(primary, now + THIRTY_DAYS_MS)
+        clean.put(primary, now + cooldownMs)
         prefs(context).edit().putString(KEY_COOLDOWN_ARTISTS, clean.toString()).apply()
+    }
+
+    /** BeatWall v29.0 — Implicit Habit Brain: 48h gentle cooldown when user skips within 15s. */
+    fun recordImplicitShortSkip(context: Context, artistName: String) {
+        recordQuickSkipArtist(context, artistName, cooldownMs = 48L * 60L * 60L * 1000L)
+    }
+
+    /** BeatWall v29.0 — Implicit Habit Brain: silent +1 affinity boost when user finishes >75% of a track. */
+    fun recordImplicitFullListen(context: Context, artistName: String) {
+        val primary = normalizeArtistPrimary(artistName)
+        if (primary.length < 2) return
+        clearCooldownArtist(context, primary)
+        val obj = try {
+            val raw = prefs(context).getString(KEY_LOVED_ARTISTS, null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+        val cur = obj.optInt(primary, 0)
+        obj.put(primary, (cur + 1).coerceAtMost(24))
+        prefs(context).edit().putString(KEY_LOVED_ARTISTS, obj.toString()).apply()
+    }
+
+    /** BeatWall v29.0 — Tracks top-used moods for the 3-Mood Instant Standby Pre-Warm Cache. */
+    fun recordMoodUsage(context: Context, presetId: String) {
+        if (presetId.isBlank()) return
+        val obj = try {
+            val raw = prefs(context).getString("mood_usage_counts_v1", null)
+            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+        obj.put(presetId, obj.optInt(presetId, 0) + 1)
+        prefs(context).edit().putString("mood_usage_counts_v1", obj.toString()).apply()
+    }
+
+    fun getTopUsedMoodIds(context: Context, limit: Int = 3): List<String> {
+        val raw = prefs(context).getString("mood_usage_counts_v1", null)
+        val pairs = ArrayList<Pair<String, Int>>()
+        if (!raw.isNullOrBlank()) {
+            try {
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    pairs.add(k to obj.optInt(k, 0))
+                }
+            } catch (_: Throwable) {}
+        }
+        val ranked = pairs.sortedByDescending { it.second }.map { it.first }.toMutableList()
+        if (MoodPreset.AUTO_PILOT.id !in ranked) ranked.add(0, MoodPreset.AUTO_PILOT.id)
+        return ranked.distinct().take(limit)
     }
 
     fun getCooledDownArtists(context: Context): Set<String> {

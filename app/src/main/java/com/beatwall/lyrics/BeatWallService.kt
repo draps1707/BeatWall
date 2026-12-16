@@ -109,7 +109,18 @@ class BeatWallService : WallpaperService() {
         MediaListenerService.requestRebindSafe(this)
     }
 
+    private val liveEngines = java.util.concurrent.CopyOnWriteArrayList<BeatWallEngine>()
+
     override fun onCreateEngine(): Engine = BeatWallEngine()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            for (eng in liveEngines) {
+                try { eng.trimMemoryCaches() } catch (_: Throwable) {}
+            }
+        }
+    }
 
     inner class BeatWallEngine : Engine(),
         Choreographer.FrameCallback,
@@ -879,8 +890,13 @@ class BeatWallService : WallpaperService() {
             }
         }
 
+        fun trimMemoryCaches() {
+            artProcessor.releaseCircadian()
+        }
+
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
             super.onCreate(surfaceHolder)
+            liveEngines.add(this)
             setTouchEventsEnabled(false)
             tracker.addListener(this)
             auraEngine.addEngineListener(galleryEngineListener)
@@ -906,6 +922,7 @@ class BeatWallService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            liveEngines.remove(this)
             runOnRenderSync {
                 beatReactor.release()
                 try { backdropCacheBmp0?.recycle() } catch (_: Throwable) {}
