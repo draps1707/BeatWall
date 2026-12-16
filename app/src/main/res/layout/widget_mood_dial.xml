@@ -4,12 +4,12 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_obsidian_container_bg"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:padding="8dp">
 
-    <!-- Top Command Bar: Player Switcher + Clean Circular Quick Actions -->
+    <!-- Top Command Bar: Player Switcher + Metro Quick Actions -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="27dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -17,7 +17,7 @@
             android:id="@+id/btnWidgetToggleSpotify"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_toggle_spotify_active_bg"
             android:gravity="center"
@@ -31,7 +31,7 @@
             android:id="@+id/btnWidgetToggleYtMusic"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
@@ -43,20 +43,20 @@
 
         <ImageView
             android:id="@+id/btnWidgetSearch"
-            android:layout_width="28dp"
+            android:layout_width="27dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:contentDescription="Search"
-            android:padding="7dp"
+            android:padding="6dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_widget_search" />
 
         <TextView
             android:id="@+id/btnWidgetLove"
-            android:layout_width="28dp"
+            android:layout_width="27dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
@@ -67,9 +67,9 @@
 
         <TextView
             android:id="@+id/btnWidgetRadio"
-            android:layout_width="28dp"
+            android:layout_width="27dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
             android:maxLines="1"
@@ -80,7 +80,7 @@
 
         <TextView
             android:id="@+id/btnWidgetSleep"
-            android:layout_width="30dp"
+            android:layout_width="29dp"
             android:layout_height="match_parent"
             android:background="@drawable/widget_toggle_inactive_bg"
             android:gravity="center"
@@ -91,22 +91,22 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Hero Auto-Pilot & Live Transport Strip -->
+    <!-- 3-Face Hero Metro Live Tile + Live Transport Controls -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
-        android:layout_weight="1.0"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1.04"
         android:orientation="horizontal">
 
         <FrameLayout
             android:id="@+id/btnWidgetAuto"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_hero_spotify_bg"
-            android:paddingStart="11dp"
+            android:paddingStart="10dp"
             android:paddingEnd="8dp">
 
             <ViewFlipper
@@ -114,10 +114,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="4800"
+                android:flipInterval="5300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
 
+                <!-- Face 1: Now Playing / Auto-Pilot -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
@@ -144,9 +145,10 @@
                         android:maxLines="1"
                         android:text="DJ Engine · Tap to roll"
                         android:textColor="#D4D4D8"
-                        android:textSize="9.5sp" />
+                        android:textSize="9.2sp" />
                 </LinearLayout>
 
+                <!-- Face 2: Up Next Queue Track -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
@@ -161,7 +163,7 @@
                         android:maxLines="1"
                         android:text="UP NEXT · LIVE QUEUE"
                         android:textColor="#93C5FD"
-                        android:textSize="8.5sp"
+                        android:textSize="8.3sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -173,17 +175,47 @@
                         android:maxLines="1"
                         android:text="Tap any Metro tile to play"
                         android:textColor="#F4F4F5"
-                        android:textSize="10sp"
+                        android:textSize="9.8sp"
                         android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Face 3: Live Hardware Route & Mood DNA -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtWidgetHeroRouteLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="LIVE ROUTE · BEATWALL"
+                        android:textColor="#FCD34D"
+                        android:textSize="8.3sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtWidgetHeroRouteSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Spotify Smart Engine Ready"
+                        android:textColor="#E4E4E7"
+                        android:textSize="9.2sp" />
                 </LinearLayout>
             </ViewFlipper>
         </FrameLayout>
 
         <TextView
             android:id="@+id/btnWidgetPlayPause"
-            android:layout_width="40dp"
+            android:layout_width="38dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:background="@drawable/widget_glass_pill_bg"
             android:gravity="center"
             android:maxLines="1"
@@ -194,7 +226,7 @@
 
         <TextView
             android:id="@+id/btnWidgetNext"
-            android:layout_width="40dp"
+            android:layout_width="38dp"
             android:layout_height="match_parent"
             android:background="@drawable/widget_glass_pill_bg"
             android:gravity="center"
@@ -205,236 +237,784 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Row 1: Power Mix · DJ & Bass · Unplugged -->
+    <!-- Row 1: Asynchronous Metro Live Tiles -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
-        android:layout_weight="0.92"
+        android:layout_marginTop="4dp"
+        android:layout_weight="0.94"
         android:orientation="horizontal">
 
-        <TextView
+        <FrameLayout
             android:id="@+id/btnWidgetEnergetic"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Power Mix"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:background="@drawable/widget_metro_tile_crimson"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
 
-        <TextView
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="6100"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileEnergeticFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Power Mix"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileEnergeticBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Zinda · Anirudh"
+                        android:textColor="#FDBA74"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileEnergeticBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="High-Energy Mix"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/btnWidgetDjEdm"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="DJ &amp; Bass"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:background="@drawable/widget_metro_tile_violet"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
 
-        <TextView
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="8900"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileDjEdmFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="DJ &amp; Bass"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileDjEdmBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Club &amp; EDM"
+                        android:textColor="#F472B6"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileDjEdmBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Bass Drops"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/btnWidgetUnplugged"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Unplugged"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:background="@drawable/widget_metro_tile_cyan"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="11300"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileUnpluggedFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Unplugged"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileUnpluggedBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Acoustic"
+                        android:textColor="#5EEAD4"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileUnpluggedBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Coke Studio"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
     </LinearLayout>
-
-    <!-- Row 2: Hindi Soul · Odia Albums · Sambalpuri -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_weight="0.92"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/btnWidgetHindi"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Hindi Soul"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetOdia"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Odia Albums"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetSambalpuri"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Sambalpuri"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Row 3: South Cinema · English Pop · 2000s Gold -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_weight="0.92"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/btnWidgetSouthFolk"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="South Cinema"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetEnglish"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="English Pop"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetGold2000s"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="2000s Gold"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Row 4: Temple Bhakti · Classical · Night Calm -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_weight="0.92"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/btnWidgetSacred"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Temple Bhakti"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetClassical"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Classical"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnWidgetSoothing"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:paddingHorizontal="4dp"
-            android:text="Night Calm"
-            android:textColor="#F4F4F5"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <!-- Row 5: Metro Live Tiles (Staggered Peek Flip: Shakti Tandav · Long Drive · Mashups) -->
+    <!-- Row 2: Asynchronous Metro Live Tiles -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="3dp"
-        android:layout_weight="0.95"
+        android:layout_weight="0.94"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:id="@+id/btnWidgetHindi"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_sky"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="7300"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileHindiFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Hindi Soul"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileHindiBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Arijit · KK"
+                        android:textColor="#7DD3FC"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileHindiBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Pritam · Vishal"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetOdia"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_gold"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="10300"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileOdiaFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Odia Albums"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileOdiaBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Odia Melodies"
+                        android:textColor="#FCD34D"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileOdiaBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Classic &amp; New"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetSambalpuri"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_crimson"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="13100"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileSambalpuriFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Sambalpuri"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileSambalpuriBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Rangabati"
+                        android:textColor="#FDA4AF"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileSambalpuriBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Dalkhai Beats"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+    </LinearLayout>
+    <!-- Row 3: Asynchronous Metro Live Tiles -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="3dp"
+        android:layout_weight="0.94"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:id="@+id/btnWidgetSouthFolk"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_crimson"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="6700"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileSouthFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="South Cinema"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileSouthBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Tamil · Telugu"
+                        android:textColor="#FCA5A5"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileSouthBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Anirudh · DSP"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetEnglish"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_violet"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="9700"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileEnglishFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="English Pop"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileEnglishBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Global Hits"
+                        android:textColor="#D8B4FE"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileEnglishBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Pop &amp; Indie"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetGold2000s"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_gold"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="12700"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileGold2000sFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="2000s Gold"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileGold2000sBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="KK · Sonu"
+                        android:textColor="#FDE047"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileGold2000sBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="2000s Bollywood"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+    </LinearLayout>
+    <!-- Row 4: Asynchronous Metro Live Tiles -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="3dp"
+        android:layout_weight="0.94"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:id="@+id/btnWidgetSacred"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_gold"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="7900"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileSacredFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Temple Bhakti"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileSacredBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Stotram"
+                        android:textColor="#FCD34D"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileSacredBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Morning Aarti"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetClassical"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_gold"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="10900"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileClassicalFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Classical"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileClassicalBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Ragas · Sitar"
+                        android:textColor="#D8B4FE"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileClassicalBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Bansuri · Bach"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/btnWidgetSoothing"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/widget_metro_tile_cyan"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
+
+            <ViewFlipper
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:autoStart="true"
+                android:flipInterval="13700"
+                android:inAnimation="@anim/metro_peek_in"
+                android:outAnimation="@anim/metro_peek_out">
+
+                <TextView
+                    android:id="@+id/txtTileSoothingFront"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="Night Calm"
+                    android:textColor="#F4F4F5"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileSoothingBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Ocean · Forest"
+                        android:textColor="#A5B4FC"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileSoothingBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Pure Sleep"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
+            </ViewFlipper>
+        </FrameLayout>
+    </LinearLayout>
+    <!-- Row 5: Asynchronous Metro Live Tiles -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="3dp"
+        android:layout_weight="0.94"
         android:orientation="horizontal">
 
         <FrameLayout
@@ -443,14 +1023,15 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="3dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:paddingHorizontal="4dp">
+            android:background="@drawable/widget_metro_tile_crimson"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
 
             <ViewFlipper
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="6200"
+                android:flipInterval="8300"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
 
@@ -466,17 +1047,35 @@
                     android:textSize="9.5sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/txtTileShaktiBack"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
-                    android:text="Shiv Tandav · Live"
-                    android:textColor="#FDA4AF"
-                    android:textSize="8.8sp"
-                    android:textStyle="bold" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileShaktiBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Shiv Tandav"
+                        android:textColor="#FDA4AF"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileShaktiBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Rudra Stotram"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
             </ViewFlipper>
         </FrameLayout>
 
@@ -486,14 +1085,15 @@
             android:layout_height="match_parent"
             android:layout_marginEnd="3dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:paddingHorizontal="4dp">
+            android:background="@drawable/widget_metro_tile_cyan"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
 
             <ViewFlipper
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="7400"
+                android:flipInterval="12100"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
 
@@ -509,17 +1109,35 @@
                     android:textSize="9.5sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/txtTileDriveBack"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
-                    android:text="Highway Mix · Ready"
-                    android:textColor="#5EEAD4"
-                    android:textSize="8.8sp"
-                    android:textStyle="bold" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileDriveBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Highway Mix"
+                        android:textColor="#5EEAD4"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileDriveBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="Monsoon Cruise"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
             </ViewFlipper>
         </FrameLayout>
 
@@ -528,14 +1146,15 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/widget_glass_pill_bg"
-            android:paddingHorizontal="4dp">
+            android:background="@drawable/widget_metro_tile_orange"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp">
 
             <ViewFlipper
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="8300"
+                android:flipInterval="14900"
                 android:inAnimation="@anim/metro_peek_in"
                 android:outAnimation="@anim/metro_peek_out">
 
@@ -551,17 +1170,35 @@
                     android:textSize="9.5sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/txtTileMashupsBack"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:ellipsize="end"
                     android:gravity="center"
-                    android:maxLines="1"
-                    android:text="DJ Chetas · 2010s"
-                    android:textColor="#FDBA74"
-                    android:textSize="8.8sp"
-                    android:textStyle="bold" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/txtTileMashupsBackTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="DJ Chetas"
+                        android:textColor="#FDBA74"
+                        android:textSize="8.4sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/txtTileMashupsBackSub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="2010s Mashups"
+                        android:textColor="#B4B4BC"
+                        android:textSize="7.2sp" />
+                </LinearLayout>
             </ViewFlipper>
         </FrameLayout>
     </LinearLayout>

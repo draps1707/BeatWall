@@ -188,22 +188,34 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         const val EXTRA_ACTION_TYPE = "action_type"
         const val ACTION_TYPE_RADIO = "radio"
 
-        private val PILL_BUTTONS = listOf(
-            Triple(R.id.btnWidgetEnergetic, MoodPreset.ENERGETIC, 101),
-            Triple(R.id.btnWidgetDjEdm, MoodPreset.DJ_EDM, 102),
-            Triple(R.id.btnWidgetUnplugged, MoodPreset.UNPLUGGED, 103),
-            Triple(R.id.btnWidgetHindi, MoodPreset.HINDI, 104),
-            Triple(R.id.btnWidgetOdia, MoodPreset.ODIA, 105),
-            Triple(R.id.btnWidgetSambalpuri, MoodPreset.SAMBALPURI, 106),
-            Triple(R.id.btnWidgetSouthFolk, MoodPreset.SOUTH_FOLK, 107),
-            Triple(R.id.btnWidgetEnglish, MoodPreset.ENGLISH, 108),
-            Triple(R.id.btnWidgetGold2000s, MoodPreset.GOLD_2000S, 109),
-            Triple(R.id.btnWidgetSacred, MoodPreset.SACRED, 110),
-            Triple(R.id.btnWidgetClassical, MoodPreset.CLASSICAL, 111),
-            Triple(R.id.btnWidgetSoothing, MoodPreset.SOOTHING, 112),
-            Triple(R.id.btnWidgetShaktiTandav, MoodPreset.SHAKTI_TANDAV, 113),
-            Triple(R.id.btnWidgetMonsoonDrive, MoodPreset.MONSOON_DRIVE, 114),
-            Triple(R.id.btnWidgetMashups, MoodPreset.MASHUPS, 115)
+        private data class MetroTileSpec(
+            val containerId: Int,
+            val frontId: Int,
+            val backTitleId: Int,
+            val backSubId: Int,
+            val preset: MoodPreset,
+            val reqCode: Int,
+            val metroBgRes: Int,
+            val fallbackTitle: String,
+            val fallbackSub: String
+        )
+
+        private val METRO_TILES = listOf(
+            MetroTileSpec(R.id.btnWidgetEnergetic, R.id.txtTileEnergeticFront, R.id.txtTileEnergeticBackTitle, R.id.txtTileEnergeticBackSub, MoodPreset.ENERGETIC, 101, R.drawable.widget_metro_tile_crimson, "Zinda · Anirudh", "High-Energy Mix"),
+            MetroTileSpec(R.id.btnWidgetDjEdm, R.id.txtTileDjEdmFront, R.id.txtTileDjEdmBackTitle, R.id.txtTileDjEdmBackSub, MoodPreset.DJ_EDM, 102, R.drawable.widget_metro_tile_violet, "Club & EDM", "Bass Drops"),
+            MetroTileSpec(R.id.btnWidgetUnplugged, R.id.txtTileUnpluggedFront, R.id.txtTileUnpluggedBackTitle, R.id.txtTileUnpluggedBackSub, MoodPreset.UNPLUGGED, 103, R.drawable.widget_metro_tile_cyan, "Acoustic", "Coke Studio"),
+            MetroTileSpec(R.id.btnWidgetHindi, R.id.txtTileHindiFront, R.id.txtTileHindiBackTitle, R.id.txtTileHindiBackSub, MoodPreset.HINDI, 104, R.drawable.widget_metro_tile_sky, "Arijit · KK", "Pritam · Vishal"),
+            MetroTileSpec(R.id.btnWidgetOdia, R.id.txtTileOdiaFront, R.id.txtTileOdiaBackTitle, R.id.txtTileOdiaBackSub, MoodPreset.ODIA, 105, R.drawable.widget_metro_tile_gold, "Odia Melodies", "Classic & New"),
+            MetroTileSpec(R.id.btnWidgetSambalpuri, R.id.txtTileSambalpuriFront, R.id.txtTileSambalpuriBackTitle, R.id.txtTileSambalpuriBackSub, MoodPreset.SAMBALPURI, 106, R.drawable.widget_metro_tile_crimson, "Rangabati", "Dalkhai Beats"),
+            MetroTileSpec(R.id.btnWidgetSouthFolk, R.id.txtTileSouthFront, R.id.txtTileSouthBackTitle, R.id.txtTileSouthBackSub, MoodPreset.SOUTH_FOLK, 107, R.drawable.widget_metro_tile_crimson, "Tamil · Telugu", "Anirudh · DSP"),
+            MetroTileSpec(R.id.btnWidgetEnglish, R.id.txtTileEnglishFront, R.id.txtTileEnglishBackTitle, R.id.txtTileEnglishBackSub, MoodPreset.ENGLISH, 108, R.drawable.widget_metro_tile_violet, "Global Hits", "Pop & Indie"),
+            MetroTileSpec(R.id.btnWidgetGold2000s, R.id.txtTileGold2000sFront, R.id.txtTileGold2000sBackTitle, R.id.txtTileGold2000sBackSub, MoodPreset.GOLD_2000S, 109, R.drawable.widget_metro_tile_gold, "KK · Sonu", "2000s Bollywood"),
+            MetroTileSpec(R.id.btnWidgetSacred, R.id.txtTileSacredFront, R.id.txtTileSacredBackTitle, R.id.txtTileSacredBackSub, MoodPreset.SACRED, 110, R.drawable.widget_metro_tile_gold, "Stotram", "Morning Aarti"),
+            MetroTileSpec(R.id.btnWidgetClassical, R.id.txtTileClassicalFront, R.id.txtTileClassicalBackTitle, R.id.txtTileClassicalBackSub, MoodPreset.CLASSICAL, 111, R.drawable.widget_metro_tile_gold, "Ragas · Sitar", "Bansuri · Bach"),
+            MetroTileSpec(R.id.btnWidgetSoothing, R.id.txtTileSoothingFront, R.id.txtTileSoothingBackTitle, R.id.txtTileSoothingBackSub, MoodPreset.SOOTHING, 112, R.drawable.widget_metro_tile_cyan, "Ocean · Forest", "Pure Sleep"),
+            MetroTileSpec(R.id.btnWidgetShaktiTandav, R.id.txtTileShaktiFront, R.id.txtTileShaktiBackTitle, R.id.txtTileShaktiBackSub, MoodPreset.SHAKTI_TANDAV, 113, R.drawable.widget_metro_tile_crimson, "Shiv Tandav", "Rudra Stotram"),
+            MetroTileSpec(R.id.btnWidgetMonsoonDrive, R.id.txtTileDriveFront, R.id.txtTileDriveBackTitle, R.id.txtTileDriveBackSub, MoodPreset.MONSOON_DRIVE, 114, R.drawable.widget_metro_tile_cyan, "Highway Mix", "Monsoon Cruise"),
+            MetroTileSpec(R.id.btnWidgetMashups, R.id.txtTileMashupsFront, R.id.txtTileMashupsBackTitle, R.id.txtTileMashupsBackSub, MoodPreset.MASHUPS, 115, R.drawable.widget_metro_tile_orange, "DJ Chetas", "2010s Mashups")
         )
 
         fun refreshAllWidgets(context: Context, statusOverride: String? = null) {
@@ -346,21 +358,28 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.txtWidgetHeroPeekTrack, MoodDialMatrix.getLiveWidgetSubtitle(context))
             }
 
-            // 3. 15 Playable Dark OLED Metro Mood Tiles (Row 5 uses flipping Live Tile containers)
-            val liveTileFrontMap = mapOf(
-                R.id.btnWidgetShaktiTandav to Pair(R.id.txtTileShaktiFront, R.id.txtTileShaktiBack),
-                R.id.btnWidgetMonsoonDrive to Pair(R.id.txtTileDriveFront, R.id.txtTileDriveBack),
-                R.id.btnWidgetMashups to Pair(R.id.txtTileMashupsFront, R.id.txtTileMashupsBack)
-            )
-            for ((viewId, preset, reqCode) in PILL_BUTTONS) {
-                val isSelected = activeMoodId == preset.id
+            // 2c. BeatWall v29.1 — Hero Live Tile Face 3 (Live Audio Route & Circadian DNA)
+            val routeCtx = SpotifyPrefsStore.getRecentAudioRouteContext(context)
+            val routeLabel = when (routeCtx) {
+                "CAR" -> "🚗 ANDROID AUTO · HIGHWAY"
+                "BUDS" -> "🎧 BUDS · HI-RES SYNC"
+                else -> "✦ ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()} · LIVE"
+            }
+            val dnaSub = SpotifyPrefsStore.getLastDnaLabel(context).ifBlank { MoodDialMatrix.getLiveWidgetSubtitle(context) }
+            views.setTextViewText(R.id.txtWidgetHeroRouteLabel, routeLabel)
+            views.setTextViewText(R.id.txtWidgetHeroRouteSub, dnaSub)
+
+            // 3. All 15 Asynchronous 2-Line Dark OLED Metro Live Tiles
+            val minuteTick = (System.currentTimeMillis() / 60_000L).toInt()
+            for (spec in METRO_TILES) {
+                val isSelected = activeMoodId == spec.preset.id
                 views.setInt(
-                    viewId,
+                    spec.containerId,
                     "setBackgroundResource",
-                    if (isSelected) activePillBg else R.drawable.widget_glass_pill_bg
+                    if (isSelected) activePillBg else spec.metroBgRes
                 )
-                val dotColor = moodAccentColor(preset)
-                val label = "▪ ${preset.shortLabel}"
+                val dotColor = moodAccentColor(spec.preset)
+                val label = "▪ ${spec.preset.shortLabel}"
                 val span = SpannableString(label).apply {
                     setSpan(
                         ForegroundColorSpan(if (isSelected) activeTextColor else dotColor),
@@ -375,27 +394,21 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
-                val livePair = liveTileFrontMap[viewId]
-                if (livePair != null) {
-                    views.setTextViewText(livePair.first, span)
-                    val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(context, preset.id)
-                    val peekStr = if (cachedQ.isNotEmpty()) {
-                        val firstTrack = cachedQ.first()
-                        val raw = if (firstTrack.second.isNotBlank()) firstTrack.second else firstTrack.third
-                        if (raw.length > 16) raw.take(15).trimEnd() + "…" else raw
-                    } else {
-                        when (preset) {
-                            MoodPreset.SHAKTI_TANDAV -> "Shiv Tandav · Live"
-                            MoodPreset.MONSOON_DRIVE -> "Highway Mix"
-                            MoodPreset.MASHUPS -> "DJ Chetas · 2010s"
-                            else -> "Tap to Roll"
-                        }
-                    }
-                    views.setTextViewText(livePair.second, peekStr)
+                views.setTextViewText(spec.frontId, span)
+
+                val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(context, spec.preset.id)
+                if (cachedQ.isNotEmpty()) {
+                    val idx = ((minuteTick + spec.preset.ordinal) and 0x7FFFFFFF) % cachedQ.size
+                    val pick = cachedQ[idx]
+                    val tTitle = pick.second.ifBlank { spec.fallbackTitle }.let { if (it.length > 16) it.take(15).trimEnd() + "…" else it }
+                    val tArtist = pick.third.ifBlank { spec.fallbackSub }.let { if (it.length > 17) it.take(16).trimEnd() + "…" else it }
+                    views.setTextViewText(spec.backTitleId, tTitle)
+                    views.setTextViewText(spec.backSubId, tArtist)
                 } else {
-                    views.setTextViewText(viewId, span)
+                    views.setTextViewText(spec.backTitleId, spec.fallbackTitle)
+                    views.setTextViewText(spec.backSubId, spec.fallbackSub)
                 }
-                bindTap(context, views, viewId, preset, reqCode, ytActive)
+                bindTap(context, views, spec.containerId, spec.preset, spec.reqCode, ytActive)
             }
 
             bindPlayerToggle(context, views, R.id.btnWidgetToggleSpotify, MoodPlayerPref.SPOTIFY, 201)
