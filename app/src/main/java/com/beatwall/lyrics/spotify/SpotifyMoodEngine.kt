@@ -157,8 +157,10 @@ object SpotifyMoodEngine {
         val sleepNote: String,
         val pureExplorer: Boolean,
         val isCarRoute: Boolean,
+        val windowName: String,
         val createdAtMs: Long
     )
+    @Volatile private var lastLiveRollAtMs: Long = 0L
 
     /** BeatWall v29.0 — 3-Mood Instant Standby Pre-Warm Cache (top 3 moods ready in <1s). */
     private val preWarmedRolls = ConcurrentHashMap<String, PreWarmedRoll>()
@@ -1090,13 +1092,16 @@ object SpotifyMoodEngine {
 
         SpotifyPrefsStore.recordMoodUsage(context, preset.id)
         // BeatWall v29.0 — Sub-Second Instant Launch from 3-Mood Standby Pre-Warm Cache!
+        lastLiveRollAtMs = System.currentTimeMillis()
         val curPureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val curIsCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val curWindowName = MoodDialMatrix.detectLiveWindow(context).name
         val readyWarm = preWarmedRolls[preset.id]
         if (readyWarm != null &&
             readyWarm.presetId == preset.id &&
             readyWarm.pureExplorer == curPureExplorer &&
             readyWarm.isCarRoute == curIsCarRoute &&
+            readyWarm.windowName == curWindowName &&
             readyWarm.tracks.isNotEmpty() &&
             System.currentTimeMillis() - readyWarm.createdAtMs < PREWARM_TTL_MS
         ) {
@@ -2394,11 +2399,21 @@ object SpotifyMoodEngine {
         if (SpotifyPrefsStore.isConnected(appCtx)) {
             val token = SpotifyAuthManager.getValidAccessToken(appCtx)
             if (!token.isNullOrBlank()) {
-                val phoneId = lastKnownPhoneDeviceId ?: findSmartphoneDeviceId(token)?.also { lastKnownPhoneDeviceId = it }
+                var phoneId = lastKnownPhoneDeviceId ?: findSmartphoneDeviceId(token)?.also { lastKnownPhoneDeviceId = it }
                 if (!phoneId.isNullOrBlank()) {
                     val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
                     val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$encId", "")
                     if (code in 200..299) return@withContext true
+                    if (code == 404) {
+                        // Cached device ID went stale (Spotify restarted / phone rebooted) — refresh once and retry
+                        lastKnownPhoneDeviceId = null
+                        phoneId = findSmartphoneDeviceId(token)?.also { lastKnownPhoneDeviceId = it }
+                        if (!phoneId.isNullOrBlank()) {
+                            val enc2 = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
+                            val (code2, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$enc2", "")
+                            if (code2 in 200..299) return@withContext true
+                        }
+                    }
                 }
             }
         }
@@ -2610,9 +2625,11 @@ object SpotifyMoodEngine {
         if (isLowBatteryOrPowerSaver(appCtx)) return
         val topIds = SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 5)
         val nowMs = System.currentTimeMillis()
+        if (nowMs - lastLiveRollAtMs < 20_000L && delayMs < 10_000L) return
+        val liveWinName = MoodDialMatrix.detectLiveWindow(appCtx).name
         val staleId = topIds.firstOrNull { id ->
             val ex = preWarmedRolls[id]
-            ex == null || nowMs - ex.createdAtMs >= PREWARM_TTL_MS / 2
+            ex == null || ex.windowName != liveWinName || nowMs - ex.createdAtMs >= PREWARM_TTL_MS / 2
         } ?: return
         if (!isPreWarming.compareAndSet(false, true)) return
 
@@ -2721,6 +2738,7 @@ object SpotifyMoodEngine {
                         sleepNote = sleepNote,
                         pureExplorer = pureExplorer,
                         isCarRoute = isCarRoute,
+                        windowName = plan.window.name,
                         createdAtMs = System.currentTimeMillis()
                     )
                     SpotifyPrefsStore.saveCachedMoodQueue(

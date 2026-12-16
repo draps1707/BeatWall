@@ -15,8 +15,6 @@ import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import android.net.Uri
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -36,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -54,65 +53,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var tracker: MediaSessionTracker
-    private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    @Volatile private var pausedByTransientFocus: Boolean = false
-
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                val cur = tracker.getCurrentState()
-                if (cur != null && cur.isPlaying) {
-                    pausedByTransientFocus = true
-                    tracker.pauseIfPlaying()
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByTransientFocus) {
-                    pausedByTransientFocus = false
-                    mainHandler.postDelayed({
-                        val resumed = tracker.resumePlayback()
-                        if (!resumed) {
-                            serviceScope.launch {
-                                SpotifyMoodEngine.resumePausedSpotifyPlayback(applicationContext)
-                            }
-                        }
-                    }, 280L)
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedByTransientFocus = false
-            }
-        }
-    }
-
-    private fun requestCarAudioFocus() {
-        try {
-            val am = audioManager ?: return
-            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
-                .build().also { audioFocusRequest = it }
-            am.requestAudioFocus(req)
-        } catch (_: Throwable) {}
-    }
-
-    private fun abandonCarAudioFocus() {
-        try {
-            val am = audioManager ?: return
-            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-        } catch (_: Throwable) {}
-    }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile private var isRollingCommand = false
     @Volatile private var activeCommandJob: Job? = null
+    @Volatile private var androidAutoConnected: Boolean = false
+    @Volatile private var userPausedAtMs: Long = 0L
+    @Volatile private var lastObservedPlayingAtMs: Long = 0L
+    @Volatile private var passiveResumeJob: Job? = null
+    @Volatile private var autoConnectJob: Job? = null
     private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
     private var lastMirroredTrackKey = ""
@@ -145,7 +95,6 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     override fun onCreate() {
         super.onCreate()
         tracker = MediaSessionTracker.getInstance(applicationContext)
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         mediaSession = MediaSessionCompat(this, "BeatWallAutoSession").apply {
             setCallback(sessionCallback)
             setPlaybackState(buildPlaybackState(PlaybackStateCompat.STATE_PAUSED, 0L, null))
@@ -176,7 +125,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         SpotifyMoodEngine.onActiveQueueChanged = null
         mainHandler.removeCallbacks(clearTransientStatusRunnable)
         mainHandler.removeCallbacks(playbackWatchdogRunnable)
-        abandonCarAudioFocus()
+        androidAutoConnected = false
+        passiveResumeJob?.cancel()
+        autoConnectJob?.cancel()
         tracker.removeListener(this)
         serviceScope.cancel()
         mediaSession.isActive = false
@@ -209,9 +160,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     transientStatusTrackKey = ""
                 }
             }
+            val nowElapsed = System.currentTimeMillis()
             if (state.isPlaying) {
+                lastObservedPlayingAtMs = nowElapsed
+                passiveResumeJob?.cancel()
+                passiveResumeJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
-                requestCarAudioFocus()
+            } else if (androidAutoConnected &&
+                !isRollingCommand &&
+                lastObservedPlayingAtMs > 0L &&
+                (nowElapsed - lastObservedPlayingAtMs) in 1L..5_000L &&
+                (nowElapsed - userPausedAtMs) > 4_000L
+            ) {
+                schedulePassiveCarResumeGuard(pauseStampMs = nowElapsed)
             }
             val activeMoodLabel = SpotifyPrefsStore.getLastDnaLabel(applicationContext)
                 .replace(" · Mixed Bag · Multi-Era", "")
@@ -296,6 +257,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         clientUid: Int,
         rootHints: Bundle?
     ): BrowserRoot {
+        val pkgLower = clientPackageName.lowercase(Locale.US)
+        if (pkgLower.contains("gearhead") || pkgLower.contains("projection") || pkgLower.contains("car") || pkgLower.contains("auto")) {
+            androidAutoConnected = true
+            SpotifyPrefsStore.setAudioRouteContext(applicationContext, "CAR")
+            scheduleAutoPlayOnCarConnect()
+        }
         val extras = Bundle().apply {
             putBoolean(CONTENT_STYLE_SUPPORTED, true)
             putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID_ITEM_HINT_VALUE)
@@ -303,6 +270,93 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             putBoolean(BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED, true)
         }
         return BrowserRoot(ROOT_ID, extras)
+    }
+
+    private fun isPhoneCallActive(): Boolean {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            am.mode == AudioManager.MODE_IN_CALL ||
+                am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                am.mode == AudioManager.MODE_RINGTONE
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * BeatWall v30.4 — Smart Auto-Play when Android Auto connects (wired or wireless).
+     * Waits 2.5s for car audio handshake, respects 10-min cooldown & phone calls,
+     * resumes paused track first, else rolls Auto-Pilot (Morning Sacred or AI DJ Drive).
+     */
+    private fun scheduleAutoPlayOnCarConnect() {
+        val appCtx = applicationContext
+        if (!SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(appCtx)) return
+        val now = System.currentTimeMillis()
+        if (now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 10L * 60L * 1000L) return
+        if (isPhoneCallActive() || isRollingCommand) return
+        val curLive = tracker.getCurrentState()
+        if (curLive != null && curLive.isPlaying) return
+
+        SpotifyPrefsStore.setLastAndroidAutoTriggerMs(appCtx, now)
+        autoConnectJob?.cancel()
+        autoConnectJob = serviceScope.launch {
+            delay(2_500L)
+            if (isPhoneCallActive() || isRollingCommand) return@launch
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am?.isMusicActive == true) return@launch
+            val liveAfter = tracker.getCurrentState()
+            if (liveAfter != null && liveAfter.isPlaying) return@launch
+
+            // Resume paused track first if one is already loaded
+            val hasPaused = (liveAfter != null && liveAfter.title.isNotBlank()) ||
+                hasRealSessionMetadataTitle()
+            if (hasPaused) {
+                if (tracker.resumePlayback()) return@launch
+                if (SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)) return@launch
+            }
+            triggerDriveMood(MoodPreset.AUTO_PILOT)
+        }
+    }
+
+    /**
+     * BeatWall v30.4 — Passive Car-Reverse & Google-Assistant Auto-Resume Guard (ZERO requestAudioFocus!).
+     * If music unexpectedly flips PLAYING -> PAUSED in the car without user tapping Pause/Stop,
+     * gently checks at 2.2s / 5.0s / 8.5s and sends a single clean resume once calls/voice clear.
+     */
+    private fun schedulePassiveCarResumeGuard(pauseStampMs: Long) {
+        if (passiveResumeJob?.isActive == true) return
+        val appCtx = applicationContext
+        passiveResumeJob = serviceScope.launch {
+            val checkDelays = longArrayOf(2_200L, 2_800L, 3_500L)
+            for (waitMs in checkDelays) {
+                delay(waitMs)
+                if (!androidAutoConnected || isRollingCommand) return@launch
+                if (userPausedAtMs >= pauseStampMs - 4_000L) return@launch
+                val live = tracker.getCurrentState()
+                if (live != null && live.isPlaying) return@launch
+                if (isPhoneCallActive()) continue
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                // If Assistant/nav is actively speaking on non-music stream, wait for next check
+                if (am?.isMusicActive == true) return@launch
+                val ok = tracker.resumePlayback()
+                if (!ok) {
+                    SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
+                }
+                delay(900L)
+                if (tracker.getCurrentState()?.isPlaying == true) return@launch
+            }
+        }
+    }
+
+    private fun hasRealSessionMetadataTitle(): Boolean {
+        val metaTitle = try {
+            mediaSession.controller?.metadata?.getString(MediaMetadataCompat.METADATA_KEY_TITLE).orEmpty().trim()
+        } catch (_: Throwable) {
+            ""
+        }
+        return metaTitle.isNotBlank() &&
+            !metaTitle.equals("BeatWall MoodDial", ignoreCase = true) &&
+            !metaTitle.startsWith("Rolling ", ignoreCase = true)
     }
 
     override fun onLoadChildren(
@@ -431,10 +485,13 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {
         override fun onPlay() {
-            requestCarAudioFocus()
-            pausedByTransientFocus = false
+            userPausedAtMs = 0L
+            passiveResumeJob?.cancel()
             val cur = tracker.getCurrentState()
             val lastKnownTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(applicationContext)
+            val hasVisibleTrack = (cur != null && cur.title.isNotBlank()) ||
+                !lastKnownTitle.isNullOrBlank() ||
+                hasRealSessionMetadataTitle()
             if (cur != null && cur.title.isNotBlank()) {
                 if (!cur.isPlaying) {
                     val ok = tracker.resumePlayback()
@@ -446,7 +503,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 }
                 return
             }
-            if (!lastKnownTitle.isNullOrBlank()) {
+            if (hasVisibleTrack) {
                 val ok = tracker.resumePlayback()
                 if (ok) return
                 serviceScope.launch {
@@ -461,6 +518,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
 
         override fun onPause() {
+            userPausedAtMs = System.currentTimeMillis()
+            passiveResumeJob?.cancel()
+            tracker.pauseIfPlaying()
+        }
+
+        override fun onStop() {
+            userPausedAtMs = System.currentTimeMillis()
+            passiveResumeJob?.cancel()
             tracker.pauseIfPlaying()
         }
 

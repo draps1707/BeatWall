@@ -29,6 +29,9 @@ object AiDjBrain {
 
     private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+    private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
+    @Volatile private var geminiRateLimitedUntilMs: Long = 0L
+    @Volatile private var groqRateLimitedUntilMs: Long = 0L
 
     fun planSearch(
         context: Context,
@@ -200,6 +203,8 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
      * 1-Tap API Key & ReccoBeats Health Test for BeatWall Settings UI.
      */
     fun testConnectivity(context: Context): String {
+        geminiRateLimitedUntilMs = 0L
+        groqRateLimitedUntilMs = 0L
         val parts = ArrayList<String>(3)
         val gKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val gModel = SpotifyPrefsStore.getGeminiModelId(context)
@@ -296,6 +301,7 @@ Return ONLY valid JSON:
     }
 
     private fun callGeminiJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
+        if (System.currentTimeMillis() < geminiRateLimitedUntilMs) return null
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GEMINI_MODEL }
         val urlStr = "$GEMINI_BASE/${URLEncoder.encode(cleanModel, "UTF-8")}:generateContent?key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
         return try {
@@ -318,6 +324,9 @@ Return ONLY valid JSON:
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
             val code = conn.responseCode
+            if (code == 429) {
+                geminiRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+            }
             val text = if (code in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val root = JSONObject(body)
@@ -337,6 +346,7 @@ Return ONLY valid JSON:
     }
 
     private fun callGroqJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
+        if (System.currentTimeMillis() < groqRateLimitedUntilMs) return null
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GROQ_MODEL }
         return try {
             val payload = JSONObject().apply {
@@ -362,6 +372,9 @@ Return ONLY valid JSON:
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
             val code = conn.responseCode
+            if (code == 429) {
+                groqRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+            }
             val text = if (code in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val root = JSONObject(body)

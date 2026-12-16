@@ -1120,24 +1120,32 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             return
         }
         val saved = SpotifyPrefsStore.getAutoPlayBtDevices(this)
-        val namesArr = bonded.toTypedArray()
-        val checked = BooleanArray(namesArr.size) { i -> saved.contains(namesArr[i]) }
+        val aaLabel = "Android Auto (Wired / Wireless Car)"
+        val namesArr = (listOf(aaLabel) + bonded).toTypedArray()
+        val checked = BooleanArray(namesArr.size) { i ->
+            if (i == 0) SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(this)
+            else saved.contains(namesArr[i])
+        }
         AlertDialog.Builder(this)
             .setTitle("Auto-Pilot on Connect (Buds / Car)")
             .setMultiChoiceItems(namesArr, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
             .setPositiveButton("Save") { _, _ ->
+                SpotifyPrefsStore.setAndroidAutoAutoPlayEnabled(this, checked[0])
                 val picked = HashSet<String>()
-                for (i in namesArr.indices) {
+                for (i in 1 until namesArr.size) {
                     if (checked[i]) picked.add(namesArr[i])
                 }
                 SpotifyPrefsStore.setAutoPlayBtDevices(this, picked)
                 updateSpotifyMoodDialUi()
-                val msg = if (picked.isEmpty()) {
-                    "Bluetooth Auto-Pilot turned off"
+                val labels = ArrayList<String>()
+                if (checked[0]) labels.add("Android Auto")
+                labels.addAll(picked)
+                val msg = if (labels.isEmpty()) {
+                    "Car & Bluetooth Auto-Pilot turned off"
                 } else {
-                    "Auto-Pilot armed for ${picked.joinToString(", ")}"
+                    "Auto-Pilot armed for ${labels.joinToString(", ")}"
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
