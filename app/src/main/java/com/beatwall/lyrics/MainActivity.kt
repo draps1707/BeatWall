@@ -297,8 +297,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnManageDjBrain = findViewById(R.id.btnManageDjBrain)
         btnSensoryExtras = findViewById(R.id.btnSensoryExtras)
 
-        // Cancel any legacy overnight cosmic sync jobs and reclaim cached video/still GB automatically
-        cleanupLegacyCosmicData()
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
         txtSkyMetrics = findViewById(R.id.txtSkyMetrics)
@@ -984,8 +982,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             "Smart Negative-Space Lyrics",
             "Phonetic Devanagari / Odia Subtitles",
             "Beat-Aware Micro-Haptics",
-            "Circadian Wind-Down Bridge (10 PM+)",
-            "Buds-Only Ambient Rain Soundscape"
+            "Circadian Wind-Down Bridge (10 PM+)"
         )
         val keys = arrayOf(
             AuraPreferences.KEY_AURA_BEAT_WEATHER,
@@ -994,8 +991,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             AuraPreferences.KEY_AURA_NEG_SPACE_LYRICS,
             AuraPreferences.KEY_AURA_PHONETIC_ROMAN,
             AuraPreferences.KEY_AURA_BEAT_HAPTICS,
-            AuraPreferences.KEY_AURA_WINDDOWN,
-            AuraPreferences.KEY_AURA_SOUNDSCAPE
+            AuraPreferences.KEY_AURA_WINDDOWN
         )
         val checked = booleanArrayOf(
             cfg.beatReactiveWeather,
@@ -1004,8 +1000,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             cfg.smartNegativeSpaceLyrics,
             cfg.phoneticRomanization,
             cfg.beatHaptics,
-            cfg.circadianWindDown,
-            cfg.ambientSoundscape
+            cfg.circadianWindDown
         )
         AlertDialog.Builder(this)
             .setTitle("Visual, Beat & Lyrics FX")
@@ -1353,31 +1348,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             txtWallpaperSource.text = "GALLERY"
             txtWallpaperTitle.text = if (stats.isSyncing) "Fetching crisp photography..." else "Tap Refresh to load photos"
             btnFavPhoto.text = "Save"
-        }
-    }
-
-    private fun cleanupLegacyCosmicData() {
-        try {
-            val js = getSystemService(JOB_SCHEDULER_SERVICE) as? JobScheduler
-            js?.cancel(15101)
-            js?.cancel(15201)
-        } catch (_: Throwable) {
-        }
-        thread(start = true) {
-            val legacyDirs = arrayOf(
-                "cosmic_cinema_v15",
-                "observatory_v14_1",
-                "observatory_v14",
-                "observatory_v13",
-                "nasa_cosmic"
-            )
-            for (name in legacyDirs) {
-                try {
-                    val f = File(applicationContext.filesDir, name)
-                    if (f.exists()) f.deleteRecursively()
-                } catch (_: Throwable) {
-                }
-            }
         }
     }
 

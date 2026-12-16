@@ -400,50 +400,6 @@ class LandscapeEngine {
         focalX = lx; focalY = (deckY + lanTop) * 0.5f; focalW = topW * 0.9f; focalH = lhH * 0.12f
     }
 
-    private fun addStagSilhouette(path: Path, sx: Float, baseY: Float, sH: Float) {
-        addLineQuad(path, sx - sH * 0.24f, baseY + 3f, sx - sH * 0.20f, baseY - sH * 0.44f, sH * 0.025f)
-        addLineQuad(path, sx - sH * 0.14f, baseY + 3f, sx - sH * 0.12f, baseY - sH * 0.44f, sH * 0.024f)
-        addLineQuad(path, sx + sH * 0.16f, baseY + 3f, sx + sH * 0.14f, baseY - sH * 0.42f, sH * 0.025f)
-        addLineQuad(path, sx + sH * 0.26f, baseY + 3f, sx + sH * 0.22f, baseY - sH * 0.42f, sH * 0.024f)
-        path.moveTo(sx - sH * 0.26f, baseY - sH * 0.42f)
-        path.quadTo(sx, baseY - sH * 0.56f, sx + sH * 0.26f, baseY - sH * 0.40f)
-        path.quadTo(sx, baseY - sH * 0.34f, sx - sH * 0.26f, baseY - sH * 0.42f)
-        path.close()
-        path.moveTo(sx + sH * 0.14f, baseY - sH * 0.46f)
-        path.lineTo(sx + sH * 0.28f, baseY - sH * 0.78f)
-        path.lineTo(sx + sH * 0.40f, baseY - sH * 0.76f)
-        path.lineTo(sx + sH * 0.34f, baseY - sH * 0.68f)
-        path.lineTo(sx + sH * 0.26f, baseY - sH * 0.42f)
-        path.close()
-        val ax = sx + sH * 0.28f
-        val ay = baseY - sH * 0.78f
-        addLineQuad(path, ax, ay, ax - sH * 0.06f, ay - sH * 0.24f, sH * 0.014f)
-        addLineQuad(path, ax - sH * 0.04f, ay - sH * 0.14f, ax + sH * 0.06f, ay - sH * 0.22f, sH * 0.011f)
-        addLineQuad(path, ax + sH * 0.04f, ay, ax + sH * 0.14f, ay - sH * 0.22f, sH * 0.014f)
-        addLineQuad(path, ax + sH * 0.10f, ay - sH * 0.12f, ax + sH * 0.20f, ay - sH * 0.18f, sH * 0.011f)
-    }
-
-    private fun addArchitecturalAcacia(path: Path, tx: Float, baseY: Float, treeH: Float, spanW: Float, seed: Int) {
-        val lean = (seedRand(seed, 5) - 0.5f) * spanW * 0.18f
-        val forkY = baseY - treeH * 0.46f
-        val tw = maxOf(2f, treeH * 0.042f)
-        addLineQuad(path, tx, baseY + 6f, tx + lean * 0.5f, forkY, tw)
-        for (b in acaciaBranchTargets.indices) {
-            val bx = tx + lean + spanW * acaciaBranchTargets[b]
-            val by = baseY - treeH * acaciaBranchHeights[b]
-            addLineQuad(path, tx + lean * 0.5f, forkY, bx, by, tw * 0.55f)
-            val cw = spanW * (0.30f + 0.08f * (1 - abs(b - 1)))
-            val ch = treeH * 0.15f
-            path.moveTo(bx - cw, by + ch * 0.25f)
-            path.lineTo(bx - cw * 0.78f, by - ch * 0.45f)
-            path.lineTo(bx - cw * 0.30f, by - ch * 0.74f)
-            path.lineTo(bx + cw * 0.22f, by - ch * 0.66f)
-            path.lineTo(bx + cw * 0.76f, by - ch * 0.38f)
-            path.lineTo(bx + cw, by + ch * 0.22f)
-            path.close()
-        }
-    }
-
     private fun buildFractalRidge(
         path: Path, w: Float, h: Float, baseYFrac: Float,
         centerPeakFrac: Float, peakPos: Float, cragScale: Float,
@@ -2159,43 +2115,6 @@ class LandscapeEngine {
     }
 
 
-    private fun drawWoodlandMushrooms(
-        canvas: Canvas, w: Int, h: Int, density: Float, dayOfYear: Int,
-        bankY: Float, sky: SkySnapshot, lightColor: Int, timeSec: Double, masterAlpha: Int
-    ) {
-        val oldStrokeColor = strokePaint.color; val oldStrokeAlpha = strokePaint.alpha; val oldStrokeWidth = strokePaint.strokeWidth
-        val oldStrokeCap = strokePaint.strokeCap; val oldStrokeStyle = strokePaint.style; val oldStrokeShader = strokePaint.shader
-        val oldFillColor = fillPaint.color; val oldFillAlpha = fillPaint.alpha; val oldFillStyle = fillPaint.style; val oldFillShader = fillPaint.shader
-        val oldFillWidth = fillPaint.strokeWidth; val oldFillCap = fillPaint.strokeCap
-        try {
-            strokePaint.shader = null; strokePaint.style = Paint.Style.STROKE
-            fillPaint.shader = null; fillPaint.style = Paint.Style.FILL
-            val nightGlow = ((-sky.sunAltDeg - 0.5f) / 6f).coerceIn(0f, 1f)
-            for (m in 0 until 4) {
-                val mx = w * (0.32f + m * 0.12f)
-                val my = bankY + h * (0.008f + 0.018f * (m % 2))
-                val capR = density * (4.2f + 1.6f * (m % 2)
-                )
-                if (nightGlow > 0.05f) {
-                    val breath = 0.78f + 0.22f * sin(timeSec * 1.15 + m * 1.4).toFloat()
-                    drawSoftMist(canvas, mx, my - capR * 0.9f, capR * 3.8f, capR * 2.8f, 0x002DD4BF or ((masterAlpha * 0.54f * nightGlow * breath).toInt().coerceIn(0, 255) shl 24))
-                }
-                strokePaint.color = if (nightGlow > 0.3f) 0xFF99F6E4.toInt() else 0xFFD6D3D1.toInt()
-                strokePaint.alpha = (masterAlpha * 0.85f).toInt(); strokePaint.strokeWidth = density * 1.4f
-                canvas.drawLine(mx, my, mx + density * 0.5f, my - capR * 1.1f, strokePaint)
-                fillPaint.color = if (nightGlow > 0.25f) ColorUtils.blendARGB(0xFFB45309.toInt(), 0xFF2DD4BF.toInt(), nightGlow) else ColorUtils.blendARGB(0xFFD28034.toInt(), lightColor, 0.25f)
-                fillPaint.alpha = (masterAlpha * 0.92f).toInt()
-                rect.set(mx - capR, my - capR * 1.75f, mx + capR, my - capR * 0.55f)
-                canvas.drawArc(rect, 180f, 180f, true, fillPaint)
-            }
-        } finally {
-            strokePaint.color = oldStrokeColor; strokePaint.alpha = oldStrokeAlpha; strokePaint.strokeWidth = oldStrokeWidth
-            strokePaint.strokeCap = oldStrokeCap; strokePaint.style = oldStrokeStyle; strokePaint.shader = oldStrokeShader
-            fillPaint.color = oldFillColor; fillPaint.alpha = oldFillAlpha; fillPaint.style = oldFillStyle; fillPaint.shader = oldFillShader
-            fillPaint.strokeWidth = oldFillWidth; fillPaint.strokeCap = oldFillCap
-        }
-    }
-
 
     private fun drawCoveFish(canvas: Canvas, w: Int, h: Int, density: Float, botWater: Int, isDay: Boolean, timeSec: Double, masterAlpha: Int) {
         val oldColor = fillPaint.color; val oldAlpha = fillPaint.alpha; val oldStyle = fillPaint.style; val oldShader = fillPaint.shader
@@ -2548,25 +2467,6 @@ class LandscapeEngine {
         path.addOval(rect, Path.Direction.CW)
     }
 
-    private fun addCoastalPine(path: Path, bx: Float, by: Float, h: Float) {
-        path.moveTo(bx - h * 0.05f, by + 4f); path.lineTo(bx + h * 0.06f, by - h * 0.76f)
-        path.lineTo(bx + h * 0.11f, by - h * 0.76f); path.lineTo(bx + h * 0.05f, by + 4f); path.close()
-        rect.set(bx - h * 0.38f, by - h * 0.76f, bx + h * 0.02f, by - h * 0.52f); path.addOval(rect, Path.Direction.CW)
-        rect.set(bx - h * 0.16f, by - h * 0.94f, bx + h * 0.32f, by - h * 0.66f); path.addOval(rect, Path.Direction.CW)
-        rect.set(bx + h * 0.12f, by - h * 0.88f, bx + h * 0.56f, by - h * 0.64f); path.addOval(rect, Path.Direction.CW)
-    }
-
-    private fun addWoodlandTrunk(path: Path, bx: Float, by: Float, topY: Float, bw: Float, tw: Float, lean: Float) {
-        path.moveTo(bx - bw * 0.5f, by); path.lineTo(bx + lean - tw * 0.5f, topY)
-        path.lineTo(bx + lean + tw * 0.5f, topY); path.lineTo(bx + bw * 0.5f, by); path.close()
-    }
-
-    private fun addFernFrond(path: Path, bx: Float, by: Float, len: Float, dir: Float) {
-        path.moveTo(bx - 2f, by)
-        path.quadTo(bx + dir * len * 0.45f, by - len * 0.55f, bx + dir * len * 0.85f, by - len * 0.25f)
-        path.quadTo(bx + dir * len * 0.45f, by - len * 0.35f, bx + 2f, by); path.close()
-    }
-
     private fun addToriiGate(path: Path, cx: Float, baseY: Float, h: Float, flipY: Boolean) {
         val d = if (flipY) 1f else -1f
         for (side in intArrayOf(-1, 1)) {
@@ -2622,15 +2522,6 @@ class LandscapeEngine {
         rect.set(bx + h * 0.10f, by - h * 0.92f, bx + h * 0.72f, by - h * 0.56f); path.addOval(rect, Path.Direction.CW)
     }
 
-    private fun addTibetanMonastery(path: Path, cx: Float, by: Float, h: Float) {
-        val yb = by + h * 0.35f
-        path.addRect(cx - h * 0.80f, by - h * 0.32f, cx + h * 0.10f, yb, Path.Direction.CW)
-        path.addRect(cx - h * 0.34f, by - h * 0.72f, cx + h * 0.40f, yb, Path.Direction.CW)
-        path.addRect(cx - h * 0.16f, by - h * 0.94f, cx + h * 0.24f, by - h * 0.72f, Path.Direction.CW)
-        path.moveTo(cx - h * 0.20f, by - h * 0.94f); path.lineTo(cx + h * 0.04f, by - h * 1.10f); path.lineTo(cx + h * 0.28f, by - h * 0.94f); path.close()
-        path.addRect(cx + h * 0.36f, by - h * 0.48f, cx + h * 0.76f, yb, Path.Direction.CW)
-    }
-
     private fun addLandwasserViaduct(path: Path, wf: Float, hf: Float, deckY: Float) {
         val xStart = wf * 0.05f; val xEnd = wf * 0.95f
         val span = (xEnd - xStart) / 6f; val pierHw = span * 0.10f; val archR = span * 0.5f - pierHw
@@ -2682,18 +2573,6 @@ class LandscapeEngine {
         path.addRect(cx - r * 3.0f, by - h * 0.56f, cx, by - h * 0.46f, Path.Direction.CW)
         rect.set(cx + r * 1.8f, by - h * 0.68f, cx + r * 3.5f, by - h * 0.36f); path.addRoundRect(rect, r * 0.7f, r * 0.7f, Path.Direction.CW)
         path.addRect(cx, by - h * 0.44f, cx + r * 3.0f, by - h * 0.34f, Path.Direction.CW)
-    }
-
-    private fun addHighlandCastle(path: Path, cx: Float, by: Float, h: Float) {
-        path.addRect(cx - h * 0.46f, by - h * 0.84f, cx - h * 0.08f, by + 6f, Path.Direction.CW)
-        path.addRect(cx - h * 0.08f, by - h * 0.48f, cx + h * 0.42f, by + 6f, Path.Direction.CW)
-        path.moveTo(cx + h * 0.04f, by - h * 0.48f); path.lineTo(cx + h * 0.24f, by - h * 0.72f); path.lineTo(cx + h * 0.42f, by - h * 0.48f); path.close()
-        path.addRect(cx + h * 0.38f, by - h * 0.62f, cx + h * 0.54f, by + 6f, Path.Direction.CW)
-    }
-
-    private fun addProvenceMas(path: Path, cx: Float, by: Float, h: Float) {
-        path.addRect(cx - h * 0.70f, by - h * 0.60f, cx + h * 0.85f, by + 6f, Path.Direction.CW)
-        path.moveTo(cx - h * 0.78f, by - h * 0.60f); path.lineTo(cx - h * 0.10f, by - h); path.lineTo(cx + h * 0.55f, by - h * 0.60f); path.close()
     }
 
     private fun addSantoriniVillage(walls: Path, domes: Path, wf: Float, hf: Float) {
@@ -2895,23 +2774,6 @@ class LandscapeEngine {
         canvas.drawLine(x + h * 0.42f * dir, y - h * 0.86f, x + h * 0.28f * dir, y - h * 1.12f, strokePaint)
         canvas.drawLine(x - h * 0.26f * dir, y - h * 0.36f, x - h * 0.30f * dir - stride, y + 2f, strokePaint)
         canvas.drawLine(x + h * 0.24f * dir, y - h * 0.36f, x + h * 0.28f * dir + stride, y + 2f, strokePaint)
-    }
-
-    private fun drawSailboatMinimal(canvas: Canvas, x: Float, baseY: Float, density: Float, isDay: Boolean, timeSec: Double, masterAlpha: Int) {
-        val bob = sin(timeSec * 1.15).toFloat() * density * 1.4f
-        val y = baseY + bob
-        fillPaint.color = if (isDay) 0xFF183A54.toInt() else 0xFF0A1424.toInt()
-        fillPaint.alpha = masterAlpha
-        dynPath.reset(); dynPath.moveTo(x - density * 9f, y); dynPath.lineTo(x + density * 10f, y)
-        dynPath.lineTo(x + density * 6f, y + density * 3f); dynPath.lineTo(x - density * 6f, y + density * 3f); dynPath.close()
-        canvas.drawPath(dynPath, fillPaint)
-        fillPaint.color = if (isDay) 0xFFF6FAFC.toInt() else 0xFF94A3B8.toInt()
-        dynPath.reset(); dynPath.moveTo(x - density * 0.6f, y - density); dynPath.lineTo(x - density * 0.6f, y - density * 19f)
-        dynPath.lineTo(x - density * 7.5f, y - density * 1.8f); dynPath.close()
-        canvas.drawPath(dynPath, fillPaint)
-        dynPath.reset(); dynPath.moveTo(x + density * 1f, y - density); dynPath.lineTo(x + density * 1f, y - density * 14f)
-        dynPath.lineTo(x + density * 7f, y - density * 1.5f); dynPath.close()
-        canvas.drawPath(dynPath, fillPaint)
     }
 
     private fun drawUnpredictableSailboat(

@@ -107,11 +107,7 @@ data class AuraConfig(
     val speed: AuraMotionSpeed = AuraMotionSpeed.GENTLE,
     val pinnedPaletteIndex: Int = 0,
     val paletteShuffleSeed: Int = 0,
-    val inheritSongPalette: Boolean = true,
-    val freshOnUnlock: Boolean = true,
-    val circadianComfort: Boolean = true,
     val tiltShimmer: Boolean = true,
-    val chargingRipple: Boolean = true,
     val beatReactiveWeather: Boolean = true,
     val genreMatchedWorld: Boolean = true,
     val edgeHaloEnabled: Boolean = true,
@@ -119,7 +115,6 @@ data class AuraConfig(
     val phoneticRomanization: Boolean = false,
     val beatHaptics: Boolean = false,
     val circadianWindDown: Boolean = true,
-    val ambientSoundscape: Boolean = false,
     val lyricStylePref: LyricStylePref = LyricStylePref.AUTO_ROTATE,
     val nonLyricStageStyle: NonLyricStageStyle = NonLyricStageStyle.AUTO_ROTATE
 )
@@ -133,11 +128,7 @@ object AuraPreferences {
     const val KEY_AURA_SPEED = "aura_motion_speed"
     const val KEY_AURA_PINNED_PALETTE = "aura_pinned_palette"
     const val KEY_AURA_SHUFFLE_SEED = "aura_shuffle_seed"
-    const val KEY_AURA_INHERIT_SONG = "aura_inherit_song"
-    const val KEY_AURA_FRESH_UNLOCK = "aura_fresh_unlock"
-    const val KEY_AURA_CIRCADIAN = "aura_circadian_comfort"
     const val KEY_AURA_TILT = "aura_tilt_shimmer"
-    const val KEY_AURA_CHARGING = "aura_charging_ripple"
     const val KEY_AURA_BEAT_WEATHER = "aura_beat_weather"
     const val KEY_AURA_GENRE_WORLD = "aura_genre_world"
     const val KEY_AURA_EDGE_HALO = "aura_edge_halo"
@@ -145,7 +136,6 @@ object AuraPreferences {
     const val KEY_AURA_PHONETIC_ROMAN = "aura_phonetic_roman"
     const val KEY_AURA_BEAT_HAPTICS = "aura_beat_haptics"
     const val KEY_AURA_WINDDOWN = "aura_circadian_winddown"
-    const val KEY_AURA_SOUNDSCAPE = "aura_ambient_soundscape"
     const val KEY_AURA_LYRIC_STYLE = "aura_lyric_style"
     const val KEY_AURA_NON_LYRIC_STAGE = "aura_non_lyric_stage"
 
@@ -163,11 +153,7 @@ object AuraPreferences {
             speed = AuraMotionSpeed.fromId(p.getInt(KEY_AURA_SPEED, AuraMotionSpeed.GENTLE.id)),
             pinnedPaletteIndex = p.getInt(KEY_AURA_PINNED_PALETTE, 0),
             paletteShuffleSeed = p.getInt(KEY_AURA_SHUFFLE_SEED, 0),
-            inheritSongPalette = p.getBoolean(KEY_AURA_INHERIT_SONG, true),
-            freshOnUnlock = p.getBoolean(KEY_AURA_FRESH_UNLOCK, true),
-            circadianComfort = p.getBoolean(KEY_AURA_CIRCADIAN, true),
             tiltShimmer = p.getBoolean(KEY_AURA_TILT, true),
-            chargingRipple = p.getBoolean(KEY_AURA_CHARGING, true),
             beatReactiveWeather = p.getBoolean(KEY_AURA_BEAT_WEATHER, true),
             genreMatchedWorld = p.getBoolean(KEY_AURA_GENRE_WORLD, true),
             edgeHaloEnabled = p.getBoolean(KEY_AURA_EDGE_HALO, true),
@@ -175,7 +161,6 @@ object AuraPreferences {
             phoneticRomanization = p.getBoolean(KEY_AURA_PHONETIC_ROMAN, false),
             beatHaptics = p.getBoolean(KEY_AURA_BEAT_HAPTICS, false),
             circadianWindDown = p.getBoolean(KEY_AURA_WINDDOWN, true),
-            ambientSoundscape = p.getBoolean(KEY_AURA_SOUNDSCAPE, false),
             lyricStylePref = LyricStylePref.fromId(p.getInt(KEY_AURA_LYRIC_STYLE, LyricStylePref.AUTO_ROTATE.id)),
             nonLyricStageStyle = NonLyricStageStyle.fromId(p.getInt(KEY_AURA_NON_LYRIC_STAGE, NonLyricStageStyle.AUTO_ROTATE.id))
         )

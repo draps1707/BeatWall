@@ -1136,7 +1136,28 @@ object SpotifyMoodEngine {
             }
         }
 
-        val plan = MoodDialMatrix.buildRollPlan(context, preset)
+        val autoPilotAiDirective = if (preset == MoodPreset.AUTO_PILOT) {
+            AiDjBrain.planAutoPilotDirective(context)
+        } else null
+        val rawPlan = MoodDialMatrix.buildRollPlan(context, preset)
+        val plan = if (autoPilotAiDirective != null && autoPilotAiDirective.extraQueries.isNotEmpty()) {
+            val aiSpecs = autoPilotAiDirective.extraQueries.map { q ->
+                DiscoveryQuerySpec(
+                    query = q,
+                    offset = 0,
+                    minPop = 15,
+                    maxPop = 100,
+                    allowLongPieces = rawPlan.allowLongPieces,
+                    orbitLabel = "AI DJ",
+                    eraLabel = "Live"
+                )
+            }
+            rawPlan.copy(
+                queries = (aiSpecs + rawPlan.queries).take(6),
+                playlistQueries = (autoPilotAiDirective.extraQueries + rawPlan.playlistQueries).distinct().take(4),
+                dnaSummary = autoPilotAiDirective.djBadge
+            )
+        } else rawPlan
         val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
         val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
             TARGET_TRACKS_SLEEP
@@ -1409,7 +1430,25 @@ object SpotifyMoodEngine {
                 }
                 val isSleepActive = SleepFadeController.getRemainingMinutes(context) > 0 ||
                     (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute)
-                val arced = ReccoBeatsClient.sequenceDjArc(chosen, moodPhys, arcForPreset, isSleepActive)
+                val moodBp = DjSearchBlueprint(
+                    rawQuery = "${preset.shortLabel} (${plan.dnaSummary})",
+                    cleanQuery = preset.shortLabel,
+                    intent = "VIBE",
+                    spotifyOperatorQueries = emptyList(),
+                    spotifyBroadQueries = emptyList(),
+                    ytMusicQuery = preset.shortLabel,
+                    allowRemixesMashups = plan.allowRemixes,
+                    excludeTerms = autoPilotAiDirective?.excludeTerms ?: emptyList(),
+                    targetEnergy = autoPilotAiDirective?.targetEnergy,
+                    targetBpm = autoPilotAiDirective?.targetBpm,
+                    arcMode = arcForPreset,
+                    wallpaperMood = preset,
+                    djBadge = plan.dnaSummary,
+                    needsGroqPass2 = true,
+                    sourceTier = if (autoPilotAiDirective != null) "AI-DJ" else "MoodDial"
+                )
+                val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, chosen, moodPhys)
+                val arced = ReccoBeatsClient.sequenceDjArc(curated, moodPhys, arcForPreset, isSleepActive)
                 val spaced = separateAdjacentArtists(arced)
                 chosen.clear()
                 chosen.addAll(spaced)
@@ -1794,15 +1833,6 @@ object SpotifyMoodEngine {
         return SpotifyTrackCandidate(id, uri, name, albumName, artistId, artistName, pop, dur)
     }
 
-    private suspend fun mineCommunityPlaylists(
-        token: String,
-        playlistQueries: List<String>,
-        maxPlaylists: Int = 3
-    ): List<SpotifyTrackCandidate> = mineCommunityPlaylistsWithCoOccurrence(token, playlistQueries, maxPlaylists).tracks
-
-    /**
-     * BeatWall v28.1 — On-Device Co-Occurrence Playlist Miner (Dec 2026 Personal Tier):
-     * Uses GET /playlists/{id}/items first (public user-owned playlists officially readable Dec 2026),
      * skips owner=="spotify" and "BeatWall" playlists, and counts cross-playlist co-occurrence
      * for every track & artist to recreate collaborative filtering without /recommendations.
      */
@@ -2658,9 +2688,33 @@ object SpotifyMoodEngine {
                 }
 
                 if (picked.size >= minOf(targetCount, 8)) {
+                    val pwPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(picked.map { it.id }, timeoutMs = 700)
+                    val pwArc = when (preset) {
+                        MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
+                        MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
+                        else -> DjArcMode.CRUISE
+                    }
+                    val pwBp = DjSearchBlueprint(
+                        rawQuery = "${preset.shortLabel} (${plan.dnaSummary})",
+                        cleanQuery = preset.shortLabel,
+                        intent = "VIBE",
+                        spotifyOperatorQueries = emptyList(),
+                        spotifyBroadQueries = emptyList(),
+                        ytMusicQuery = preset.shortLabel,
+                        allowRemixesMashups = plan.allowRemixes,
+                        excludeTerms = emptyList(),
+                        arcMode = pwArc,
+                        wallpaperMood = preset,
+                        djBadge = plan.dnaSummary,
+                        needsGroqPass2 = true,
+                        sourceTier = "PreWarm"
+                    )
+                    val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys)
+                    val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
+                    val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep))
                     preWarmedRolls[preset.id] = PreWarmedRoll(
                         presetId = preset.id,
-                        tracks = separateAdjacentArtists(picked),
+                        tracks = pwFinal,
                         dnaSummary = plan.dnaSummary,
                         sleepNote = sleepNote,
                         pureExplorer = pureExplorer,
@@ -2670,7 +2724,7 @@ object SpotifyMoodEngine {
                     SpotifyPrefsStore.saveCachedMoodQueue(
                         appCtx,
                         preset.id,
-                        picked.map { Triple(it.uri, it.name, it.primaryArtistName) }
+                        pwFinal.map { Triple(it.uri, it.name, it.primaryArtistName) }
                     )
                 }
             } catch (_: Throwable) {
@@ -3010,22 +3064,6 @@ object SpotifyMoodEngine {
             activePhoneId ?: anyPhoneId
         } catch (_: Throwable) {
             null
-        }
-    }
-
-    private fun launchSpotifyAutoPlayIntent(context: Context): Boolean {
-        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-            setPackage(PKG_SPOTIFY)
-            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE)
-            putExtra(MediaStore.EXTRA_MEDIA_PLAYLIST, PLAYLIST_NAME)
-            putExtra(SearchManager.QUERY, PLAYLIST_NAME)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return try {
-            context.startActivity(intent)
-            true
-        } catch (_: Throwable) {
-            false
         }
     }
 

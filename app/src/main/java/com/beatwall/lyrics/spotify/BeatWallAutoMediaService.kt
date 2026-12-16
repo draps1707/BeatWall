@@ -176,6 +176,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         SpotifyMoodEngine.onActiveQueueChanged = null
         mainHandler.removeCallbacks(clearTransientStatusRunnable)
         mainHandler.removeCallbacks(playbackWatchdogRunnable)
+        abandonCarAudioFocus()
         tracker.removeListener(this)
         serviceScope.cancel()
         mediaSession.isActive = false
