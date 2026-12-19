@@ -70,6 +70,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private var lastMirroredTrackKey = ""
     @Volatile private var lastNotifiedDriveSlot: String = ""
     @Volatile private var activeMoodPillLabel: String = ""
+    @Volatile private var activeMoodPillSetAtMs: Long = 0L
     private var cachedAutoArtKey = ""
     private var cachedAutoArtBmp: Bitmap? = null
     private var activeMoodColorA: Int = 0xFF059669.toInt()
@@ -680,19 +681,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 id == ACTION_RADIO -> triggerDriveRadio()
                 id == ACTION_LOVE -> triggerDriveLove()
                 id == ACTION_DRIVE_TOGETHER -> {
-                    activeMoodPillLabel = "TOGETHER"
+                    activeMoodPillLabel = "TOGETHER"; activeMoodPillSetAtMs = System.currentTimeMillis()
                     triggerDriveSearch("romantic hindi 2000s gold odia couple long drive", recordInRecents = false)
                 }
                 id == ACTION_FAMILY_CLASSICS -> {
-                    activeMoodPillLabel = "FAMILY"
+                    activeMoodPillLabel = "FAMILY"; activeMoodPillSetAtMs = System.currentTimeMillis()
                     triggerDriveSearch("evergreen family classics hindi odia Kishore Lata Rafi Akshaya Mohanty", recordInRecents = false)
                 }
                 id == ACTION_AI_UPBEAT -> {
-                    activeMoodPillLabel = "UPBEAT"
+                    activeMoodPillLabel = "UPBEAT"; activeMoodPillSetAtMs = System.currentTimeMillis()
                     triggerDriveSearch("more upbeat than this", recordInRecents = false)
                 }
                 id == ACTION_AI_CALM -> {
-                    activeMoodPillLabel = "CALM"
+                    activeMoodPillLabel = "CALM"; activeMoodPillSetAtMs = System.currentTimeMillis()
                     triggerDriveSearch("slow it down acoustic calm", recordInRecents = false)
                 }
                 id == ACTION_AI_PIVOT -> triggerDrivePivot()
@@ -714,12 +715,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             }
             val low = clean.lowercase(Locale.US)
             if ("drive together" in low || "together" in low || "with wife" in low || "couple" in low || "romantic drive" in low) {
-                activeMoodPillLabel = "TOGETHER"
+                activeMoodPillLabel = "TOGETHER"; activeMoodPillSetAtMs = System.currentTimeMillis()
                 triggerDriveSearch("romantic hindi 2000s gold odia couple long drive", recordInRecents = false)
                 return
             }
             if ("family" in low || "elders" in low || "parents" in low || "evergreen classics" in low) {
-                activeMoodPillLabel = "FAMILY"
+                activeMoodPillLabel = "FAMILY"; activeMoodPillSetAtMs = System.currentTimeMillis()
                 triggerDriveSearch("evergreen family classics hindi odia Kishore Lata Rafi Akshaya Mohanty", recordInRecents = false)
                 return
             }
@@ -727,7 +728,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             if (matchedPreset != null) {
                 triggerDriveMood(matchedPreset)
             } else {
-                activeMoodPillLabel = "AI DJ"
+                activeMoodPillLabel = "AI DJ"; activeMoodPillSetAtMs = System.currentTimeMillis()
                 triggerDriveSearch(clean)
             }
         }
@@ -923,7 +924,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     }
 
     private fun applyMoodPalette(preset: MoodPreset) {
-        activeMoodPillLabel = resolveShortPillLabel(preset)
+        activeMoodPillLabel = resolveShortPillLabel(preset); activeMoodPillSetAtMs = System.currentTimeMillis()
         val spec = MOOD_CARDS.firstOrNull { it.preset == preset }
         if (spec != null) {
             activeMoodColorA = spec.accentColor
@@ -1124,7 +1125,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun resolveLivePillLabel(): String {
         val cur = activeMoodPillLabel.trim()
-        if (cur.isNotBlank()) return cur.take(14)
+        val fresh = activeMoodPillSetAtMs > 0L && (System.currentTimeMillis() - activeMoodPillSetAtMs) < 2L * 60L * 60L * 1000L
+        if (cur.isNotBlank() && fresh) return cur.take(14)
         return resolveSlotPillText(MoodDialMatrix.detectMicroSlot(applicationContext))
     }
 

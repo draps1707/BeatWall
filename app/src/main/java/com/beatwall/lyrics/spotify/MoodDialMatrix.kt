@@ -959,7 +959,7 @@ object MoodDialMatrix {
 
     /** BeatWall v30.6.1 — Positive devotional/morning-raga grounding so mainstream Bollywood pop can NEVER slip into 4:30–10:30 AM Sacred Lock. */
     private val SACRED_POSITIVE_GROUNDING_REGEX = Regex(
-        """\b(bhajan|aarti|arti|stotram|stotra|ashtakam|ashtak|chalisa|mantra|stuti|kirtan|bhakti|prabhati|devotional|temple|jagannath|tarini|shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|hanuman|bajrang|sankat\s*mochan|ram|rama|siya|raghupati|ayodhya|krishna|govind|gopala|radha|radhe|vishnu|narayan|narayana|narasimha|durga|kali|devi|aigiri|mahishasura|bhavani|amba|maa|sai|gayatri|om\s+namah|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|hariharan|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|sounds\s*of\s*isha|raag|raga|bansuri|sitar|santoor|odissi|hariprasad\s*chaurasia|shivkumar\s*sharma)\b""",
+        """\b(bhajan|aarti|arti|stotram|stotra|ashtakam|ashtak|chalisa|mantra|stuti|kirtan|bhakti|prabhati|devotional|temple|jagannath|tarini|shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|hanuman|bajrang|sankat\s*mochan|ram|rama|siya|raghupati|ayodhya|krishna|govind|gopala|radha|radhe|vishnu|narayan|narayana|narasimha|durga|kali|devi|aigiri|mahishasura|bhavani|amba|maa|sai|gayatri|om\s+namah|namo\s+namo|deva\s+shree|kailash|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|hariharan|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|sounds\s*of\s*isha|raag|raga|bansuri|sitar|santoor|odissi|hariprasad\s*chaurasia|shivkumar\s*sharma)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -973,8 +973,7 @@ object MoodDialMatrix {
     fun isMorningSacredVerified(trackName: String, artistName: String, albumName: String): Boolean {
         val hay = "$trackName $artistName $albumName"
         return isSacredTrackAllowed(trackName, artistName, albumName) &&
-            SACRED_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay) &&
-            !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay)
+            SACRED_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay)
     }
 
     private val CLASSICAL_RAGA_BLOCK_REGEX = Regex(
