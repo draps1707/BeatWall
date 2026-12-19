@@ -186,6 +186,56 @@ object SpotifyMoodEngine {
         }
     }
 
+    /**
+     * BeatWall v30.5 — Fresh Opener Ring-Buffer + 5-Minute Car Commute Opener Rule.
+     * Ensures Track #1 is never repeated from the last 12 openers, and in CAR mode prefers
+     * an instant-hook 2:15–5:45 track as Track #1 so a 5-minute drive hits immediately,
+     * while Tracks #2–#24 preserve the full ~1.5-hour Long Outing arc.
+     */
+    private fun applyFreshOpenerRule(
+        context: Context,
+        tracks: List<SpotifyTrackCandidate>,
+        isCarRoute: Boolean
+    ): List<SpotifyTrackCandidate> {
+        if (tracks.size < 2) return tracks
+        val recentOpeners = SpotifyPrefsStore.getRecentOpenerIds(context).toSet()
+        val list = tracks.toMutableList()
+        val searchLimit = minOf(list.size, 10)
+        fun isIdealCarOpener(t: SpotifyTrackCandidate): Boolean =
+            t.durationMs in 135_000L..345_000L
+
+        var bestIdx = -1
+        if (isCarRoute) {
+            for (i in 0 until searchLimit) {
+                if (list[i].id !in recentOpeners && isIdealCarOpener(list[i])) {
+                    bestIdx = i
+                    break
+                }
+            }
+        }
+        if (bestIdx < 0) {
+            for (i in 0 until searchLimit) {
+                if (list[i].id !in recentOpeners) {
+                    bestIdx = i
+                    break
+                }
+            }
+        }
+        if (bestIdx < 0 && isCarRoute) {
+            for (i in 0 until searchLimit) {
+                if (isIdealCarOpener(list[i])) {
+                    bestIdx = i
+                    break
+                }
+            }
+        }
+        if (bestIdx > 0) {
+            val opener = list.removeAt(bestIdx)
+            list.add(0, opener)
+        }
+        return list
+    }
+
     /** BeatWall v29.0 — Ensures no two adjacent tracks share the exact same primary artist. */
     private fun separateAdjacentArtists(tracks: List<SpotifyTrackCandidate>): List<SpotifyTrackCandidate> {
         if (tracks.size < 3) return tracks
@@ -1095,7 +1145,7 @@ object SpotifyMoodEngine {
         lastLiveRollAtMs = System.currentTimeMillis()
         val curPureExplorer = SpotifyPrefsStore.isPureExplorer(context)
         val curIsCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
-        val curWindowName = MoodDialMatrix.detectLiveWindow(context).name
+        val curWindowName = MoodDialMatrix.detectMicroSlot(context).name
         val readyWarm = preWarmedRolls[preset.id]
         if (readyWarm != null &&
             readyWarm.presetId == preset.id &&
@@ -1106,7 +1156,7 @@ object SpotifyMoodEngine {
             System.currentTimeMillis() - readyWarm.createdAtMs < PREWARM_TTL_MS
         ) {
             preWarmedRolls.remove(preset.id)
-            val orderedWarm = readyWarm.tracks
+            val orderedWarm = applyFreshOpenerRule(context, readyWarm.tracks, curIsCarRoute)
             for (t in orderedWarm) {
                 if (t.name.isNotBlank()) {
                     metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
@@ -1117,6 +1167,7 @@ object SpotifyMoodEngine {
                 val (repOk, _) = replacePlaylistItems(token, plId, orderedWarm.map { it.uri })
                 if (repOk) {
                     SpotifyPrefsStore.recordServedTrackIds(context, orderedWarm.map { it.id })
+                    orderedWarm.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
                     val qItems = orderedWarm.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     SpotifyPrefsStore.saveCachedMoodQueue(context, preset.id, qItems.map { Triple(it.uri, it.title, it.artist) })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", qItems)
@@ -1454,14 +1505,15 @@ object SpotifyMoodEngine {
                 )
                 val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, chosen, moodPhys)
                 val arced = ReccoBeatsClient.sequenceDjArc(curated, moodPhys, arcForPreset, isSleepActive)
-                val spaced = separateAdjacentArtists(arced)
+                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(arced), curIsCarRoute)
                 chosen.clear()
                 chosen.addAll(spaced)
             } else if (chosen.size >= 3) {
-                val spaced = separateAdjacentArtists(chosen)
+                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(chosen), curIsCarRoute)
                 chosen.clear()
                 chosen.addAll(spaced)
             }
+            chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
         }
 
         if (chosen.isEmpty()) {
@@ -2626,7 +2678,7 @@ object SpotifyMoodEngine {
         val topIds = SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 5)
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastLiveRollAtMs < 20_000L && delayMs < 10_000L) return
-        val liveWinName = MoodDialMatrix.detectLiveWindow(appCtx).name
+        val liveWinName = MoodDialMatrix.detectMicroSlot(appCtx).name
         val staleId = topIds.firstOrNull { id ->
             val ex = preWarmedRolls[id]
             ex == null || ex.windowName != liveWinName || nowMs - ex.createdAtMs >= PREWARM_TTL_MS / 2
@@ -2738,7 +2790,7 @@ object SpotifyMoodEngine {
                         sleepNote = sleepNote,
                         pureExplorer = pureExplorer,
                         isCarRoute = isCarRoute,
-                        windowName = plan.window.name,
+                        windowName = MoodDialMatrix.detectMicroSlot(appCtx).name,
                         createdAtMs = System.currentTimeMillis()
                     )
                     SpotifyPrefsStore.saveCachedMoodQueue(

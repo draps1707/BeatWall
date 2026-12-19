@@ -47,6 +47,28 @@ enum class CircadianWindow(val label: String, val allowLongPieces: Boolean) {
     SLEEP_SANCTUARY("Sleep Safe", true)
 }
 
+/** BeatWall v30.5 — 14-Chapter Micro-Dissected 24-Hour Auto-Pilot (1–1.5 hr windows centered on real daily drives). */
+enum class MicroSlot(
+    val shortLabel: String,
+    val parentWindow: CircadianWindow,
+    val isSacredLocked: Boolean
+) {
+    PRE_DAWN("Pre-Dawn", CircadianWindow.DAWN_WAKEUP, true),
+    SUNRISE_BHAKTI("Sunrise Bhakti", CircadianWindow.DAWN_WAKEUP, true),
+    MORNING_SHAKTI_8AM("8 AM Duty · Sacred", CircadianWindow.MORNING_FOCUS, true),
+    LATE_MORNING_SACRED("Late Morning Sacred", CircadianWindow.MORNING_FOCUS, true),
+    MID_MORNING_CLARITY("Mid-Morning Clarity", CircadianWindow.AFTERNOON_CRUISE, false),
+    MIDDAY_HOME_1PM("1 PM Homebound", CircadianWindow.AFTERNOON_CRUISE, false),
+    POST_LUNCH_GROOVE("Post-Lunch Groove", CircadianWindow.AFTERNOON_CRUISE, false),
+    AFTERNOON_LIFT("Afternoon Lift", CircadianWindow.AFTERNOON_CRUISE, false),
+    EVENING_SAMBALPURI_5PM("5 PM Sambalpuri", CircadianWindow.EVENING_SURGE, false),
+    SUNSET_SURGE("Sunset Surge", CircadianWindow.EVENING_SURGE, false),
+    NIGHT_HOME_8PM("8 PM Night Home", CircadianWindow.EVENING_SURGE, false),
+    POST_DINNER_UNPLUGGED("Post-Dinner Soul", CircadianWindow.TWILIGHT_UNPLUGGED, false),
+    LATE_EVENING_CALM("Late Evening Calm", CircadianWindow.TWILIGHT_UNPLUGGED, false),
+    DEEP_NIGHT_SLEEP("Deep Night", CircadianWindow.SLEEP_SANCTUARY, false)
+}
+
 enum class PacingArc {
     STEADY_FLOW,
     SUNRISE_BUILD,
@@ -397,9 +419,11 @@ object MoodDialMatrix {
         "A R Rahman monsoon acoustic"
     )
 
-    fun detectLiveWindow(context: Context): CircadianWindow {
+    /** BeatWall v30.5 — Detects the active 1–1.5 hr MicroSlot across the 24-hour cycle. */
+    fun detectMicroSlot(context: Context): MicroSlot {
         val cal = Calendar.getInstance()
         val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
 
         val isDnd = try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -410,26 +434,37 @@ object MoodDialMatrix {
             false
         }
 
-        if (isDnd && (mins >= 20 * 60 + 30 || mins < 6 * 60)) {
-            return CircadianWindow.SLEEP_SANCTUARY
+        if (!isCar && isDnd && (mins >= 21 * 60 || mins < 4 * 60 + 30)) {
+            return MicroSlot.DEEP_NIGHT_SLEEP
         }
-        // BeatWall v26.6: Circadian Wind-Down Bridge after 22:00 when enabled
-        if (AuraPreferences.load(context).circadianWindDown && mins >= 22 * 60) {
-            return CircadianWindow.SLEEP_SANCTUARY
+        if (!isCar && AuraPreferences.load(context).circadianWindDown && mins >= 22 * 60 + 30) {
+            return MicroSlot.DEEP_NIGHT_SLEEP
         }
 
         return when {
-            mins in (4 * 60 + 30) until (8 * 60) -> CircadianWindow.DAWN_WAKEUP
-            mins in (8 * 60) until (12 * 60 + 30) -> CircadianWindow.MORNING_FOCUS
-            mins in (12 * 60 + 30) until (16 * 60 + 30) -> CircadianWindow.AFTERNOON_CRUISE
-            mins in (16 * 60 + 30) until (20 * 60 + 30) -> CircadianWindow.EVENING_SURGE
-            mins in (20 * 60 + 30) until (22 * 60 + 30) -> CircadianWindow.TWILIGHT_UNPLUGGED
-            else -> CircadianWindow.SLEEP_SANCTUARY
+            mins in (4 * 60 + 30) until (6 * 60) -> MicroSlot.PRE_DAWN
+            mins in (6 * 60) until (7 * 60 + 30) -> MicroSlot.SUNRISE_BHAKTI
+            mins in (7 * 60 + 30) until (9 * 60) -> MicroSlot.MORNING_SHAKTI_8AM
+            mins in (9 * 60) until (10 * 60 + 30) -> MicroSlot.LATE_MORNING_SACRED
+            mins in (10 * 60 + 30) until (12 * 60 + 15) -> MicroSlot.MID_MORNING_CLARITY
+            mins in (12 * 60 + 15) until (13 * 60 + 45) -> MicroSlot.MIDDAY_HOME_1PM
+            mins in (13 * 60 + 45) until (15 * 60 + 15) -> MicroSlot.POST_LUNCH_GROOVE
+            mins in (15 * 60 + 15) until (16 * 60 + 30) -> MicroSlot.AFTERNOON_LIFT
+            mins in (16 * 60 + 30) until (18 * 60) -> MicroSlot.EVENING_SAMBALPURI_5PM
+            mins in (18 * 60) until (19 * 60 + 15) -> MicroSlot.SUNSET_SURGE
+            mins in (19 * 60 + 15) until (20 * 60 + 45) -> MicroSlot.NIGHT_HOME_8PM
+            mins in (20 * 60 + 45) until (22 * 60) -> MicroSlot.POST_DINNER_UNPLUGGED
+            mins in (22 * 60) until (23 * 60 + 15) -> MicroSlot.LATE_EVENING_CALM
+            else -> MicroSlot.DEEP_NIGHT_SLEEP
         }
     }
 
+    fun detectLiveWindow(context: Context): CircadianWindow {
+        return detectMicroSlot(context).parentWindow
+    }
+
     fun getLiveWidgetSubtitle(context: Context): String {
-        val window = detectLiveWindow(context)
+        val slot = detectMicroSlot(context)
         val loc = LocationStore.load(context)
         val weather = WeatherClient.getCachedOrRefresh(context, loc.lat, loc.lon)
         val wTag = when {
@@ -438,20 +473,77 @@ object MoodDialMatrix {
             weather.tempC <= 16f -> "Cool"
             else -> "Clear"
         }
-        val route = SpotifyPrefsStore.getRecentAudioRouteContext(context)
-        val vibe = when (window) {
-            CircadianWindow.DAWN_WAKEUP -> "Prabhati · Temple Bhakti"
-            CircadianWindow.MORNING_FOCUS -> "Morning Bhakti · Shakti Stotram"
-            CircadianWindow.AFTERNOON_CRUISE -> "Odia · 2000s · Hindi Pop"
-            CircadianWindow.EVENING_SURGE -> if (wTag == "Rain") "Monsoon · Long Drive" else "Power Mix · Odisha · Global"
-            CircadianWindow.TWILIGHT_UNPLUGGED -> "Unplugged · Soulful Drive"
-            CircadianWindow.SLEEP_SANCTUARY -> if (route == "CAR") "Night Highway Cruise" else "Night Calm · Sleep-Safe"
+        val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val vibe = when (slot) {
+            MicroSlot.PRE_DAWN -> "Prabhati · Bansuri & Temple"
+            MicroSlot.SUNRISE_BHAKTI -> "Jagannath · Sunrise Bhakti"
+            MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) "8 AM Duty · Sacred & Shakti" else "Morning Bhakti · Stotram"
+            MicroSlot.LATE_MORNING_SACRED -> "Bhakti · Morning Raga"
+            MicroSlot.MID_MORNING_CLARITY -> "Acoustic · Smooth Hindi"
+            MicroSlot.MIDDAY_HOME_1PM -> "2000s Gold · Odia · Hindi"
+            MicroSlot.POST_LUNCH_GROOVE -> "Hindi · English · Odia"
+            MicroSlot.AFTERNOON_LIFT -> "Upbeat Hindi · South · Pop"
+            MicroSlot.EVENING_SAMBALPURI_5PM -> if (wTag == "Rain") "Monsoon · Odisha Drive" else "Sambalpuri · Odisha Groove"
+            MicroSlot.SUNSET_SURGE -> if (wTag == "Rain") "Monsoon Drive · Unplugged" else "Power Mix · South · Hindi"
+            MicroSlot.NIGHT_HOME_8PM -> "Long Drive · 2000s · Hits"
+            MicroSlot.POST_DINNER_UNPLUGGED -> "Unplugged · Soulful Hindi"
+            MicroSlot.LATE_EVENING_CALM -> if (isCar) "Night Highway Cruise" else "Soft Acoustic · Classical"
+            MicroSlot.DEEP_NIGHT_SLEEP -> if (isCar) "Alert Night Highway" else "Sleep Sanctuary · 35m Arc"
         }
-        return "${window.label} · $wTag · $vibe"
+        return "${slot.shortLabel} · $wTag · $vibe"
+    }
+
+    /** BeatWall v30.5 — Micro-slot-aware community playlist queries so Morning Sacred NEVER mines Bollywood party lists. */
+    private fun autoPilotPlaylistQueries(slot: MicroSlot, isCar: Boolean, isRain: Boolean, isWeekend: Boolean): List<String> {
+        if (slot.isSacredLocked) {
+            return when (slot) {
+                MicroSlot.PRE_DAWN -> listOf("prabhati bhajan odia jagannath morning", "morning temple mantra bansuri bhairav", "peaceful hindu devotional morning bhajan")
+                MicroSlot.SUNRISE_BHAKTI -> listOf("odia jagannath bhajan bhikari bal namita", "morning shiv ganesh hanuman bhajan hits", "sunrise hindu devotional aarti bhakti")
+                MicroSlot.MORNING_SHAKTI_8AM -> listOf("shiv tandav rudrashtakam agam aggarwal", "morning shakti stotram hanuman chalisa", "devotional morning hindi odia bhajan")
+                else -> listOf("morning bhakti hindi odia devotional", "calm shiv krishna ram bhajan", "indian devotional morning classical raga")
+            }
+        }
+        if (isRain && (slot == MicroSlot.EVENING_SAMBALPURI_5PM || slot == MicroSlot.SUNSET_SURGE || slot == MicroSlot.NIGHT_HOME_8PM)) {
+            return listOf("bollywood monsoon rain driving songs", "rainy evening hindi romantic unplugged", "odia barsha romantic melody hits")
+        }
+        return when (slot) {
+            MicroSlot.MID_MORNING_CLARITY -> listOf("indian acoustic indie chill morning", "soft bollywood soothing melodies", "odia melodious romantic songs")
+            MicroSlot.MIDDAY_HOME_1PM -> listOf("2000s bollywood gold hits nostalgic", "best odia romantic melody songs", "feel good hindi driving melodies")
+            MicroSlot.POST_LUNCH_GROOVE -> listOf("modern hindi english chill pop", "bollywood breezy afternoon hits", "odia pop hits humane sagar")
+            MicroSlot.AFTERNOON_LIFT -> listOf("bollywood upbeat feel good hits", "south indian telugu tamil energetic hits", "english pop upbeat driving")
+            MicroSlot.EVENING_SAMBALPURI_5PM -> if (isWeekend) {
+                listOf("odia romantic evening drive hits", "sambalpuri folk hits mantu chhuria", "bollywood evening long drive hits")
+            } else {
+                listOf("sambalpuri hit songs mantu chhuria umakanta", "odia sambalpuri dance folk hits", "best odisha folk modern hits")
+            }
+            MicroSlot.SUNSET_SURGE -> if (isWeekend) {
+                listOf("bollywood romantic long drive evening", "indian unplugged sunset cruise", "odia soulful evening melodies")
+            } else {
+                listOf("bollywood energetic highway driving hits", "south indian mass beats telugu tamil", "english workout upbeat hits")
+            }
+            MicroSlot.NIGHT_HOME_8PM -> if (isWeekend) {
+                listOf("bollywood romantic night drive couples", "2000s bollywood love classics drive", "hindi acoustic night road trip")
+            } else {
+                listOf("bollywood night drive highway hits", "2000s bollywood evergreen hits", "modern hindi soulful driving songs")
+            }
+            MicroSlot.POST_DINNER_UNPLUGGED -> listOf("bollywood unplugged acoustic night", "arijit singh shreya ghoshal soulful", "odia unplugged soft melodies")
+            MicroSlot.LATE_EVENING_CALM -> if (isCar) {
+                listOf("late night highway drive bollywood", "smooth english night drive chill", "2000s bollywood night cruise")
+            } else {
+                listOf("indian acoustic sleep calm night", "bansuri santoor peaceful night raga", "soft piano ambient night")
+            }
+            MicroSlot.DEEP_NIGHT_SLEEP -> if (isCar) {
+                listOf("late night highway drive bollywood", "english synth pop night driving", "2000s bollywood road trip")
+            } else {
+                listOf("deep sleep peaceful piano rain", "indian flute bansuri sleep meditation", "ambient calm instrumental sleep")
+            }
+            else -> listOf("bollywood feel good driving hits", "indian indie acoustic road trip")
+        }
     }
 
     fun buildRollPlan(context: Context, preset: MoodPreset): MoodRollPlan {
-        val window = detectLiveWindow(context)
+        val microSlot = detectMicroSlot(context)
+        val window = microSlot.parentWindow
         val loc = LocationStore.load(context)
         val weather = WeatherClient.getCachedOrRefresh(context, loc.lat, loc.lon)
         val isRain = weather.sky == SkyWeather.RAIN || weather.sky == SkyWeather.THUNDERSTORM
@@ -488,108 +580,174 @@ object MoodDialMatrix {
 
         when (preset) {
             MoodPreset.AUTO_PILOT -> {
-                if (isDndFocus && !isCar) {
+                if (isDndFocus && !isCar && !microSlot.isSacredLocked) {
                     autoBlendTag = "DND Focus"
                     pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(5))
                     pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(5))
                 } else {
-                    when (window) {
-                        CircadianWindow.DAWN_WAKEUP -> {
+                    when (microSlot) {
+                        MicroSlot.PRE_DAWN -> {
+                            autoBlendTag = "Pre-Dawn · Prabhati & Raga"
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
+                            pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
+                        }
+                        MicroSlot.SUNRISE_BHAKTI -> {
+                            autoBlendTag = if (isCar) "Sunrise Drive · Temple Bhakti" else "Sunrise · Jagannath & Bhakti"
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(8))
+                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(2))
+                        }
+                        MicroSlot.MORNING_SHAKTI_8AM -> {
+                            // 8:00 AM Duty Drive (100% family/elder-safe Sacred + uplifting Shakti Stotram, even on weekends)
                             if (isCar) {
-                                autoBlendTag = "Dawn Drive · Prabhati + Shakti"
-                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
+                                autoBlendTag = "8 AM Duty · Sacred & Shakti"
+                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(6))
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
                             } else {
-                                autoBlendTag = "Dawn · Prabhati & Raga"
+                                autoBlendTag = "Morning Bhakti · Shakti"
                                 pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
-                                pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(3))
                             }
                         }
-                        CircadianWindow.MORNING_FOCUS -> {
-                            if (isWeekend) {
-                                autoBlendTag = "Weekend Morning · Gold & Odia"
-                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(3))
-                            } else if (blendSlot % 2 == 0) {
-                                autoBlendTag = "Morning · Shakti & Raga"
-                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
-                            } else {
-                                autoBlendTag = "Morning · Crisp Melodies"
-                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
-                            }
+                        MicroSlot.LATE_MORNING_SACRED -> {
+                            autoBlendTag = "Late Morning · Sacred & Raga"
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(6))
+                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
                         }
-                        CircadianWindow.AFTERNOON_CRUISE -> {
-                            if (isWeekend || blendSlot % 2 == 0) {
-                                autoBlendTag = "Afternoon · Odia & 2000s Gold"
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                        MicroSlot.MID_MORNING_CLARITY -> {
+                            if (isCar) {
+                                autoBlendTag = "Mid-Morning · Crisp Drive"
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                if (isWeekend) pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
-                            } else {
-                                autoBlendTag = "Afternoon · Hindi & English"
                                 pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
-                            }
-                        }
-                        CircadianWindow.EVENING_SURGE -> {
-                            if (isRain) {
-                                autoBlendTag = "Monsoon Evening Drive"
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(7))
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
                             } else {
-                                when (blendSlot % 3) {
-                                    0 -> {
-                                        autoBlendTag = "Highway Power · Mixed + Shakti"
-                                        pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(5))
-                                        pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
-                                        pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
-                                    }
-                                    1 -> {
-                                        autoBlendTag = "Odisha Pulse · Odia + Sambalpuri"
-                                        pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                                        pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(4))
-                                        pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                    }
-                                    else -> {
-                                        autoBlendTag = "Global Surge · Pop + Bass + South"
-                                        pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
-                                        pool.addAll(SEEDS_DJ_EDM.shuffled(rng).take(3))
-                                        pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
-                                        pool.addAll(SEEDS_HINDI.shuffled(rng).take(2))
-                                    }
-                                }
+                                autoBlendTag = "Mid-Morning · Acoustic Clarity"
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(5))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_CLASSICAL.shuffled(rng).take(2))
                             }
                         }
-                        CircadianWindow.TWILIGHT_UNPLUGGED -> {
-                            autoBlendTag = "Twilight · Unplugged & Soul"
-                            pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(5))
+                        MicroSlot.MIDDAY_HOME_1PM -> {
+                            // 1:00 PM Homebound Drive: Warm 2000s Gold, Odia melodies & soulful Hindi
+                            autoBlendTag = if (isCar) "1 PM Home · 2000s & Odia" else "Midday · Warm Gold & Odia"
+                            pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(5))
+                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
                             pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                        }
+                        MicroSlot.POST_LUNCH_GROOVE -> {
+                            autoBlendTag = "Post-Lunch · Breezy Mix"
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
                             pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
                         }
-                        CircadianWindow.SLEEP_SANCTUARY -> {
+                        MicroSlot.AFTERNOON_LIFT -> {
+                            autoBlendTag = if (isCar) "Afternoon Lift · Upbeat Drive" else "Afternoon · Fresh Lift"
+                            pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
+                        }
+                        MicroSlot.EVENING_SAMBALPURI_5PM -> {
+                            // 5:00 PM Drive: Sambalpuri & Odisha groove (Rain -> Monsoon; Weekend -> smoother outing blend)
+                            if (isRain) {
+                                autoBlendTag = "5 PM Monsoon · Odisha Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(6))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
+                            } else if (isWeekend) {
+                                autoBlendTag = "Weekend 5 PM · Odisha & Gold"
+                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                            } else {
+                                autoBlendTag = "5 PM · Sambalpuri & Odisha"
+                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(7))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
+                            }
+                        }
+                        MicroSlot.SUNSET_SURGE -> {
+                            if (isRain) {
+                                autoBlendTag = "Sunset Monsoon · Long Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(7))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
+                            } else if (isWeekend) {
+                                autoBlendTag = "Weekend Sunset · Smooth Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                            } else if (blendSlot % 2 == 0) {
+                                autoBlendTag = "Sunset Surge · Power & South"
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(5))
+                                pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                            } else {
+                                autoBlendTag = "Sunset · Global & Bass"
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                            }
+                        }
+                        MicroSlot.NIGHT_HOME_8PM -> {
+                            // 8:00 PM Night-Home Drive: Long Drive, 2000s Gold, Modern Hindi, clean hits
+                            if (isRain) {
+                                autoBlendTag = "8 PM Rain · Night Long Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(6))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
+                            } else if (isWeekend) {
+                                autoBlendTag = "Weekend 8 PM · Romantic Drive"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
+                            } else {
+                                autoBlendTag = if (isCar) "8 PM Home · Long Drive & 2000s" else "Evening · Soulful Hindi & 2000s"
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
+                            }
+                        }
+                        MicroSlot.POST_DINNER_UNPLUGGED -> {
+                            autoBlendTag = if (isCar) "Night Cruise · Unplugged & Gold" else "Post-Dinner · Unplugged Soul"
+                            pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(6))
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                        }
+                        MicroSlot.LATE_EVENING_CALM -> {
                             if (isCar) {
-                                // NEVER play drowsy lullabies while driving! Smooth, alert Night Highway Cruise
-                                autoBlendTag = "Night Highway · Smooth Cruise"
+                                autoBlendTag = "Late Night · Highway Cruise"
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
-                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
                             } else {
-                                autoBlendTag = "Night Calm · Sleep-Safe"
+                                autoBlendTag = "Late Evening · Acoustic Calm"
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(5))
+                                pool.addAll(SEEDS_SOOTHING.shuffled(rng).take(5))
+                            }
+                        }
+                        MicroSlot.DEEP_NIGHT_SLEEP -> {
+                            if (isCar) {
+                                // NEVER play drowsy lullabies while driving! Alert Night Highway Cruise
+                                autoBlendTag = "Night Highway · Alert Cruise"
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
+                            } else {
+                                autoBlendTag = "Sleep Sanctuary · Calm"
                                 pool.addAll(SEEDS_SOOTHING)
                             }
                         }
                     }
-                    if (audioRoute == "BUDS" && window != CircadianWindow.SLEEP_SANCTUARY && window != CircadianWindow.DAWN_WAKEUP) {
+                    if (audioRoute == "BUDS" && !microSlot.isSacredLocked && microSlot != MicroSlot.DEEP_NIGHT_SLEEP) {
                         pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
                     }
                 }
-                if (isRain && !isDndFocus && window != CircadianWindow.SLEEP_SANCTUARY && window != CircadianWindow.EVENING_SURGE) {
+                if (isRain && !isDndFocus && !microSlot.isSacredLocked &&
+                    microSlot != MicroSlot.DEEP_NIGHT_SLEEP &&
+                    microSlot != MicroSlot.EVENING_SAMBALPURI_5PM &&
+                    microSlot != MicroSlot.SUNSET_SURGE &&
+                    microSlot != MicroSlot.NIGHT_HOME_8PM
+                ) {
                     pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(3))
                 }
             }
@@ -716,7 +874,11 @@ object MoodDialMatrix {
             preset.shortLabel
         }
         val dna = "$modeTitle · $popLabel · $headlineEra"
-        val plQueries = playlistQueriesForPreset(preset).shuffled(rng).take(3)
+        val plQueries = if (preset == MoodPreset.AUTO_PILOT) {
+            autoPilotPlaylistQueries(microSlot, isCar, isRain, isWeekend).shuffled(rng).take(3)
+        } else {
+            playlistQueriesForPreset(preset).shuffled(rng).take(3)
+        }
         return MoodRollPlan(
             preset = preset,
             window = window,

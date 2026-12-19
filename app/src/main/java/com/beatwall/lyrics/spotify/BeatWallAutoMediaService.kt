@@ -68,6 +68,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
     private var lastMirroredTrackKey = ""
+    @Volatile private var lastNotifiedDriveSlot: String = ""
     private var cachedAutoArtKey = ""
     private var cachedAutoArtBmp: Bitmap? = null
     private var activeMoodColorA: Int = 0xFF059669.toInt()
@@ -165,6 +166,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             val nowElapsed = System.currentTimeMillis()
             if (state.isPlaying) {
                 lastObservedPlayingAtMs = nowElapsed
+                val activeSlotName = MoodDialMatrix.detectMicroSlot(applicationContext).name
+                SpotifyPrefsStore.recordLastPlayingSlot(applicationContext, activeSlotName)
+                if (activeSlotName != lastNotifiedDriveSlot) {
+                    lastNotifiedDriveSlot = activeSlotName
+                    try { notifyChildrenChanged(TAB_DRIVE) } catch (_: Throwable) {}
+                }
                 passiveResumeJob?.cancel()
                 passiveResumeJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
@@ -320,10 +327,29 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             val liveAfter = tracker.getCurrentState()
             if (liveAfter != null && liveAfter.isPlaying) return@launch
 
-            // Resume paused track first if one is already loaded
+            // BeatWall v30.5 — Smart Same-Slot Car Resume:
+            // Only resume a paused track if it was playing < 45 min ago in the SAME MicroSlot
+            // AND (during 4:30–10:30 AM Sacred Lock) passes isSacredTrackAllowed().
+            // Otherwise ignore last night's/earlier track and roll fresh time-appropriate Auto-Pilot!
+            val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
+            val sameSlotRecent = SpotifyPrefsStore.wasPausedInSameSlotWithinMs(
+                appCtx,
+                curSlot.name,
+                45L * 60L * 1000L
+            )
+            val pausedTitle = liveAfter?.title?.trim().orEmpty().ifBlank {
+                SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
+            }
+            val pausedArtist = liveAfter?.artist?.trim().orEmpty().ifBlank {
+                SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx).orEmpty()
+            }
+            val sacredSafe = !curSlot.isSacredLocked || (
+                pausedTitle.isNotBlank() &&
+                    MoodDialMatrix.isSacredTrackAllowed(pausedTitle, pausedArtist, "")
+            )
             val hasPaused = (liveAfter != null && liveAfter.title.isNotBlank()) ||
                 hasRealSessionMetadataTitle()
-            if (hasPaused) {
+            if (hasPaused && sameSlotRecent && sacredSafe) {
                 if (tracker.resumePlayback()) return@launch
                 if (SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)) return@launch
             }
@@ -374,20 +400,45 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val items = mutableListOf<MediaBrowserCompat.MediaItem>()
         when (parentId) {
             ROOT_ID -> {
-                items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive))
-                items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods))
-                items.add(buildBrowsableTab(TAB_AI_DJ, "AI DJ", R.drawable.ic_auto_tab_ai))
+                items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                items.add(buildBrowsableTab(TAB_AI_DJ, "AI DJ", R.drawable.ic_auto_tab_ai, CONTENT_STYLE_LIST_ITEM_HINT_VALUE))
             }
             TAB_DRIVE -> {
-                val window = MoodDialMatrix.detectLiveWindow(applicationContext)
+                val slot = MoodDialMatrix.detectMicroSlot(applicationContext)
+                lastNotifiedDriveSlot = slot.name
+                // Section 1: Instant Drive (4 zero-scroll primary tiles)
                 items.add(
                     buildPlayableItem(
                         mediaId = "$PREFIX_MOOD${MoodPreset.AUTO_PILOT.id}",
                         title = "Auto-Pilot",
-                        subtitle = "${window.label} Drive",
+                        subtitle = slot.shortLabel,
                         monogram = "▶",
                         accentColor = 0xFF059669.toInt(),
-                        secondaryColor = 0xFF06B6D4.toInt()
+                        secondaryColor = 0xFF0D9488.toInt(),
+                        groupTitle = "Instant Drive"
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_DRIVE_TOGETHER,
+                        title = "Drive Together",
+                        subtitle = "Romantic · 2000s · Odia",
+                        monogram = "💑",
+                        accentColor = 0xFFDB2777.toInt(),
+                        secondaryColor = 0xFF9D174D.toInt(),
+                        groupTitle = "Instant Drive"
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = ACTION_FAMILY_CLASSICS,
+                        title = "Family & Classics",
+                        subtitle = "Evergreen Hindi & Odia",
+                        monogram = "🙏",
+                        accentColor = 0xFFD97706.toInt(),
+                        secondaryColor = 0xFFB45309.toInt(),
+                        groupTitle = "Instant Drive"
                     )
                 )
                 items.add(
@@ -397,35 +448,67 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         subtitle = "24 Similar Tracks",
                         monogram = "∞",
                         accentColor = 0xFF2563EB.toInt(),
-                        secondaryColor = 0xFF9333EA.toInt()
+                        secondaryColor = 0xFF7C3AED.toInt(),
+                        groupTitle = "Instant Drive"
                     )
                 )
-                val pick = pickSmartDriveMood(window)
+                // Section 2: Daily Quick-Switch (your 4 core commute moods in 1 tap)
                 items.add(
                     buildPlayableItem(
-                        mediaId = "$PREFIX_MOOD${pick.preset.id}",
-                        title = "Now: ${pick.preset.shortLabel}",
-                        subtitle = pick.subtitle,
-                        monogram = pick.monogram,
-                        accentColor = pick.accentColor,
-                        secondaryColor = pick.secondaryColor
+                        mediaId = "$PREFIX_MOOD${MoodPreset.SACRED.id}",
+                        title = "Sacred",
+                        subtitle = "Morning Bhakti",
+                        monogram = "ॐ",
+                        accentColor = 0xFFD97706.toInt(),
+                        secondaryColor = 0xFFF59E0B.toInt(),
+                        groupTitle = "Daily Quick-Switch"
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = "$PREFIX_MOOD${MoodPreset.GOLD_2000S.id}",
+                        title = "2000s Gold",
+                        subtitle = "1 PM Classics",
+                        monogram = "00s",
+                        accentColor = 0xFFB45309.toInt(),
+                        secondaryColor = 0xFFCA8A04.toInt(),
+                        groupTitle = "Daily Quick-Switch"
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = "$PREFIX_MOOD${MoodPreset.SAMBALPURI.id}",
+                        title = "Sambalpuri",
+                        subtitle = "5 PM Odisha",
+                        monogram = "🥁",
+                        accentColor = 0xFFBE185D.toInt(),
+                        secondaryColor = 0xFFE11D48.toInt(),
+                        groupTitle = "Daily Quick-Switch"
+                    )
+                )
+                items.add(
+                    buildPlayableItem(
+                        mediaId = "$PREFIX_MOOD${MoodPreset.MONSOON_DRIVE.id}",
+                        title = "Long Drive",
+                        subtitle = "8 PM Highway",
+                        monogram = "🛣",
+                        accentColor = 0xFF0369A1.toInt(),
+                        secondaryColor = 0xFF1D4ED8.toInt(),
+                        groupTitle = "Daily Quick-Switch"
                     )
                 )
             }
             TAB_MOODS -> {
                 for (entry in MOOD_CARDS) {
-                    val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(applicationContext, entry.preset.id)
-                    val liveSub = cachedQ.firstOrNull()?.let { (_, t, a) ->
-                        if (t.isNotBlank()) "▶ $t${if (a.isNotBlank()) " · $a" else ""}" else entry.subtitle
-                    } ?: entry.subtitle
                     items.add(
                         buildPlayableItem(
                             mediaId = "$PREFIX_MOOD${entry.preset.id}",
                             title = entry.preset.shortLabel,
-                            subtitle = liveSub,
+                            subtitle = entry.subtitle,
                             monogram = entry.monogram,
                             accentColor = entry.accentColor,
-                            secondaryColor = entry.secondaryColor
+                            secondaryColor = entry.secondaryColor,
+                            groupTitle = entry.groupTitle
                         )
                     )
                 }
@@ -437,8 +520,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         title = "⚡ More Upbeat",
                         subtitle = "Raise BPM & energy from current song",
                         monogram = "⚡",
-                        accentColor = 0xFFF97316.toInt(),
-                        secondaryColor = 0xFF9A3412.toInt()
+                        accentColor = 0xFFEA580C.toInt(),
+                        secondaryColor = 0xFFC2410C.toInt(),
+                        groupTitle = "Live Vibe Steering"
                     )
                 )
                 items.add(
@@ -447,18 +531,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         title = "🌙 Slow It Down",
                         subtitle = "Shift to soothing acoustic & lower BPM",
                         monogram = "🌙",
-                        accentColor = 0xFF14B8A6.toInt(),
-                        secondaryColor = 0xFF115E59.toInt()
+                        accentColor = 0xFF0D9488.toInt(),
+                        secondaryColor = 0xFF0F766E.toInt(),
+                        groupTitle = "Live Vibe Steering"
                     )
                 )
                 items.add(
                     buildPlayableItem(
                         mediaId = ACTION_AI_PIVOT,
                         title = "🎯 Pivot Vibe",
-                        subtitle = "Steer away from current track via ReccoBeats + Groq",
+                        subtitle = "Steer away from current track via AI DJ",
                         monogram = "🎯",
-                        accentColor = 0xFFA855F7.toInt(),
-                        secondaryColor = 0xFF581C87.toInt()
+                        accentColor = 0xFF9333EA.toInt(),
+                        secondaryColor = 0xFF6B21A8.toInt(),
+                        groupTitle = "Live Vibe Steering"
                     )
                 )
                 val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
@@ -469,8 +555,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         title = "🔀 Switch Player",
                         subtitle = curPlayerLabel,
                         monogram = "⇄",
-                        accentColor = 0xFF38BDF8.toInt(),
-                        secondaryColor = 0xFF075985.toInt()
+                        accentColor = 0xFF0284C7.toInt(),
+                        secondaryColor = 0xFF0369A1.toInt(),
+                        groupTitle = "Live Vibe Steering"
                     )
                 )
                 val recents = SpotifyPrefsStore.getRecentSearches(applicationContext).take(6)
@@ -481,8 +568,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             title = "✦ $q",
                             subtitle = "Recent AI DJ Search",
                             monogram = "DJ",
-                            accentColor = 0xFF4ADE80.toInt(),
-                            secondaryColor = 0xFF14532D.toInt()
+                            accentColor = 0xFF16A34A.toInt(),
+                            secondaryColor = 0xFF15803D.toInt(),
+                            groupTitle = "Recent AI Searches"
                         )
                     )
                 }
@@ -609,6 +697,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             when {
                 id == ACTION_RADIO -> triggerDriveRadio()
                 id == ACTION_LOVE -> triggerDriveLove()
+                id == ACTION_DRIVE_TOGETHER -> triggerDriveSearch("romantic hindi 2000s gold odia couple long drive")
+                id == ACTION_FAMILY_CLASSICS -> triggerDriveSearch("evergreen family classics hindi odia Kishore Lata Rafi Akshaya Mohanty")
                 id == ACTION_AI_UPBEAT -> triggerDriveSearch("more upbeat than this")
                 id == ACTION_AI_CALM -> triggerDriveSearch("slow it down acoustic calm")
                 id == ACTION_AI_PIVOT -> triggerDrivePivot()
@@ -862,16 +952,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             )
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
-                    CUSTOM_ACTION_RADIO,
-                    "More Like This",
-                    R.drawable.ic_auto_radio
+                    CUSTOM_ACTION_DISLIKE,
+                    "Dislike & Skip",
+                    R.drawable.ic_auto_dislike
                 ).build()
             )
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
-                    CUSTOM_ACTION_DISLIKE,
-                    "Dislike & Skip",
-                    R.drawable.ic_auto_dislike
+                    CUSTOM_ACTION_RADIO,
+                    "More Like This",
+                    R.drawable.ic_auto_radio
                 ).build()
             )
             .addCustomAction(
@@ -934,12 +1024,21 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
     }
 
-    private fun buildBrowsableTab(mediaId: String, title: String, iconRes: Int): MediaBrowserCompat.MediaItem {
+    private fun buildBrowsableTab(
+        mediaId: String,
+        title: String,
+        iconRes: Int,
+        playableStyleHint: Int = CONTENT_STYLE_GRID_ITEM_HINT_VALUE
+    ): MediaBrowserCompat.MediaItem {
         val iconUri = Uri.parse("android.resource://$packageName/$iconRes")
+        val extras = Bundle().apply {
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, playableStyleHint)
+        }
         val desc = MediaDescriptionCompat.Builder()
             .setMediaId(mediaId)
             .setTitle(title)
             .setIconUri(iconUri)
+            .setExtras(extras)
             .build()
         return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
     }
@@ -950,15 +1049,20 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         subtitle: String,
         monogram: String,
         accentColor: Int,
-        secondaryColor: Int
+        secondaryColor: Int,
+        groupTitle: String? = null
     ): MediaBrowserCompat.MediaItem {
-        val desc = MediaDescriptionCompat.Builder()
+        val descBuilder = MediaDescriptionCompat.Builder()
             .setMediaId(mediaId)
             .setTitle(title)
             .setSubtitle(subtitle)
             .setIconBitmap(getEditorialTileBitmap(mediaId, monogram, accentColor, secondaryColor))
-            .build()
-        return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
+        if (!groupTitle.isNullOrBlank()) {
+            descBuilder.setExtras(Bundle().apply {
+                putString(CONTENT_STYLE_GROUP_TITLE_HINT, groupTitle)
+            })
+        }
+        return MediaBrowserCompat.MediaItem(descBuilder.build(), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
     }
 
     /**
@@ -1049,18 +1153,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val cx = size * 0.5f
         val cy = size * 0.5f
 
-        // BeatWall v30.2 — Dark OLED Metro Tile (deep #0E1017 + subtle tint + bold left accent bar)
+        // BeatWall v30.6 — High-Contrast Daylight Jewel Tile (unmistakable color-coding in bright sunlight)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, size.toFloat(), size.toFloat(),
-                ColorUtils.blendARGB(0xFF0E1017.toInt(), colorA, 0.24f),
-                ColorUtils.blendARGB(0xFF090A0F.toInt(), colorB, 0.18f),
+                ColorUtils.blendARGB(colorA, 0xFF0B0D14.toInt(), 0.20f),
+                ColorUtils.blendARGB(colorB, 0xFF07080D.toInt(), 0.34f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorA }
-        canvas.drawRect(0f, 0f, size * 0.085f, size.toFloat(), barPaint)
 
         // Luminous top-left specular bloom for depth & glass richness
         val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1094,9 +1196,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setShadowLayer(12f, 0f, 4f, 0x66000000)
             textSize = when {
-                monogram.length >= 3 -> 68f
-                monogram.length == 2 -> 80f
-                else -> 104f
+                monogram.length >= 3 -> 78f
+                monogram.length == 2 -> 94f
+                else -> 122f
             }
         }
         val fm = textPaint.fontMetrics
@@ -1120,7 +1222,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val subtitle: String,
         val monogram: String,
         val accentColor: Int,
-        val secondaryColor: Int
+        val secondaryColor: Int,
+        val groupTitle: String
     )
 
     companion object {
@@ -1134,6 +1237,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val TAB_DRIVE = "tab_drive"
         private const val TAB_MOODS = "tab_moods"
         private const val TAB_AI_DJ = "tab_ai_dj"
+        private const val ACTION_DRIVE_TOGETHER = "action:drive_together"
+        private const val ACTION_FAMILY_CLASSICS = "action:family_classics"
         private const val ACTION_AI_UPBEAT = "action:ai_upbeat"
         private const val ACTION_AI_CALM = "action:ai_calm"
         private const val ACTION_AI_PIVOT = "action:ai_pivot"
@@ -1151,25 +1256,30 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
         private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
         private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private const val CONTENT_STYLE_LIST_ITEM_HINT_VALUE = 1
         private const val CONTENT_STYLE_GRID_ITEM_HINT_VALUE = 2
+        private const val CONTENT_STYLE_GROUP_TITLE_HINT = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
         private const val BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
 
         private val MOOD_CARDS = listOf(
-            MoodCardSpec(MoodPreset.ENERGETIC, "Hindi · Eng · South", "⚡", 0xFFDC2626.toInt(), 0xFFF97316.toInt()),
-            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra · Agam · Power", "🔱", 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt()),
-            MoodCardSpec(MoodPreset.SACRED, "Prabhati · Temple", "ॐ", 0xFFD97706.toInt(), 0xFFFBBF24.toInt()),
-            MoodCardSpec(MoodPreset.ODIA, "Odia Albums & Hits", "ଓ", 0xFF0284C7.toInt(), 0xFF06B6D4.toInt()),
-            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "SM", 0xFFDB2777.toInt(), 0xFFF43F5E.toInt()),
-            MoodCardSpec(MoodPreset.HINDI, "Bollywood Melodies", "हिं", 0xFFEA580C.toInt(), 0xFFF59E0B.toInt()),
-            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s–2010s Gold", "00s", 0xFFB45309.toInt(), 0xFFEAB308.toInt()),
-            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0EA5E9.toInt()),
-            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFF97316.toInt()),
-            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFEC4899.toInt()),
-            MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Rain & Highway", "🛣", 0xFF0F766E.toInt(), 0xFF3B82F6.toInt()),
-            MoodCardSpec(MoodPreset.MASHUPS, "2010s Bollywood Mixes", "🎛", 0xFFEA580C.toInt(), 0xFFF43F5E.toInt()),
-            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF10B981.toInt()),
-            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFFA855F7.toInt()),
-            MoodCardSpec(MoodPreset.SOOTHING, "Night Calm & Sleep", "☾", 0xFF312E81.toInt(), 0xFF6366F1.toInt())
+            // Group 1: Devotional & Calm
+            MoodCardSpec(MoodPreset.SACRED, "Prabhati · Temple", "ॐ", 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), "Devotional & Calm"),
+            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra · Agam · Power", "🔱", 0xFFB91C1C.toInt(), 0xFFD97706.toInt(), "Devotional & Calm"),
+            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFF7C3AED.toInt(), "Devotional & Calm"),
+            MoodCardSpec(MoodPreset.SOOTHING, "Night Calm & Sleep", "☾", 0xFF312E81.toInt(), 0xFF4F46E5.toInt(), "Devotional & Calm"),
+            // Group 2: Odisha & Classics
+            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "🥁", 0xFFBE185D.toInt(), 0xFFE11D48.toInt(), "Odisha & Classics"),
+            MoodCardSpec(MoodPreset.ODIA, "Odia Albums & Hits", "ଓ", 0xFF0284C7.toInt(), 0xFF0891B2.toInt(), "Odisha & Classics"),
+            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s–2010s Gold", "00s", 0xFFB45309.toInt(), 0xFFCA8A04.toInt(), "Odisha & Classics"),
+            MoodCardSpec(MoodPreset.HINDI, "Bollywood Melodies", "हिं", 0xFFEA580C.toInt(), 0xFFD97706.toInt(), "Odisha & Classics"),
+            // Group 3: Drive & Energy
+            MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Rain & Highway", "🛣", 0xFF0369A1.toInt(), 0xFF1D4ED8.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.ENERGETIC, "Hindi · Eng · South", "⚡", 0xFFDC2626.toInt(), 0xFFEA580C.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFEA580C.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF059669.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0284C7.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.MASHUPS, "2010s Bollywood Mixes", "🎛", 0xFFC2410C.toInt(), 0xFFBE123C.toInt(), "Drive & Energy"),
+            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass Drops", "DJ", 0xFF7C3AED.toInt(), 0xFFDB2777.toInt(), "Drive & Energy")
         )
     }
 }

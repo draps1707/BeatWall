@@ -53,6 +53,9 @@ object SpotifyPrefsStore {
     private const val KEY_AA_AUTO_PLAY = "android_auto_auto_play_enabled"
     private const val KEY_AA_LAST_TRIGGER = "android_auto_last_trigger_ms"
     private const val KEY_AA_REVERSE_RESUME = "android_auto_reverse_resume_enabled"
+    private const val KEY_RECENT_OPENERS = "recent_opener_track_ids_v1"
+    private const val KEY_LAST_PLAYING_SLOT_ID = "last_playing_micro_slot_id"
+    private const val KEY_LAST_PLAYING_SLOT_TS = "last_playing_micro_slot_ts"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
@@ -604,6 +607,37 @@ object SpotifyPrefsStore {
 
     fun setAndroidAutoReverseResumeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AA_REVERSE_RESUME, enabled).apply()
+    }
+
+    /** Ring-buffer of the last 12 Track #1 openers so consecutive 8 AM / 1 PM / 5 PM / 8 PM drives never repeat Track #1. */
+    fun getRecentOpenerIds(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_RECENT_OPENERS, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    fun recordOpenerId(context: Context, trackId: String) {
+        val clean = trackId.trim()
+        if (clean.isBlank()) return
+        val cur = getRecentOpenerIds(context).filter { it != clean }.toMutableList()
+        cur.add(0, clean)
+        val trimmed = cur.take(12).joinToString(",")
+        prefs(context).edit().putString(KEY_RECENT_OPENERS, trimmed).apply()
+    }
+
+    fun recordLastPlayingSlot(context: Context, slotId: String) {
+        prefs(context).edit()
+            .putString(KEY_LAST_PLAYING_SLOT_ID, slotId)
+            .putLong(KEY_LAST_PLAYING_SLOT_TS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun wasPausedInSameSlotWithinMs(context: Context, currentSlotId: String, maxAgeMs: Long): Boolean {
+        val p = prefs(context)
+        val savedSlot = p.getString(KEY_LAST_PLAYING_SLOT_ID, "").orEmpty()
+        val savedTs = p.getLong(KEY_LAST_PLAYING_SLOT_TS, 0L)
+        if (savedSlot != currentSlotId || savedTs <= 0L) return false
+        return (System.currentTimeMillis() - savedTs) in 0L..maxAgeMs
     }
 
     fun getMutedArtists(context: Context): Set<String> =

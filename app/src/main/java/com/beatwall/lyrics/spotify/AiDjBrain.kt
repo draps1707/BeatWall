@@ -111,6 +111,7 @@ You are a sharp Indian & global music DJ curating a Spotify queue.
 User request: "${blueprint.rawQuery}" (intent=${blueprint.intent}, allowRemixes=${blueprint.allowRemixesMashups}, exclude=${blueprint.excludeTerms.joinToString(",")}).
 Below are candidate tracks formatted as index|Title - Artist|BPM Energy.
 Drop off-vibe tracks (wrong mood/energy, slow temple chants for energetic requests, karaoke/covers, wrong language) and pick up to 20 best indices in ideal DJ opener-first order.
+OPENER RULE: Put an instant-hook, universally loved 3–5 min masterpiece as Track #1 (no slow 10-min intros), then widen Tracks #3–#20 into a rich long-drive flow.
 Return ONLY valid JSON: {"keep":[0,3,5,...]}
 Tracks:
 $listText
@@ -159,15 +160,19 @@ $listText
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
         if (geminiKey.isBlank() && groqKey.isBlank()) return null
 
-        val timeWin = MoodDialMatrix.detectLiveWindow(context).label
+        val microSlot = MoodDialMatrix.detectMicroSlot(context)
+        val timeWin = microSlot.shortLabel
+        val dow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
+        val dayType = if (dow == java.util.Calendar.SATURDAY || dow == java.util.Calendar.SUNDAY) "Weekend" else "Weekday"
         val route = SpotifyPrefsStore.getRecentAudioRouteContext(context).ifBlank { "PHONE" }
         val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "Hindi, Odia, English" }
         val skipped = SpotifyPrefsStore.getMutedArtists(context).take(3).joinToString(", ").ifBlank { "none" }
 
         val prompt = """
 You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves Hindi, Odia, Sambalpuri, South Indian, English, Instrumental, Devotional; NO Sufi/Ghazal/Urdu).
-Context: time=$timeWin, audioRoute=$route, recentLoved=[$loved], avoid=[$skipped].
-CRITICAL MORNING RULE: If time is Dawn or Morning, ALWAYS curate sacred Indian Devotional / God songs (Bhakti, Stotram, Shakti Tandav, Jagannath/Shiv/Ram/Ganesh/Devi bhajans) EVEN WHEN audioRoute is CAR — NEVER pick highway/road-trip pop in the morning!
+Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, recentLoved=[$loved], avoid=[$skipped].
+CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% family/elder-safe sacred Indian Devotional / God songs (Bhakti, Stotram, Shakti Tandav, Jagannath/Shiv/Ram/Ganesh/Devi bhajans) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick Bollywood/pop/party songs!
+DAILY COMMUTE ANCHORS: ~1 PM = warm 2000s Gold/Odia/Hindi; ~5 PM = Sambalpuri & Odisha groove; ~8 PM = Long Drive/2000s/Modern Hindi; Late Night in CAR = alert smooth highway cruise (never sleepy lullabies).
 Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
