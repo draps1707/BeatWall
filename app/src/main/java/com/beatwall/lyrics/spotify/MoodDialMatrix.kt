@@ -957,10 +957,24 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
+    /** BeatWall v30.6.1 — Positive devotional/morning-raga grounding so mainstream Bollywood pop can NEVER slip into 4:30–10:30 AM Sacred Lock. */
+    private val SACRED_POSITIVE_GROUNDING_REGEX = Regex(
+        """\b(bhajan|aarti|arti|stotram|stotra|ashtakam|ashtak|chalisa|mantra|stuti|kirtan|bhakti|prabhati|devotional|temple|jagannath|tarini|shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|hanuman|bajrang|sankat\s*mochan|ram|rama|siya|raghupati|ayodhya|krishna|govind|gopala|radha|radhe|vishnu|narayan|narayana|narasimha|durga|kali|devi|aigiri|mahishasura|bhavani|amba|maa|sai|gayatri|om\s+namah|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|hariharan|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|sounds\s*of\s*isha|raag|raga|bansuri|sitar|santoor|odissi|hariprasad\s*chaurasia|shivkumar\s*sharma)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     /** Exclusion-based Sacred filter: allows any Odia, Hindi, Sanskrit, or Telugu devotional artist/deity while filtering out off-genre or non-matching traditions. */
     fun isSacredTrackAllowed(trackName: String, artistName: String, albumName: String): Boolean {
         val hay = "$trackName $artistName $albumName"
         return !SACRED_EXCLUDED_REGEX.containsMatchIn(hay)
+    }
+
+    /** BeatWall v30.6.1 — Strict Morning Sacred verifier (4:30–10:30 AM): requires positive devotional/raga grounding AND blocks Bollywood pop leaks. */
+    fun isMorningSacredVerified(trackName: String, artistName: String, albumName: String): Boolean {
+        val hay = "$trackName $artistName $albumName"
+        return isSacredTrackAllowed(trackName, artistName, albumName) &&
+            SACRED_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay) &&
+            !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay)
     }
 
     private val CLASSICAL_RAGA_BLOCK_REGEX = Regex(
@@ -1072,7 +1086,7 @@ object MoodDialMatrix {
         if (preset == MoodPreset.AUTO_PILOT &&
             (window == CircadianWindow.DAWN_WAKEUP || window == CircadianWindow.MORNING_FOCUS)
         ) {
-            return isSacredTrackAllowed(trackName, artistName, albumName)
+            return isMorningSacredVerified(trackName, artistName, albumName)
         }
         return when (preset) {
             MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)

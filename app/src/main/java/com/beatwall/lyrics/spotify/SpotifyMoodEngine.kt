@@ -186,6 +186,15 @@ object SpotifyMoodEngine {
         }
     }
 
+    /** BeatWall v30.6.1 — Isolates AUTO_PILOT offline cache per MicroSlot so an 8 PM Bollywood cache NEVER leaks into an 8 AM Sacred drive. */
+    private fun offlineCacheKey(context: Context, preset: MoodPreset): String {
+        return if (preset == MoodPreset.AUTO_PILOT) {
+            "${preset.id}_${MoodDialMatrix.detectMicroSlot(context).name.lowercase(Locale.US)}"
+        } else {
+            preset.id
+        }
+    }
+
     /**
      * BeatWall v30.5 — Fresh Opener Ring-Buffer + 5-Minute Car Commute Opener Rule.
      * Ensures Track #1 is never repeated from the last 12 openers, and in CAR mode prefers
@@ -1117,7 +1126,7 @@ object SpotifyMoodEngine {
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
             if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
-                val cached = SpotifyPrefsStore.getCachedMoodQueue(context, preset.id)
+                val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
                 val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                     ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
@@ -1169,7 +1178,7 @@ object SpotifyMoodEngine {
                     SpotifyPrefsStore.recordServedTrackIds(context, orderedWarm.map { it.id })
                     orderedWarm.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
                     val qItems = orderedWarm.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
-                    SpotifyPrefsStore.saveCachedMoodQueue(context, preset.id, qItems.map { Triple(it.uri, it.title, it.artist) })
+                    SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), qItems.map { Triple(it.uri, it.title, it.artist) })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", qItems)
                     SpotifyPrefsStore.setLastDnaLabel(context, "${readyWarm.dnaSummary}${readyWarm.sleepNote}")
                     val startedWarm = wakeAndPlaySpotifyContext(context, token, "spotify:playlist:$plId", plId)
@@ -1517,7 +1526,7 @@ object SpotifyMoodEngine {
         }
 
         if (chosen.isEmpty()) {
-            val cached = SpotifyPrefsStore.getCachedMoodQueue(context, preset.id)
+            val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
             if (cached.isNotEmpty()) {
                 val cachedItems = cached.map { QueueTrackItem(it.first, it.second, it.third) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
@@ -1563,7 +1572,7 @@ object SpotifyMoodEngine {
 
         SpotifyPrefsStore.recordServedTrackIds(context, ordered.map { it.id })
         val queueItems = ordered.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
-        SpotifyPrefsStore.saveCachedMoodQueue(context, preset.id, queueItems.map { Triple(it.uri, it.title, it.artist) })
+        SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), queueItems.map { Triple(it.uri, it.title, it.artist) })
         publishActiveQueue(context, "Up Next · ${preset.shortLabel}", queueItems)
         val sleepNote = if (targetCount == TARGET_TRACKS_SLEEP) " · ~35m Sleep Arc" else ""
         SpotifyPrefsStore.setLastDnaLabel(context, "${plan.dnaSummary}$sleepNote")
@@ -2795,7 +2804,7 @@ object SpotifyMoodEngine {
                     )
                     SpotifyPrefsStore.saveCachedMoodQueue(
                         appCtx,
-                        preset.id,
+                        offlineCacheKey(appCtx, preset),
                         pwFinal.map { Triple(it.uri, it.name, it.primaryArtistName) }
                     )
                 }
