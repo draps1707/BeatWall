@@ -1156,10 +1156,14 @@ object SpotifyMoodEngine {
         val curIsCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
         val curWindowName = MoodDialMatrix.detectMicroSlot(context).name
         val readyWarm = preWarmedRolls[preset.id]
+        val routeCompatible = (readyWarm != null) && (
+            readyWarm.isCarRoute == curIsCarRoute ||
+                curWindowName != MicroSlot.DEEP_NIGHT_SLEEP.name
+        )
         if (readyWarm != null &&
             readyWarm.presetId == preset.id &&
             readyWarm.pureExplorer == curPureExplorer &&
-            readyWarm.isCarRoute == curIsCarRoute &&
+            routeCompatible &&
             readyWarm.windowName == curWindowName &&
             readyWarm.tracks.isNotEmpty() &&
             System.currentTimeMillis() - readyWarm.createdAtMs < PREWARM_TTL_MS
@@ -1567,7 +1571,11 @@ object SpotifyMoodEngine {
 
         val (replaced, repErr) = replacePlaylistItems(token, playlistId, ordered.map { it.uri })
         if (!replaced) {
-            return MoodLaunchResult(false, "Could not load tracks ($repErr) — check Spotify Premium")
+            val fallbackStarted = wakeAndPlaySpotifyContext(context, token, "spotify:playlist:$playlistId", playlistId)
+            if (fallbackStarted) {
+                return MoodLaunchResult(true, "Resumed BeatWall Mix (weak signal)", plan.dnaSummary, ordered.size)
+            }
+            return MoodLaunchResult(false, "Weak mobile signal ($repErr) — tap Play to retry")
         }
 
         SpotifyPrefsStore.recordServedTrackIds(context, ordered.map { it.id })
@@ -2829,8 +2837,8 @@ object SpotifyMoodEngine {
             )
             itemsCode = c
             if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(429, 500, 502, 503, 504) && attempt < 2) {
-                try { Thread.sleep(300L * (attempt + 1)) } catch (_: Throwable) {}
+            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2) {
+                try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
             } else {
                 break
             }
@@ -2864,8 +2872,8 @@ object SpotifyMoodEngine {
             )
             itemsCode = c
             if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(429, 500, 502, 503, 504) && attempt < 2) {
-                try { Thread.sleep(300L * (attempt + 1)) } catch (_: Throwable) {}
+            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2) {
+                try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
             } else {
                 break
             }
@@ -3171,8 +3179,8 @@ object SpotifyMoodEngine {
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
+                connectTimeout = 6000
+                readTimeout = 6000
                 setRequestProperty("Authorization", "Bearer $token")
             }
             var retryAfterMs = 0L
@@ -3204,8 +3212,8 @@ object SpotifyMoodEngine {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 doOutput = true
-                connectTimeout = 4500
-                readTimeout = 4500
+                connectTimeout = 7000
+                readTimeout = 7000
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("Content-Type", "application/json")
             }

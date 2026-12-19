@@ -650,7 +650,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             mirrorTrackState(live)
                         } else {
                             updateSessionStatus(targetTitle, "Starting playback...", PlaybackStateCompat.STATE_BUFFERING)
-                            mainHandler.postDelayed(playbackWatchdogRunnable, 5000L)
+                            mainHandler.postDelayed(playbackWatchdogRunnable, 9000L)
                         }
                     } else {
                         updateSessionStatus(
@@ -887,10 +887,17 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 } else {
                     // NEVER fake STATE_PLAYING (speed=1f) while silent — show STATE_BUFFERING until Spotify emits real audio!
                     updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_BUFFERING)
-                    mainHandler.postDelayed(playbackWatchdogRunnable, 5000L)
+                    mainHandler.postDelayed(playbackWatchdogRunnable, 9000L)
                 }
             } else {
-                updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_ERROR, res.message)
+                val isAuthError = res.message.contains("Connect Spotify", ignoreCase = true) ||
+                    res.message.contains("expired", ignoreCase = true)
+                if (isAuthError) {
+                    updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_ERROR, res.message)
+                } else {
+                    // Never trap the driver behind a scary "Back to browse" error wall on a 5G hiccup — stay calmly paused for 1-tap Play
+                    updateSessionStatus(title, res.message, PlaybackStateCompat.STATE_PAUSED, null)
+                }
             }
             Toast.makeText(applicationContext, res.message, Toast.LENGTH_SHORT).show()
         }
