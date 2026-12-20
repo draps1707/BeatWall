@@ -909,6 +909,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             if (art100.isBlank()) return null
             val art600 = art100.replace("100x100bb", "600x600bb")
             val bmp = loadBitmapFromUriCached(art600) ?: return null
+            trimArtCacheIfNeeded()
             FileOutputStream(cached).use { out ->
                 bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
             }

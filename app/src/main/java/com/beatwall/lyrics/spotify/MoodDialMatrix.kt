@@ -947,6 +947,14 @@ object MoodDialMatrix {
         return !FAKE_UPLOAD_ARTIST_REGEX.containsMatchIn(artistName)
     }
 
+    private val NORM_SHIVA_REGEX = Regex("""\bshiva\b""")
+    private val NORM_GANESHA_REGEX = Regex("""\bganesha\b""")
+    private val NORM_RUDRASHTAKA_REGEX = Regex("""\brudrashtaka\b""")
+    private val NORM_TANDAVA_REGEX = Regex("""\btandava\b""")
+    private val NORM_MAHISHASURA_REGEX = Regex("""\bmahishasura\s*mardini\b""")
+    private val NORM_WHITESPACE_REGEX = Regex("""\s+""")
+    private val NORM_NON_ALNUM_COMPACT_REGEX = Regex("""[^a-z0-9]""")
+
     /** BeatWall v28.0 — Normalizes song title to its core root so 2 versions of Shiv Tandav / Rudrashtakam NEVER collide in one queue. */
     fun normalizeTitleRoot(rawTitle: String): String {
         var s = rawTitle.lowercase(Locale.US)
@@ -954,13 +962,13 @@ object MoodDialMatrix {
         s = TITLE_DASH_TAIL_REGEX.replace(s, " ")
         s = TITLE_NOISE_WORDS_REGEX.replace(s, " ")
         s = TITLE_NON_ALNUM_REGEX.replace(s, " ")
-        s = s.replace(Regex("""\bshiva\b"""), "shiv")
-            .replace(Regex("""\bganesha\b"""), "ganesh")
-            .replace(Regex("""\brudrashtaka\b"""), "rudrashtakam")
-            .replace(Regex("""\btandava\b"""), "tandav")
-            .replace(Regex("""\bmahishasura\s*mardini\b"""), "aigiri nandini")
-        s = s.replace(Regex("""\s+"""), " ").trim()
-        return if (s.length >= 3) s else rawTitle.lowercase(Locale.US).replace(Regex("""[^a-z0-9]"""), "")
+        s = NORM_SHIVA_REGEX.replace(s, "shiv")
+        s = NORM_GANESHA_REGEX.replace(s, "ganesh")
+        s = NORM_RUDRASHTAKA_REGEX.replace(s, "rudrashtakam")
+        s = NORM_TANDAVA_REGEX.replace(s, "tandav")
+        s = NORM_MAHISHASURA_REGEX.replace(s, "aigiri nandini")
+        s = NORM_WHITESPACE_REGEX.replace(s, " ").trim()
+        return if (s.length >= 3) s else NORM_NON_ALNUM_COMPACT_REGEX.replace(rawTitle.lowercase(Locale.US), "")
     }
     /** BeatWall v31.0 — 365-Day Holiday/Christmas Block (zero exceptions, even Dec 24–25). */
     private val HOLIDAY_REGEX = Regex(

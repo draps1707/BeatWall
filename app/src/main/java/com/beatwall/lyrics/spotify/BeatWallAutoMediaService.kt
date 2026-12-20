@@ -271,11 +271,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
     }
 
+    private val artistSplitRegex = Regex(
+        """\s*(?:,|;|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun formatCompactArtist(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return "BeatWall Drive"
         val parts = trimmed
-            .split(Regex("""\s*(?:,|;|&|feat\.?|ft\.?|featuring)\s*""", RegexOption.IGNORE_CASE))
+            .split(artistSplitRegex)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()

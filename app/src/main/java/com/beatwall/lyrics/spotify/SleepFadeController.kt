@@ -143,12 +143,16 @@ object SleepFadeController {
     }
 
     private fun finishSleepFade(ctx: Context) {
-        val origVol = savedOriginalVolume
+        val am = try { ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager } catch (_: Throwable) { null }
+        val origVol = if (savedOriginalVolume >= 0) {
+            savedOriginalVolume
+        } else {
+            try { am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1 } catch (_: Throwable) { -1 }
+        }
         SpotifyPrefsStore.setSleepTimerEndMs(ctx, 0L)
         resetInternal()
 
         try {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             am?.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
         } catch (_: Throwable) {
         }

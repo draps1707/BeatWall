@@ -19,9 +19,11 @@ import com.beatwall.lyrics.spotify.SpotifyMoodEngine
 import com.beatwall.lyrics.spotify.SpotifyPrefsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -158,6 +160,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         else Toast.makeText(this, "Nearby devices permission needed to pick Buds/Car", Toast.LENGTH_SHORT).show()
     }
     private val moodUiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var galleryThumbJob: Job? = null
 
     // Living Biomes & Sky controls
     private lateinit var txtLocationCity: TextView
@@ -1347,14 +1350,17 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             btnFavPhoto.text = if (cur.isFavorite) "Saved ✓" else "Save"
             val file = vault.getFileForMeta(cur)
             if (file.exists()) {
-                thread(start = true) {
-                    try {
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 3 }
-                        val thumb = BitmapFactory.decodeFile(file.absolutePath, opts)
-                        if (thumb != null) {
-                            runOnUiThread { imgCurrentWallpaper.setImageBitmap(thumb) }
-                        }
-                    } catch (_: Throwable) {}
+                galleryThumbJob?.cancel()
+                galleryThumbJob = moodUiScope.launch {
+                    val thumb = withContext(Dispatchers.IO) {
+                        try {
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 3 }
+                            BitmapFactory.decodeFile(file.absolutePath, opts)
+                        } catch (_: Throwable) { null }
+                    }
+                    if (thumb != null && !isDestroyed && !isFinishing) {
+                        imgCurrentWallpaper.setImageBitmap(thumb)
+                    }
                 }
             }
         } else {

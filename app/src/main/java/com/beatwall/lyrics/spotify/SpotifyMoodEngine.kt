@@ -3172,19 +3172,20 @@ object SpotifyMoodEngine {
                 var albumFound: List<SpotifyTrackCandidate> = emptyList()
                 var searchFound: List<SpotifyTrackCandidate> = emptyList()
                 val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, MoodDialMatrix.detectMicroSlot(appCtx)).shuffled().take(1)
+                val pwSem = Semaphore(4)
                 coroutineScope {
-                    val recDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
+                    val recDef = async(Dispatchers.IO) { pwSem.withPermit { fetchRecentlyPlayedIds(token) } }
                     val likedDef = async(Dispatchers.IO) {
-                        if (pureExplorer) fetchLikedTracksCached(appCtx, token).map { it.id }.toSet() else emptySet()
+                        if (pureExplorer) pwSem.withPermit { fetchLikedTracksCached(appCtx, token).map { it.id }.toSet() } else emptySet()
                     }
                     val plDef = async(Dispatchers.IO) {
-                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS))
+                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS), sem = pwSem)
                     }
                     val albDefs = pwAlbumSeed.map { q ->
-                        async(Dispatchers.IO) { searchAlbumsAndFetchTracks(token, q, limit = 2) }
+                        async(Dispatchers.IO) { pwSem.withPermit { searchAlbumsAndFetchTracks(token, q, limit = 2) } }
                     }
                     val searchDefs = plan.queries.take(4).map { spec ->
-                        async(Dispatchers.IO) { searchTracks(token, spec.query, spec.offset) }
+                        async(Dispatchers.IO) { pwSem.withPermit { searchTracks(token, spec.query, spec.offset) } }
                     }
                     recentIds = recDef.await()
                     likedIds = likedDef.await()

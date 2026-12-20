@@ -504,6 +504,8 @@ class BeatWallService : WallpaperService() {
         private val motePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val auroraPath = Path()
         private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val twoDigitLabels = Array(100) { "%02d".format(it) }
+        private val pctLabels = Array(100) { "%02d%%".format(it) }
         private var vignetteW = 0
         private var vignetteH = 0
 
@@ -4824,7 +4826,7 @@ class BeatWallService : WallpaperService() {
                         if (lineAlpha > 14) {
                             val gutterX = width * 0.064f
                             timecodeGutterPaint.textSize = (density * 11.5f).coerceIn(22f, 38f)
-                            val idxLabel = "%02d".format((i + 1).coerceAtMost(99))
+                            val idxLabel = twoDigitLabels[(i + 1).coerceIn(0, 99)]
                             val gutterAlpha = if (i == approxIdx) (lineAlpha * 0.92f).toInt().coerceIn(0, 235) else (lineAlpha * 0.42f).toInt().coerceIn(0, 110)
                             timecodeGutterPaint.color = if (i == approxIdx) {
                                 (vibrantColor and 0x00FFFFFF) or (gutterAlpha shl 24)
@@ -4971,7 +4973,7 @@ class BeatWallService : WallpaperService() {
                             }
                             timecodeGutterPaint.textSize = (density * 10.5f).coerceIn(20f, 34f)
                             timecodeGutterPaint.color = (vibrantColor and 0x00FFFFFF) or (((lineAlpha * 0.85f).toInt().coerceIn(0, 215)) shl 24)
-                            canvas.drawText("%02d%%".format(pct), width * 0.916f, yPos + layout.getLineBaseline(0).toFloat(), timecodeGutterPaint)
+                            canvas.drawText(pctLabels[pct.coerceIn(0, 99)], width * 0.916f, yPos + layout.getLineBaseline(0).toFloat(), timecodeGutterPaint)
                         }
                     }
                     LyricComposition.COUPLET_PROGRESS -> {
