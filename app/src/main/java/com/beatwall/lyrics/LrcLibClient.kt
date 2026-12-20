@@ -61,7 +61,10 @@ class LrcLibClient(context: Context) {
         // v7 cache key auto-upgrades cached songs with Smart Script Priority (Devanagari for Sanskrit/Sacred, Odia native, Hinglish/user pref for Bollywood)
         val cacheKey = sha256("v10|${clean.artist.lowercase(Locale.US)}|${clean.title.lowercase(Locale.US)}|${clean.versionTag}|$durBucket|s${scriptPref.id}")
         val memKey = "$cacheKey|$durationSec"
-        memCache.get(memKey)?.let { return@withContext it }
+        memCache.get(memKey)?.let {
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_CACHE", "hit=mem title='${clean.title.take(32)}' lines=${it.size}", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
+            return@withContext it
+        }
 
         val cachedFile = File(cacheDir, "$cacheKey.lrc")
         if (cachedFile.exists()) {
@@ -70,6 +73,7 @@ class LrcLibClient(context: Context) {
                 val ageMs = System.currentTimeMillis() - cachedFile.lastModified()
                 if (ageMs < NO_LYRICS_TTL_MS) {
                     memCache.put(memKey, emptyList())
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_CACHE", "hit=neg_cache title='${clean.title.take(32)}'", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
                     return@withContext emptyList()
                 }
             } else if (raw.isNotBlank()) {
@@ -77,6 +81,7 @@ class LrcLibClient(context: Context) {
                 val parsed = LrcParser.parse(raw, durationMs, scriptPref)
                 if (isSanityValid(parsed, durationMs)) {
                     memCache.put(memKey, parsed)
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_CACHE", "hit=disk title='${clean.title.take(32)}' lines=${parsed.size}", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
                     return@withContext parsed
                 }
             }
@@ -186,6 +191,18 @@ class LrcLibClient(context: Context) {
 
         val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs, scriptPref) else emptyList()
         if (syncedLrc.isNullOrBlank() || !isSanityValid(parsed, durationMs)) {
+            val missReason = when {
+                !syncedLrc.isNullOrBlank() -> "sanity_reject"
+                lrclibTimedOut.get() -> "lrclib_timeout"
+                !netReachable.get() -> "net_unreachable"
+                else -> "not_found_404"
+            }
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                appContext,
+                "LRC_MISS",
+                "title='${clean.title.take(32)}' reason=$missReason dur=${durationSec}s",
+                channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
+            )
             // Anti-poisoning guard: NEVER cache NO_LYRICS_MARKER if LRCLIB timed out!
             if (netReachable.get() && !lrclibTimedOut.get() && durationSec > 0) {
                 try { cachedFile.writeText(NO_LYRICS_MARKER) } catch (_: Throwable) {}
@@ -687,7 +704,7 @@ class LrcLibClient(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/31.1.8 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/31.2.1 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode

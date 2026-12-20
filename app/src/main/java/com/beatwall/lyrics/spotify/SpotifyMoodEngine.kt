@@ -183,8 +183,8 @@ object SpotifyMoodEngine {
     @Volatile private var personalTierGenresStripped: Boolean = false
     private val consecutiveEmptyGenreBatches = AtomicInteger(0)
 
-    private fun isNetworkChoked(): Boolean = System.currentTimeMillis() < chokedUntilMs
-    private fun isQuotaExceededCooldown(): Boolean = System.currentTimeMillis() < quotaExceededUntilMs
+    fun isNetworkChoked(): Boolean = System.currentTimeMillis() < chokedUntilMs
+    fun isQuotaExceededCooldown(): Boolean = System.currentTimeMillis() < quotaExceededUntilMs
 
     private fun recordNetworkOutcome(elapsedMs: Long, failed: Boolean) {
         if (failed || elapsedMs > 1_800L) {
@@ -197,7 +197,7 @@ object SpotifyMoodEngine {
         }
     }
 
-    private fun hasValidatedInternet(context: Context): Boolean {
+    fun hasValidatedInternet(context: Context): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
             val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
@@ -601,6 +601,7 @@ object SpotifyMoodEngine {
                 val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                     sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                 if (woke) {
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=CustomSearch tracks=${cachedCustom.size} reason=noNet", flushNow = true, channel = DiagChannel.BRAIN)
                     return@withContext MoodLaunchResult(true, "Offline Cache · Resumed last search", "Offline", cachedCustom.size)
                 }
             }
@@ -627,6 +628,7 @@ object SpotifyMoodEngine {
                     val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                         sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                     if (woke) {
+                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=CustomSearch tracks=${cachedCustom.size} reason=weakSignal", flushNow = true, channel = DiagChannel.BRAIN)
                         return@withContext MoodLaunchResult(true, "Offline Cache · Weak mobile signal", "Offline", cachedCustom.size)
                     }
                 }
@@ -1389,6 +1391,7 @@ object SpotifyMoodEngine {
                 val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                     sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                 if (woke) {
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=noNet", flushNow = true, channel = DiagChannel.BRAIN)
                     return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
                 }
             }
@@ -1414,11 +1417,13 @@ object SpotifyMoodEngine {
                     val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                         sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                     if (woke) {
+                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=weakSignal", flushNow = true, channel = DiagChannel.BRAIN)
                         return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
                     }
                 }
                 return MoodLaunchResult(false, "Weak mobile signal — tap again to roll")
             }
+            DriveDiagnosticsLog.record(context, "AUTH_EXPIRED", "preset=${preset.shortLabel} token=null", flushNow = true, channel = DiagChannel.BRAIN)
             return MoodLaunchResult(false, "Spotify session expired — reconnect once in BeatWall Settings")
         }
 
@@ -3081,6 +3086,7 @@ object SpotifyMoodEngine {
                 }
                 if (added.isNotEmpty()) {
                     val (ok, _) = appendPlaylistItems(token, playlistId, added.map { it.uri })
+                    DriveDiagnosticsLog.record(appCtx, "AUTO_REFILL", "preset=${preset.shortLabel} added=${added.size} ok=$ok", channel = DiagChannel.BRAIN)
                     if (ok) {
                         lastAutoRefillMs = System.currentTimeMillis()
                         // BeatWall v31.0: Real-Play History — rolling appended tracks recorded only when actually played.
@@ -3432,7 +3438,10 @@ object SpotifyMoodEngine {
         offsetIndex: Int? = null
     ): Boolean {
         // 1. Instant Spotify Connect (cached phone ID -> ~250ms, ZERO UI flash)
-        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=1_connect_ok", channel = DiagChannel.BRAIN)
+            return true
+        }
 
         // 2. Active MediaController background wake (zero UI, single tight 350ms check)
         val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
@@ -3444,9 +3453,13 @@ object SpotifyMoodEngine {
                     spCtrl.transportControls.play()
                 }
                 delay(350L)
-                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok", channel = DiagChannel.BRAIN)
+                    return true
+                }
                 val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
                 if (offsetIndex == null && (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING)) {
+                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_pb_ok st=$st", channel = DiagChannel.BRAIN)
                     return true
                 }
             } catch (_: Throwable) {
@@ -3459,13 +3472,32 @@ object SpotifyMoodEngine {
             sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
         }
         delay(400L)
-        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) return true
+        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser", channel = DiagChannel.BRAIN)
+            return true
+        }
         val stBg = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
         if (offsetIndex == null && (stBg == PlaybackState.STATE_PLAYING || stBg == PlaybackState.STATE_BUFFERING)) {
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_pb_ok browser=$wokeViaBrowser st=$stBg", channel = DiagChannel.BRAIN)
             return true
         }
 
-        // 4. Last-resort direct playlist wake (NEVER opens Spotify Search screen!) + fast 250ms polling
+        // 4. Last-resort direct playlist wake — skipped while in Android Auto or screen off (Android 15-17 BAL blocks it)
+        val screenInteractive = try {
+            (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive == true
+        } catch (_: Throwable) {
+            false
+        }
+        if (BeatWallAutoMediaService.isAndroidAutoConnectedNow || !screenInteractive) {
+            DriveDiagnosticsLog.record(
+                context,
+                "WAKE_STEP",
+                "step=SKIP_4_BG aa=${BeatWallAutoMediaService.isAndroidAutoConnectedNow} scr=$screenInteractive browser=$wokeViaBrowser",
+                flushNow = true,
+                channel = DiagChannel.BRAIN
+            )
+            return false
+        }
         launchSpotifyPlaylist(context, playlistId)
         var lockedIn = false
         for (attempt in 0 until 5) {
@@ -3478,7 +3510,10 @@ object SpotifyMoodEngine {
         val stFinal = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
         val playingNow = lockedIn || (offsetIndex == null && (stFinal == PlaybackState.STATE_PLAYING || stFinal == PlaybackState.STATE_BUFFERING))
         if (playingNow) {
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=4_launch_ok locked=$lockedIn st=$stFinal", channel = DiagChannel.BRAIN)
             returnToHomeScreen(context)
+        } else {
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ALL_FAILED ctrl=${spCtrl != null} browser=$wokeViaBrowser stFinal=$stFinal", flushNow = true, channel = DiagChannel.BRAIN)
         }
         return playingNow
     }
@@ -3670,6 +3705,7 @@ object SpotifyMoodEngine {
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
                         quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                        DriveDiagnosticsLog.record(null, "QUOTA_429", "GET retryAfter=${hdr}s cooldown=15m", channel = DiagChannel.BRAIN)
                         return null
                     }
                     if (attempt == 0) {
@@ -3725,6 +3761,7 @@ object SpotifyMoodEngine {
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
                         quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                        DriveDiagnosticsLog.record(null, "QUOTA_429", "$method retryAfter=${hdr}s cooldown=15m", channel = DiagChannel.BRAIN)
                         return Pair(429, errBody)
                     }
                     if (attempt == 0) {

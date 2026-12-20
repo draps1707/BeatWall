@@ -105,6 +105,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     override fun onCreate() {
         super.onCreate()
+        DriveDiagnosticsLog.installCrashHandler(applicationContext)
         tracker = MediaSessionTracker.getInstance(applicationContext)
         mediaSession = MediaSessionCompat(this, "BeatWallAutoSession").apply {
             setCallback(sessionCallback)
@@ -130,6 +131,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (savedQueue.isNotEmpty()) pushQueueToSession(savedLabel, savedQueue)
         tracker.addListener(this)
         tracker.getCurrentState()?.let { mirrorTrackState(it) }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (androidAutoConnected || isAndroidAutoConnectedNow) {
+            DriveDiagnosticsLog.record(applicationContext, "AA_UNBIND", "Service unbound (wasConnected=$androidAutoConnected)", flushNow = true)
+        }
+        androidAutoConnected = false
+        isAndroidAutoConnectedNow = false
+        assistantAudioActive = false
+        assistantResumeJob?.cancel()
+        autoConnectJob?.cancel()
+        unregisterAssistantPlaybackCallback()
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
@@ -841,6 +855,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 .replace(Regex("""\s+"""), " ")
                 .trim()
             val clean = stripped.ifBlank { raw }
+            DriveDiagnosticsLog.record(applicationContext, "VOICE_SEARCH", "raw='${raw.take(40)}' clean='${clean.take(40)}'", channel = DiagChannel.DRIVE)
             val low = clean.lowercase(Locale.US)
             if ("drive together" in low || "together" in low || "with wife" in low || "couple" in low || "romantic drive" in low) {
                 activeMoodPillLabel = "TOGETHER"; activeMoodPillSetAtMs = System.currentTimeMillis()
@@ -1427,6 +1442,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val baseline = cy - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(monogram, cx, baseline, textPaint)
 
+        if (iconCache.size >= 48) {
+            val staleKey = iconCache.keys.firstOrNull { it != key }
+            if (staleKey != null) {
+                iconCache.remove(staleKey)?.let { oldBmp ->
+                    try { if (!oldBmp.isRecycled) oldBmp.recycle() } catch (_: Throwable) {}
+                }
+            }
+        }
         iconCache[key] = bmp
         return bmp
     }

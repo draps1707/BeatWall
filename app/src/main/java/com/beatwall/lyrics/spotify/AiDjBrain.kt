@@ -74,8 +74,12 @@ object AiDjBrain {
             jsonText = callGroqJson(groqKey, model, prompt, timeoutMs = 1_100)
             if (!jsonText.isNullOrBlank()) usedTier = "Groq"
         }
-        if (jsonText.isNullOrBlank()) return local
+        if (jsonText.isNullOrBlank()) {
+            DriveDiagnosticsLog.record(context, "AI_PLAN", "tier=Local_fallback q='${rawQuery.take(32)}' mode=${modeFilter.name}", channel = DiagChannel.BRAIN)
+            return local
+        }
 
+        DriveDiagnosticsLog.record(context, "AI_PLAN", "tier=$usedTier q='${rawQuery.take(32)}' mode=${modeFilter.name}", channel = DiagChannel.BRAIN)
         return mergeCloudBlueprint(local, jsonText, usedTier)
     }
 

@@ -69,9 +69,14 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         }
         if (!matched) return
 
-        // Safety Guard 1: 15-minute cooldown so brief bud removal never re-rolls
+        // Safety Guard 1: Per-device 15-minute cooldown so brief bud removal never re-rolls,
+        // while switching from Mahindra Car -> Galaxy Buds2 Pro works immediately.
         val now = System.currentTimeMillis()
-        if (now - SpotifyPrefsStore.getLastBtAutoTriggerMs(appCtx) < COOLDOWN_MS) return
+        val lastForThisDevice = perDeviceLastTriggerMs[devLower] ?: 0L
+        if (now - lastForThisDevice < COOLDOWN_MS) {
+            DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' action=SKIP_COOLDOWN", channel = DiagChannel.DRIVE)
+            return
+        }
 
         // Safety Guard 2: Never interrupt phone calls or already-playing music/podcasts
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -80,10 +85,17 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
             if (mode == AudioManager.MODE_IN_CALL ||
                 mode == AudioManager.MODE_IN_COMMUNICATION ||
                 mode == AudioManager.MODE_RINGTONE
-            ) return
-            if (am.isMusicActive) return
+            ) {
+                DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' action=SKIP_CALL mode=$mode", channel = DiagChannel.DRIVE)
+                return
+            }
+            if (am.isMusicActive) {
+                DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' action=SKIP_MUSIC_ACTIVE", channel = DiagChannel.DRIVE)
+                return
+            }
         }
 
+        perDeviceLastTriggerMs[devLower] = now
         SpotifyPrefsStore.setLastBtAutoTriggerMs(appCtx, now)
         val isCarDevice = listOf("car", "auto", "toyota", "honda", "hyundai", "kia", "suzuki", "maruti", "tata", "mahindra", "bmw", "audi", "ford", "vw", "skoda", "mg", "handsfree")
             .any { devLower.contains(it) }
@@ -108,15 +120,22 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                 // Wait 1.8s for Android Auto / Galaxy Buds audio route to settle
                 delay(1800L)
                 // Re-check that user or Android Auto didn't already start music/roll during the 1.8s settle
-                if (SpotifyMoodEngine.isRollInFlightOrRecent()) return@launch
+                if (SpotifyMoodEngine.isRollInFlightOrRecent()) {
+                    DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=SKIP_ROLL_ACTIVE", channel = DiagChannel.DRIVE)
+                    return@launch
+                }
                 val amLater = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (amLater?.isMusicActive == true) return@launch
+                if (amLater?.isMusicActive == true) {
+                    DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=SKIP_MUSIC_ACTIVE_LATER", channel = DiagChannel.DRIVE)
+                    return@launch
+                }
 
                 val targetPreset = when {
                     isCarDevice -> MoodPreset.fromId(SpotifyPrefsStore.getCarDefaultMoodId(appCtx))
                     isBudsDevice -> MoodPreset.fromId(SpotifyPrefsStore.getBudsDefaultMoodId(appCtx))
                     else -> MoodPreset.AUTO_PILOT
                 }
+                DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=TRIGGER preset=${targetPreset.shortLabel}", flushNow = true, channel = DiagChannel.DRIVE)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, targetPreset.id)
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "${targetPreset.shortLabel} · $devName")
 
@@ -135,5 +154,6 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
 
     companion object {
         private const val COOLDOWN_MS = 15L * 60L * 1000L
+        private val perDeviceLastTriggerMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     }
 }

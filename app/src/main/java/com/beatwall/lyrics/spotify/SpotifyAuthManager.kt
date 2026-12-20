@@ -139,6 +139,7 @@ object SpotifyAuthManager {
             }
             if (httpCode != 200 || body.isNullOrBlank()) {
                 lastTokenFailureWasNetwork = (httpCode == -1 || httpCode >= 500)
+                DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=false http=$httpCode net=$lastTokenFailureWasNetwork", flushNow = true, channel = DiagChannel.BRAIN)
                 return@withLock null
             }
             lastTokenFailureWasNetwork = false
@@ -150,6 +151,7 @@ object SpotifyAuthManager {
             if (newAccess.isBlank()) return@withLock null
 
             SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
+            DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=true expiresIn=${expiresIn}s", channel = DiagChannel.BRAIN)
             newAccess
         }
     }

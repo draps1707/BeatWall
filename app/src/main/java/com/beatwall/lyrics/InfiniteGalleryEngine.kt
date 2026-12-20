@@ -214,11 +214,12 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 promotedMeta = nMeta
             }
         }
-        if (promotedMeta != null) {
-            vault.markSeen(promotedMeta!!.fileName)
-            vault.setCurrentFileName(promotedMeta!!.fileName)
+        val meta = promotedMeta
+        if (meta != null) {
+            vault.markSeen(meta.fileName)
+            vault.setCurrentFileName(meta.fileName)
             extractColorsAsync(currentBitmap)
-            prefetchNextAsync(promotedMeta!!.fileName)
+            prefetchNextAsync(meta.fileName)
             notifyRedrawAll()
         } else {
             ensurePhotosLoaded()
@@ -246,11 +247,12 @@ class InfiniteGalleryEngine private constructor(context: Context) {
                 promotedMeta = nMeta
             }
         }
-        if (promotedMeta != null) {
-            vault.markSeen(promotedMeta!!.fileName)
-            vault.setCurrentFileName(promotedMeta!!.fileName)
+        val meta = promotedMeta
+        if (meta != null) {
+            vault.markSeen(meta.fileName)
+            vault.setCurrentFileName(meta.fileName)
             extractColorsAsync(currentBitmap)
-            prefetchNextAsync(promotedMeta!!.fileName)
+            prefetchNextAsync(meta.fileName)
             notifyRedrawAll()
         } else {
             decodeExecutor.execute {

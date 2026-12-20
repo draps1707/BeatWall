@@ -3,12 +3,16 @@ package com.beatwall.lyrics.spotify
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import com.beatwall.lyrics.AuraPreferences
+import com.beatwall.lyrics.BeatWallHealthSnapshot
 import com.beatwall.lyrics.LocationStore
+import com.beatwall.lyrics.MediaListenerService
 import com.beatwall.lyrics.MediaSessionTracker
 import com.beatwall.lyrics.WeatherClient
 import java.io.File
@@ -18,12 +22,14 @@ import java.util.EnumMap
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class DiagChannel(val label: String, val fileName: String) {
     DRIVE("Drive & Android Auto", "diag_drive.log"),
     LYRICS("Lyrics & Sync", "diag_lyrics.log"),
     WALLPAPER("Wallpaper & Biomes", "diag_wallpaper.log"),
-    BRAIN("Spotify & Music Brain", "diag_brain.log")
+    BRAIN("Spotify & Music Brain", "diag_brain.log"),
+    CRASHES("Crashes & Fatal Errors", "diag_crashes.log")
 }
 
 /**
@@ -37,6 +43,42 @@ object DriveDiagnosticsLog {
 
     private const val MAX_EVENTS_PER_CHANNEL = 120
     private val lock = Any()
+    private val crashHandlerInstalled = AtomicBoolean(false)
+
+    fun installCrashHandler(context: Context) {
+        if (!crashHandlerInstalled.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val sb = StringBuilder(2048)
+                sb.append("=== CRASH ").append(ts).append(" thread=").append(thread.name).append(" ===\n")
+                sb.append(throwable.javaClass.name).append(": ").append(throwable.message ?: "").append('\n')
+                val frames = throwable.stackTrace
+                val limit = minOf(frames.size, 25)
+                for (i in 0 until limit) {
+                    sb.append("  at ").append(frames[i].toString()).append('\n')
+                }
+                val cause = throwable.cause
+                if (cause != null) {
+                    sb.append("Caused by: ").append(cause.javaClass.name).append(": ").append(cause.message ?: "").append('\n')
+                    val cFrames = cause.stackTrace
+                    val cLimit = minOf(cFrames.size, 12)
+                    for (i in 0 until cLimit) {
+                        sb.append("  at ").append(cFrames[i].toString()).append('\n')
+                    }
+                }
+                sb.append('\n')
+                val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
+                val existing = if (f.exists()) try { f.readText() } catch (_: Throwable) { "" } else ""
+                val combined = (existing + sb.toString()).takeLast(16_384)
+                f.writeText(combined)
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
 
     private class ChannelState {
         val ring = ArrayDeque<String>(MAX_EVENTS_PER_CHANNEL + 8)
@@ -136,13 +178,15 @@ object DriveDiagnosticsLog {
         } catch (_: Throwable) {
             null
         }
-        val verName = pkgInfo?.versionName ?: "31.1.8"
+        val verName = pkgInfo?.versionName ?: "31.2.1"
         val verCode = try {
-            pkgInfo?.longVersionCode ?: 230L
+            pkgInfo?.longVersionCode ?: 233L
         } catch (_: Throwable) {
-            230L
+            233L
         }
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val screenOn = try { pm?.isInteractive == true } catch (_: Throwable) { true }
+        val battUnrestricted = try { pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true } catch (_: Throwable) { false }
         val thermal = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) pm?.currentThermalStatus ?: -1 else -1
         } catch (_: Throwable) {
@@ -154,6 +198,12 @@ object DriveDiagnosticsLog {
         } catch (_: Throwable) {
             -1
         }
+        val btDev = getConnectedBluetoothAudioDeviceName(appCtx)
+        val live = try {
+            MediaSessionTracker.getInstance(appCtx).getCurrentState()
+        } catch (_: Throwable) {
+            null
+        }
 
         sb.append("=== BeatWall Black-Box [").append(channel.label).append("] ===\n")
         sb.append("App: v").append(verName).append(" (").append(verCode).append(")")
@@ -161,7 +211,10 @@ object DriveDiagnosticsLog {
             .append(" · Android ").append(Build.VERSION.RELEASE)
             .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
         sb.append("Now: ").append(timeFmt.get()?.format(Date()) ?: "")
+            .append(" · screenOn=").append(screenOn)
+            .append(" · bt=").append(btDev)
             .append(" · batt=").append(battPct).append("%")
+            .append(" · battUnrestricted=").append(battUnrestricted)
             .append(" · thermal=").append(thermal).append("\n")
 
         when (channel) {
@@ -178,19 +231,24 @@ object DriveDiagnosticsLog {
                     .append(" · mood=").append(activeMood.label)
                     .append(" · aaConnected=").append(BeatWallAutoMediaService.isAndroidAutoConnectedNow)
                     .append(" · carUi=").append(carUi)
-                    .append(" · route=").append(SpotifyPrefsStore.getRecentAudioRouteContext(appCtx)).append("\n")
+                    .append(" · route=").append(SpotifyPrefsStore.getRecentAudioRouteContext(appCtx))
+                    .append(" · playing=").append(live?.isPlaying == true)
+                    .append(" · title='").append(live?.title?.take(32) ?: "(none)").append("'\n")
             }
             DiagChannel.LYRICS -> {
-                val live = try {
-                    MediaSessionTracker.getInstance(appCtx).getCurrentState()
-                } catch (_: Throwable) {
-                    null
-                }
+                val synced = live?.lyrics?.any { it.timeMs > 0L } == true
+                val posMs = try { live?.currentPositionMs() ?: 0L } catch (_: Throwable) { 0L }
+                val nlsEnabled = try { MediaListenerService.isEnabled(appCtx) } catch (_: Throwable) { false }
                 sb.append("Track: title='").append(live?.title?.take(42) ?: "(none)")
                     .append("' · artist='").append(live?.artist?.take(32) ?: "")
-                    .append("' · playing=").append(live?.isPlaying == true)
+                    .append("' · pkg=").append(live?.packageName ?: "(none)")
+                    .append(" · playing=").append(live?.isPlaying == true)
+                    .append(" · pos=").append(posMs).append("/").append(live?.durationMs ?: 0L).append("ms")
                     .append(" · lines=").append(live?.lyrics?.size ?: 0)
-                    .append(" · fetching=").append(live?.isFetchingLyrics == true).append("\n")
+                    .append(" · synced=").append(synced)
+                    .append(" · fetching=").append(live?.isFetchingLyrics == true)
+                    .append(" · nlsEnabled=").append(nlsEnabled)
+                    .append(" · nlsBound=").append(MediaListenerService.isBoundNow).append("\n")
             }
             DiagChannel.WALLPAPER -> {
                 val cfg = try { AuraPreferences.load(appCtx) } catch (_: Throwable) { null }
@@ -203,24 +261,52 @@ object DriveDiagnosticsLog {
                 sb.append("Wallpaper: mode=").append(cfg?.mode?.name ?: "?")
                     .append(" · sky=").append(sky)
                     .append(" · city=").append(loc?.cityName ?: "?")
+                    .append(" · vis=").append(BeatWallHealthSnapshot.isWallpaperVisible)
+                    .append(" · loopRunning=").append(BeatWallHealthSnapshot.isLoopRunning)
+                    .append(" · hz=").append(BeatWallHealthSnapshot.requestedHz.toInt())
+                    .append(" · visAudio=").append(BeatWallHealthSnapshot.isVisualizerActive)
+                    .append(" · thermalThrottled=").append(BeatWallHealthSnapshot.isThermalThrottled)
+                    .append(" · tier=").append(BeatWallHealthSnapshot.thermalTierLabel)
                     .append(" · aaConnected=").append(BeatWallAutoMediaService.isAndroidAutoConnectedNow).append("\n")
             }
             DiagChannel.BRAIN -> {
                 val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
                 val activeMood = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(appCtx))
+                val online = try { SpotifyMoodEngine.hasValidatedInternet(appCtx) } catch (_: Throwable) { false }
                 sb.append("Brain: mood=").append(activeMood.label)
                     .append(" · slot=").append(curSlot.name)
                     .append(" · connected=").append(SpotifyPrefsStore.isConnected(appCtx))
+                    .append(" · online=").append(online)
+                    .append(" · quota429=").append(SpotifyMoodEngine.isQuotaExceededCooldown())
+                    .append(" · netChoked=").append(SpotifyMoodEngine.isNetworkChoked())
                     .append(" · lastDNA=").append(SpotifyPrefsStore.getLastDnaLabel(appCtx).ifBlank { "(none)" }).append("\n")
+            }
+            DiagChannel.CRASHES -> {
+                sb.append("CrashGuard: active=").append(crashHandlerInstalled.get()).append("\n")
             }
         }
 
-        sb.append("\n--- ").append(channel.label).append(" Timeline (").append(snapshot.size).append(" events) ---\n")
-        if (snapshot.isEmpty()) {
-            sb.append("(No events recorded in this module yet)\n")
+        if (channel == DiagChannel.CRASHES) {
+            val crashText = try {
+                val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
+                if (f.exists()) f.readText().trim() else ""
+            } catch (_: Throwable) {
+                ""
+            }
+            sb.append("\n--- Fatal Crash History ---\n")
+            if (crashText.isBlank()) {
+                sb.append("(No fatal crashes recorded — clean run!)\n")
+            } else {
+                sb.append(crashText).append('\n')
+            }
         } else {
-            for (line in snapshot) {
-                sb.append(line).append('\n')
+            sb.append("\n--- ").append(channel.label).append(" Timeline (").append(snapshot.size).append(" events) ---\n")
+            if (snapshot.isEmpty()) {
+                sb.append("(No events recorded in this module yet)\n")
+            } else {
+                for (line in snapshot) {
+                    sb.append(line).append('\n')
+                }
             }
         }
 
@@ -230,6 +316,21 @@ object DriveDiagnosticsLog {
             sb.append(logcatSnippet)
         }
         return sb.toString()
+    }
+
+    private fun getConnectedBluetoothAudioDeviceName(appCtx: Context): String {
+        return try {
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "none"
+            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val bt = outputs.firstOrNull { d ->
+                d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    d.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            } ?: return "none"
+            bt.productName?.toString()?.trim()?.ifBlank { "BT-Audio" } ?: "BT-Audio"
+        } catch (_: Throwable) {
+            "none"
+        }
     }
 
     private fun loadFromDiskLocked(appCtx: Context, channel: DiagChannel, st: ChannelState) {

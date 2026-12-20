@@ -66,6 +66,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             ACTION_MOOD_TAP -> {
                 val preset = MoodPreset.fromId(intent.getStringExtra(EXTRA_MOOD_ID))
+                DriveDiagnosticsLog.record(appCtx, "WIDGET_TAP", "src=widget preset=${preset.shortLabel}", channel = DiagChannel.BRAIN)
                 val finishPending = guardPendingResult(goAsync(), mainHandler)
                 SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)

@@ -21,6 +21,7 @@ class MoodDialTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        DriveDiagnosticsLog.record(applicationContext, "WIDGET_TAP", "src=qs_tile preset=BeatFlow", channel = DiagChannel.BRAIN)
         val launchIntent = Intent(this, MoodLaunchActivity::class.java).apply {
             putExtra(MoodDialWidgetProvider.EXTRA_MOOD_ID, MoodPreset.AUTO_PILOT.id)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)

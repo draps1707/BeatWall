@@ -8,16 +8,32 @@ import android.service.notification.NotificationListenerService
 class MediaListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
+        isBoundNow = true
+        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+            applicationContext,
+            "NLS_BIND",
+            "connected=true",
+            channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
+        )
         MediaSessionTracker.getInstance(applicationContext).onListenerConnected()
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        isBoundNow = false
+        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+            applicationContext,
+            "NLS_BIND",
+            "connected=false rebindRequested=true",
+            channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
+        )
         // BeatWall v25.3 — Auto-rebind immediately if Samsung One UI memory trim disconnects the listener
         requestRebindSafe(applicationContext)
     }
 
     companion object {
+        @Volatile var isBoundNow: Boolean = false
+
         fun componentName(context: Context): ComponentName =
             ComponentName(context, MediaListenerService::class.java)
 

@@ -714,7 +714,14 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             }
 
             lyricsJob?.cancel()
-            if (!isNotebook && isScreenInteractive()) {
+            if (isNotebook || !isScreenInteractive()) {
+                com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                    appContext,
+                    "LYRICS_SKIP",
+                    "title='${clean.title.take(36)}' reason=${if (isNotebook) "notebookLm" else "screenOff"}",
+                    channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
+                )
+            } else {
             val cachedSpotifyMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(clean.title)
                 ?: com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(rawTitle)
             val preKnownDur = if (durationMs > 0L) durationMs else (cachedSpotifyMeta?.durationMs ?: 0L)
@@ -726,7 +733,9 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 val effDur = currentState?.takeIf { it.trackKey == trackKey }?.durationMs?.takeIf { it > 0L } ?: preKnownDur
                 val effAlbum = currentRawAlbum.ifBlank { preKnownAlbum }
                 lyricsFetchedDurationMs = effDur
+                val fetchStartMs = SystemClock.elapsedRealtime()
                 val lyrics = lrcClient.fetchSyncedLyrics(rawTitle, rawArtist, effDur, effAlbum)
+                val fetchDtMs = (SystemClock.elapsedRealtime() - fetchStartMs).coerceAtLeast(0L)
                 if (trackKey != currentTrackKey) return@launch
                 if (pkg == youtubePkg && lyrics.isEmpty()) return@launch
 
@@ -759,7 +768,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
                     appContext,
                     "LYRICS_DONE",
-                    "title='${clean.title.take(36)}' artist='${clean.artist.take(26)}' lines=${lyrics.size} synced=${lyrics.any { it.timeMs > 0L }}",
+                    "title='${clean.title.take(36)}' artist='${clean.artist.take(26)}' lines=${lyrics.size} synced=${lyrics.any { it.timeMs > 0L }} dt=${fetchDtMs}ms",
                     channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
                 )
                 notifyListeners(currentState)

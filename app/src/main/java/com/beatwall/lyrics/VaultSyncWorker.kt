@@ -23,8 +23,20 @@ class VaultSyncWorker(
     override fun doWork(): Result {
         return try {
             val ok = PhotoVaultManager.getInstance(applicationContext).syncBlockingForWorker()
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                applicationContext,
+                "VAULT_SYNC",
+                "ok=$ok",
+                channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+            )
             if (ok) Result.success() else Result.retry()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                applicationContext,
+                "VAULT_SYNC",
+                "ok=false err=${e.javaClass.simpleName}",
+                channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+            )
             Result.retry()
         }
     }

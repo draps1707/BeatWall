@@ -66,6 +66,11 @@ import kotlin.math.sin
 object BeatWallHealthSnapshot {
     @Volatile var thermalTierLabel: String = "Cool · 60/120 Hz"
     @Volatile var activeLyricStyleLabel: String = "Auto"
+    @Volatile var isWallpaperVisible: Boolean = false
+    @Volatile var isLoopRunning: Boolean = false
+    @Volatile var isVisualizerActive: Boolean = false
+    @Volatile var isThermalThrottled: Boolean = false
+    @Volatile var requestedHz: Float = 0f
 }
 
 class BeatWallService : WallpaperService() {
@@ -106,6 +111,7 @@ class BeatWallService : WallpaperService() {
 
     override fun onCreate() {
         super.onCreate()
+        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.installCrashHandler(applicationContext)
         MediaListenerService.requestRebindSafe(this)
     }
 
@@ -599,6 +605,7 @@ class BeatWallService : WallpaperService() {
                 } catch (_: Throwable) { PowerManager.THERMAL_STATUS_NONE }
                 cachedThermalWarm = thermalStatus >= PowerManager.THERMAL_STATUS_LIGHT
                 cachedThermalThrottled = thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+                BeatWallHealthSnapshot.isThermalThrottled = cachedThermalThrottled || deviceSense.isHot
                 BeatWallHealthSnapshot.thermalTierLabel = when {
                     deviceSense.isHot -> "Hot · 30 Hz"
                     cachedThermalThrottled -> "Moderate · 40 Hz"
@@ -867,12 +874,18 @@ class BeatWallService : WallpaperService() {
 
         private val systemReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_BATTERY_CHANGED && !visible && !powerManager.isInteractive) {
+                if (intent?.action == Intent.ACTION_BATTERY_CHANGED && !visible) {
                     return
                 }
                 postRender {
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_OFF -> {
+                            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                                applicationContext,
+                                "SCREEN_OFF",
+                                "mode=${auraConfig.mode.name} playing=${activeState?.isPlaying == true}",
+                                channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                            )
                             if (auraConfig.mode == WallpaperMode.AURA && activeState?.isPlaying != true) {
                                 auraEngine.advanceOnScreenOff()
                             }
@@ -881,6 +894,12 @@ class BeatWallService : WallpaperService() {
                             return@postRender
                         }
                         Intent.ACTION_SCREEN_ON -> {
+                            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                                applicationContext,
+                                "SCREEN_ON",
+                                "vis=$visible mode=${auraConfig.mode.name} playing=${activeState?.isPlaying == true}",
+                                channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                            )
                             updateBatteryFlags(null)
                             if (auraConfig.mode == WallpaperMode.AURA) {
                                 auraEngine.ensureNextPrefetched()
@@ -897,7 +916,15 @@ class BeatWallService : WallpaperService() {
                                 drawSingleStaticFrame()
                             }
                         }
-                        Intent.ACTION_BATTERY_CHANGED -> updateBatteryFlags(intent)
+                        Intent.ACTION_BATTERY_CHANGED -> {
+                            val prevLow = isLowBattery
+                            val prevChg = isCharging
+                            updateBatteryFlags(intent)
+                            if (prevLow != isLowBattery || prevChg != isCharging) {
+                                if (visible && powerManager.isInteractive) updateLoopState() else stopLoop()
+                            }
+                            return@postRender
+                        }
                         PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> updateBatteryFlags(null)
                         NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                             deviceSense.refreshDndState()
@@ -916,6 +943,12 @@ class BeatWallService : WallpaperService() {
 
         fun trimMemoryCaches() {
             postRender {
+                com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "TRIM_MEM",
+                    "vis=$visible",
+                    channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                )
                 artProcessor.releaseCircadian()
                 if (!visible) {
                     try { backdropCacheBmp0?.recycle() } catch (_: Throwable) {}
@@ -1005,7 +1038,6 @@ class BeatWallService : WallpaperService() {
                 isCharging = batteryManager.isCharging
                 isLowBattery = (!isCharging && pct in 0..14) || powerManager.isPowerSaveMode
             }
-            val wasCharging = prevChargingState
             prevChargingState = isCharging
             updateTiltSensor()
             targetEqAmp = if (activeState?.isPlaying == true && !isLowBattery) 1f else 0f
@@ -1104,6 +1136,7 @@ class BeatWallService : WallpaperService() {
 
         override fun onVisibilityChanged(visible: Boolean) {
             postRender {
+                BeatWallHealthSnapshot.isWallpaperVisible = visible
                 val prevVis = this.visible
                 this.visible = visible
                 if (visible != prevVis) {
@@ -1790,6 +1823,7 @@ class BeatWallService : WallpaperService() {
             }
             if (!frameScheduled) {
                 frameScheduled = true
+                BeatWallHealthSnapshot.isLoopRunning = true
                 lastFrameNanos = 0L
                 choreographer.postFrameCallback(this)
             }
@@ -1820,9 +1854,11 @@ class BeatWallService : WallpaperService() {
         private fun stopLoop() {
             if (lastReactorWanted) {
                 lastReactorWanted = false
+                BeatWallHealthSnapshot.isVisualizerActive = false
                 beatReactor.setActive(false)
             }
             frameScheduled = false
+            BeatWallHealthSnapshot.isLoopRunning = false
             lowRateCallbackPending = false
             choreographer.removeFrameCallback(this)
             renderHandler.removeCallbacks(lowRateFrameRunnable)
@@ -1843,6 +1879,7 @@ class BeatWallService : WallpaperService() {
                     Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
                 )
                 currentRequestedHz = hz
+                BeatWallHealthSnapshot.requestedHz = hz
             } catch (_: Exception) {
             }
         }
@@ -1956,6 +1993,7 @@ class BeatWallService : WallpaperService() {
                 }
                 if (wantReactor != lastReactorWanted || wantReactor) {
                     lastReactorWanted = wantReactor
+                    BeatWallHealthSnapshot.isVisualizerActive = wantReactor
                     beatReactor.setActive(wantReactor)
                 }
                 beatReactor.step(dtSec, musicPlayingNow)

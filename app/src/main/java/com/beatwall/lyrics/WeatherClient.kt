@@ -118,6 +118,12 @@ object WeatherClient {
                         )
                         cachedState = st
                         lastCheckMs = System.currentTimeMillis()
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                            context.applicationContext,
+                            "WEATHER_SYNC",
+                            "ok=true sky=${st.sky.name} temp=${temp.toInt()}C wmo=$code",
+                            channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                        )
                         try { com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(context.applicationContext) } catch (_: Throwable) {}
                         prefs.edit()
                             .putInt(KEY_CODE, code)
@@ -136,9 +142,21 @@ object WeatherClient {
                             .putString(KEY_LON, lon.toString())
                             .apply()
                     } else {
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                            context.applicationContext,
+                            "WEATHER_SYNC",
+                            "ok=false http=${conn.responseCode}",
+                            channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                        )
                         lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                        context.applicationContext,
+                        "WEATHER_SYNC",
+                        "ok=false err=${e.javaClass.simpleName}",
+                        channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                    )
                     lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
                 } finally {
                     try { conn?.disconnect() } catch (_: Exception) {}

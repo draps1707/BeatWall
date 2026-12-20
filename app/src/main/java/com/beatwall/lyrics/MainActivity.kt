@@ -198,6 +198,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.installCrashHandler(applicationContext)
         setContentView(R.layout.activity_main)
 
         // Prevent Android 15 edge-to-edge status bar / navigation bar overlap
@@ -825,7 +826,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 }
                 .setNeutralButton("Clear All Logs") { _, _ ->
                     com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
-                    Toast.makeText(this, "All 4 diagnostic logs cleared", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "All 5 diagnostic logs cleared", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
