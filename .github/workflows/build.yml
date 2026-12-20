@@ -1,4 +1,4 @@
-name: Build BeatWall v31.1.4 APK
+name: Build BeatWall v31.1.5 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v31.1.4)
+      - name: Build Signed Release APK (v31.1.5)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v31.1.4.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v31.1.5.apk
 
-      - name: Upload BeatWall v31.1.4 Release APK Artifact
+      - name: Upload BeatWall v31.1.5 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v31.1.4-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v31.1.4.apk"
+          name: BeatWall-v31.1.5-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v31.1.5.apk"
 
-      - name: Publish GitHub Release v31.1.4
+      - name: Publish GitHub Release v31.1.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v31.1.4
-          name: BeatWall v31.1.4
-          body: "BeatWall v31.1.4 — Dec 2026 Spotify Personal Tier & Smart Network Resilience: 4-in-1 combined best_match search, PUT /v1/me/library 1-Tap Love migration, Priority Semaphore(6) sliding window, real-RTT slow-network guard + QUOTA_EXCEEDED shield + 4s Retry-After cap, instant offline dead-zone fallback, 30-min discog/playlist slice cache, safe fields= playlist trimming, auto-detected stripped genres, restored album.label soft tie-breaker boost, Indian/Odia spelling normalizer, Android Auto voice filler stripper, 28-track search queues with exact Track #1 pinning, 5-min early OAuth refresh, and Wi-Fi-gated predictive prefetch."
-          files: "**/app/build/outputs/apk/release/BeatWall-v31.1.4.apk"
+          tag_name: v31.1.5
+          name: BeatWall v31.1.5
+          body: "BeatWall v31.1.5 — Dec 2026 Spotify Personal Tier & Smart Network Resilience: 4-in-1 combined best_match search, PUT /v1/me/library 1-Tap Love migration, Priority Semaphore(6) sliding window, real-RTT slow-network guard + QUOTA_EXCEEDED shield + 4s Retry-After cap, instant offline dead-zone fallback, 30-min discog/playlist slice cache, safe fields= playlist trimming, auto-detected stripped genres, restored album.label soft tie-breaker boost, Indian/Odia spelling normalizer, Android Auto voice filler stripper, 28-track search queues with exact Track #1 pinning, 5-min early OAuth refresh, and Wi-Fi-gated predictive prefetch."
+          files: "**/app/build/outputs/apk/release/BeatWall-v31.1.5.apk"
           fail_on_unmatched_files: false

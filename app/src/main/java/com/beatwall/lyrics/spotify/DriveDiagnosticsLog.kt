@@ -103,11 +103,11 @@ object DriveDiagnosticsLog {
         } catch (_: Throwable) {
             null
         }
-        val verName = pkgInfo?.versionName ?: "31.1.4"
+        val verName = pkgInfo?.versionName ?: "31.1.5"
         val verCode = try {
-            pkgInfo?.longVersionCode ?: 226L
+            pkgInfo?.longVersionCode ?: 227L
         } catch (_: Throwable) {
-            226L
+            227L
         }
         val ui = appCtx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         val carMode = try {
@@ -194,16 +194,33 @@ object DriveDiagnosticsLog {
         var proc: java.lang.Process? = null
         return try {
             val pid = Process.myPid().toString()
-            proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "120", "--pid=$pid")
+            proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "100", "--pid=$pid")
                 .redirectErrorStream(true)
                 .start()
-            val finished = proc.waitFor(1500L, TimeUnit.MILLISECONDS)
-            val raw = if (finished) {
-                proc.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                ""
+            val pRef = proc
+            // Guard against pipe stall: kill process if drain exceeds 1500ms
+            val killer = Thread({
+                try {
+                    Thread.sleep(1500L)
+                    if (pRef.isAlive) pRef.destroyForcibly()
+                } catch (_: Throwable) {
+                }
+            }, "BeatWall-LogcatGuard").apply { isDaemon = true }
+            killer.start()
+            val sb = StringBuilder(4096)
+            val buf = CharArray(2048)
+            pRef.inputStream.bufferedReader().use { reader ->
+                var total = 0
+                while (total < 16_384) {
+                    val n = reader.read(buf)
+                    if (n <= 0) break
+                    val take = minOf(n, 16_384 - total)
+                    sb.append(buf, 0, take)
+                    total += take
+                }
             }
-            raw.replace(bearerScrubRegex, "Bearer [REDACTED]").takeLast(14_000)
+            pRef.waitFor(300L, TimeUnit.MILLISECONDS)
+            sb.toString().replace(bearerScrubRegex, "Bearer [REDACTED]").takeLast(14_000)
         } catch (_: Throwable) {
             ""
         } finally {

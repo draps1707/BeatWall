@@ -809,7 +809,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 if (isDestroyed || isFinishing) return@launch
                 btnCopyDriveLog.isEnabled = true
                 try {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                     cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall Drive Log", report))
                     Toast.makeText(this@MainActivity, "Drive Black-Box copied — paste in Gemini", Toast.LENGTH_LONG).show()
                 } catch (_: Throwable) {

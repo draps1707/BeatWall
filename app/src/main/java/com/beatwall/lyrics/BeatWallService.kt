@@ -319,12 +319,8 @@ class BeatWallService : WallpaperService() {
             } catch (_: Throwable) {
                 false
             }
-            val routeCar = try {
-                com.beatwall.lyrics.spotify.SpotifyPrefsStore.getRecentAudioRouteContext(applicationContext) == "CAR"
-            } catch (_: Throwable) {
-                false
-            }
-            cachedCarAudioMode = uiCar || routeCar
+            val aaConnected = com.beatwall.lyrics.spotify.BeatWallAutoMediaService.isAndroidAutoConnectedNow
+            cachedCarAudioMode = uiCar || aaConnected
             return cachedCarAudioMode
         }
         private var surfaceReady = false
@@ -1939,7 +1935,7 @@ class BeatWallService : WallpaperService() {
                 if (abs(pauseMeltAlpha - targetPauseMelt) < 0.005f) pauseMeltAlpha = targetPauseMelt
 
                 val musicPlayingNow = stNow != null && stNow.isPlaying && !isLowBattery
-                val inCarMode = refreshCarAudioModeIfStale(nowMs)
+                val inCarMode = refreshCarAudioModeIfStale()
                 // BeatWall v31.1.4: Hard-disable Visualizer(0) in CAR mode so AudioFlinger never glitches AA audio
                 val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow && !deviceSense.isHot && !cachedThermalThrottled && !inCarMode
                 if (wantReactor != lastReactorWanted) {
