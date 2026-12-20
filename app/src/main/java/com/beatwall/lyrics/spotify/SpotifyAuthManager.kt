@@ -114,13 +114,13 @@ object SpotifyAuthManager {
     suspend fun getValidAccessToken(context: Context): String? = withContext(Dispatchers.IO) {
         val current = SpotifyPrefsStore.getAccessToken(context)
         val expiresAt = SpotifyPrefsStore.getExpiresAtMs(context)
-        if (current.isNotBlank() && System.currentTimeMillis() < expiresAt - 60_000L) {
+        if (current.isNotBlank() && System.currentTimeMillis() < expiresAt - 300_000L) {
             return@withContext current
         }
         refreshMutex.withLock {
             val recheck = SpotifyPrefsStore.getAccessToken(context)
             val recheckExp = SpotifyPrefsStore.getExpiresAtMs(context)
-            if (recheck.isNotBlank() && System.currentTimeMillis() < recheckExp - 60_000L) {
+            if (recheck.isNotBlank() && System.currentTimeMillis() < recheckExp - 300_000L) {
                 return@withLock recheck
             }
             val refresh = SpotifyPrefsStore.getRefreshToken(context)

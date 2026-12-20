@@ -350,22 +350,6 @@ class ArtEffectProcessor {
         )
     }
 
-    private fun findSkyBrackets(minuteOfDay: Int): Triple<SkyAnchor, SkyAnchor, Float> {
-        for (i in 0 until skyAnchors.lastIndex) {
-            val a = skyAnchors[i]
-            val b = skyAnchors[i + 1]
-            if (minuteOfDay in a.minute..b.minute) {
-                val t = (minuteOfDay - a.minute).toFloat() / (b.minute - a.minute).coerceAtLeast(1)
-                return Triple(a, b, t)
-            }
-        }
-        val night = skyAnchors.last()
-        val preDawn = skyAnchors.first()
-        val span = (1440 - night.minute) + preDawn.minute
-        val elapsed = if (minuteOfDay >= night.minute) minuteOfDay - night.minute else (1440 - night.minute) + minuteOfDay
-        return Triple(night, preDawn, (elapsed.toFloat() / span).coerceIn(0f, 1f))
-    }
-
     @Synchronized
     fun process(
         rawCover: Bitmap,
@@ -601,22 +585,6 @@ class ArtEffectProcessor {
         scaled.setHasMipMap(true)
         if (cropped !== src && cropped !== scaled) cropped.recycle()
         return scaled
-    }
-
-    private fun clampLuminance(color: Int, maxV: Float): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        if (hsv[2] > maxV) hsv[2] = maxV
-        if (hsv[1] < 0.35f) hsv[1] = 0.45f
-        return Color.HSVToColor(hsv)
-    }
-
-    private fun ensureVibrantAccent(color: Int): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        if (hsv[2] < 0.80f) hsv[2] = 0.92f
-        if (hsv[1] < 0.40f) hsv[1] = 0.65f
-        return Color.HSVToColor(hsv)
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int {

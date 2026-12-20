@@ -712,11 +712,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
 
         override fun onPlayFromSearch(query: String?, extras: Bundle?) {
-            val clean = query?.trim().orEmpty()
-            if (clean.isBlank()) {
+            val raw = query?.trim().orEmpty()
+            if (raw.isBlank()) {
                 triggerDriveMood(MoodPreset.AUTO_PILOT)
                 return
             }
+            val stripped = raw
+                .replace(Regex("""^(?:please\s+)?(?:play|put\s+on|listen\s+to)\s+(?:some\s+)?""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+(?:on|in|with)\s+beatwall$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+(?:songs?|music|tracks?)$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val clean = stripped.ifBlank { raw }
             val low = clean.lowercase(Locale.US)
             if ("drive together" in low || "together" in low || "with wife" in low || "couple" in low || "romantic drive" in low) {
                 activeMoodPillLabel = "TOGETHER"; activeMoodPillSetAtMs = System.currentTimeMillis()

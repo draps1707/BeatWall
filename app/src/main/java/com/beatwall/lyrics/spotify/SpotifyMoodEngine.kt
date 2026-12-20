@@ -13,6 +13,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.LruCache
 import android.provider.MediaStore
@@ -34,8 +36,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,13 +99,13 @@ object SpotifyMoodEngine {
     @Volatile private var lastQueuePublishedAtMs: Long = 0L
     @Volatile private var lastAutoRefillMs: Long = 0L
     private val isAutoRefilling = AtomicBoolean(false)
-    private val rollInFlight = AtomicBoolean(false)
+    private val activeRolls = AtomicInteger(0)
     @Volatile private var lastRollStartedAtMs: Long = 0L
     private val launchGeneration = AtomicLong(0L)
 
     /** Shared guard preventing BluetoothMoodReceiver and BeatWallAutoMediaService from double-rolling on car start. */
     fun isRollInFlightOrRecent(windowMs: Long = 15_000L): Boolean {
-        if (rollInFlight.get()) return true
+        if (activeRolls.get() > 0) return true
         val last = lastRollStartedAtMs
         return last > 0L && (System.currentTimeMillis() - last) < windowMs
     }
@@ -154,8 +159,68 @@ object SpotifyMoodEngine {
         val personalTracks: List<SpotifyTrackCandidate>
     )
 
+    private data class TimedTracks(val tracks: List<SpotifyTrackCandidate>, val cachedAtMs: Long)
+    private data class CombinedSearchResult(
+        val bestMatchTrack: SpotifyTrackCandidate?,
+        val tracks: List<SpotifyTrackCandidate>,
+        val matchedArtist: Pair<String, String>?,
+        val albumIds: List<String>,
+        val playlists: List<Pair<String, Int>>
+    )
+
     private val artistIdCache = LruCache<String, String>(160)
     private val artistGenresCache = LruCache<String, Set<String>>(500)
+    private val discogCache = LruCache<String, TimedTracks>(80)
+    private val playlistSliceCache = LruCache<String, TimedTracks>(80)
+    private val albumLabelCache = LruCache<String, String>(400)
+    private const val MEDIA_SLICE_TTL_MS = 30L * 60L * 1000L
+
+    // BeatWall v31.1 — Real-RTT Soft Network Guard + Dec 2026 Personal-Tier Quota Shield
+    private val consecutiveSlowOrFailedCalls = AtomicInteger(0)
+    @Volatile private var chokedUntilMs: Long = 0L
+    @Volatile private var quotaExceededUntilMs: Long = 0L
+    @Volatile private var playlistFieldsSupported: Boolean = true
+    @Volatile private var personalTierGenresStripped: Boolean = false
+    private val consecutiveEmptyGenreBatches = AtomicInteger(0)
+
+    private fun isNetworkChoked(): Boolean = System.currentTimeMillis() < chokedUntilMs
+    private fun isQuotaExceededCooldown(): Boolean = System.currentTimeMillis() < quotaExceededUntilMs
+
+    private fun recordNetworkOutcome(elapsedMs: Long, failed: Boolean) {
+        if (failed || elapsedMs > 1_800L) {
+            if (consecutiveSlowOrFailedCalls.incrementAndGet() >= 2) {
+                chokedUntilMs = System.currentTimeMillis() + 120_000L
+            }
+        } else if (elapsedMs < 900L) {
+            consecutiveSlowOrFailedCalls.set(0)
+            chokedUntilMs = 0L
+        }
+    }
+
+    private fun hasValidatedInternet(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    private val AUTHENTIC_LABEL_KEYWORDS = listOf(
+        "t-series", "sony music", "zee music", "yrf", "yash raj", "saregama", "tips",
+        "amara muzik", "sarthak", "tarang", "aditya music", "lahari",
+        "deutsche grammophon", "decca", "sony classical"
+    )
+
+    private fun labelBoostFor(albumName: String, boost: Float): Float {
+        val key = albumName.trim().lowercase(Locale.US)
+        if (key.isBlank()) return 0f
+        val lbl = albumLabelCache.get(key) ?: return 0f
+        return if (AUTHENTIC_LABEL_KEYWORDS.any { lbl.contains(it) }) boost else 0f
+    }
+
     @Volatile private var cachedTasteProfile: UserTasteProfile? = null
     @Volatile private var cachedTasteAtMs: Long = 0L
     private const val TASTE_CACHE_MS = 12L * 60L * 60L * 1000L
@@ -183,6 +248,9 @@ object SpotifyMoodEngine {
         cachedTasteProfile = null
         cachedTasteAtMs = 0L
         preWarmedRolls.clear()
+        personalTierGenresStripped = false
+        consecutiveEmptyGenreBatches.set(0)
+        playlistFieldsSupported = true
     }
 
     private fun isLowBatteryOrPowerSaver(context: Context): Boolean {
@@ -321,7 +389,7 @@ object SpotifyMoodEngine {
     }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
-        rollInFlight.set(true)
+        activeRolls.incrementAndGet()
         lastRollStartedAtMs = System.currentTimeMillis()
         try {
             val pref = SpotifyPrefsStore.getPlayerPref(context)
@@ -343,7 +411,7 @@ object SpotifyMoodEngine {
             }
             return@withContext triggerSpotifyMood(context, preset)
         } finally {
-            rollInFlight.set(false)
+            activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
         }
     }
 
@@ -374,8 +442,12 @@ object SpotifyMoodEngine {
                 val trackId = fetchCurrentlyPlayingTrackId(token)
                     ?: searchTracks(token, "$title $artist".trim(), 0).firstOrNull()?.id
                 if (!trackId.isNullOrBlank()) {
-                    val payload = JSONObject().put("ids", JSONArray().put(trackId)).toString()
-                    val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/tracks", payload)
+                    val uriEnc = try { URLEncoder.encode("spotify:track:$trackId", "UTF-8") } catch (_: Exception) { "spotify:track:$trackId" }
+                    var (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/library?uris=$uriEnc", "")
+                    if (code !in 200..299 && code != 403) {
+                        val payload = JSONObject().put("ids", JSONArray().put(trackId)).toString()
+                        code = apiSend(token, "PUT", "https://api.spotify.com/v1/me/tracks", payload).first
+                    }
                     if (code in 200..299) {
                         SpotifyPrefsStore.invalidateLikedTracksCache(context)
                         return@withContext MoodLaunchResult(true, "♥ Saved \"$shortTitle\" to Spotify Liked Songs")
@@ -508,14 +580,52 @@ object SpotifyMoodEngine {
             return@withContext MoodLaunchResult(false, "Connect Spotify inside BeatWall first")
         }
 
+        // BeatWall v31.1 — Instant dead-zone / captive-portal offline fallback (< 5 ms)
+        if (!hasValidatedInternet(context)) {
+            val cachedCustom = SpotifyPrefsStore.getCachedMoodQueue(context, "custom_last")
+            val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
+            val fallbackUri = cachedCustom.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+            if (!fallbackUri.isNullOrBlank()) {
+                if (cachedCustom.isNotEmpty()) {
+                    publishActiveQueue(context, "Offline · Last Search", cachedCustom.map { QueueTrackItem(it.first, it.second, it.third) })
+                }
+                val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
+                    sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                if (woke) {
+                    return@withContext MoodLaunchResult(true, "Offline Cache · Resumed last search", "Offline", cachedCustom.size)
+                }
+            }
+            return@withContext MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+        }
+
+        val myGen = launchGeneration.incrementAndGet()
+        activeRolls.incrementAndGet()
+        lastRollStartedAtMs = System.currentTimeMillis()
+        try {
         coroutineScope {
             val bpDef = async(Dispatchers.IO) { AiDjBrain.planSearch(context, cleanQ, modeFilter, nowTitle, nowArtist) }
             val tokDef = async(Dispatchers.IO) { SpotifyAuthManager.getValidAccessToken(context) }
             blueprint = bpDef.await()
             token = tokDef.await()
         }
-        val validToken = token
-            ?: return@withContext MoodLaunchResult(false, "Spotify session expired — reconnect in BeatWall")
+        val validToken = token ?: run {
+            if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
+                val cachedCustom = SpotifyPrefsStore.getCachedMoodQueue(context, "custom_last")
+                val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
+                val fallbackUri = cachedCustom.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                    ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+                if (!fallbackUri.isNullOrBlank()) {
+                    val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
+                        sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                    if (woke) {
+                        return@withContext MoodLaunchResult(true, "Offline Cache · Weak mobile signal", "Offline", cachedCustom.size)
+                    }
+                }
+                return@withContext MoodLaunchResult(false, "Weak mobile signal — tap again to search")
+            }
+            return@withContext MoodLaunchResult(false, "Spotify session expired — reconnect in BeatWall")
+        }
 
         val plan = MoodDialMatrix.buildCustomSearchPlan(blueprint.cleanQuery)
         val localVaultIds = SpotifyPrefsStore.getServedTrackIds(context)
@@ -525,6 +635,7 @@ object SpotifyMoodEngine {
         val localVaultMatches = LocalSearchBrain.findLocalVaultMatches(context, blueprint, maxHits = 5)
 
         var recentIds: Set<String> = emptySet()
+        var bestMatchTrack: SpotifyTrackCandidate? = null
         var directBestTracks: List<SpotifyTrackCandidate> = emptyList()
         var operatorTracks: List<SpotifyTrackCandidate> = emptyList()
         var expandedTracks: List<SpotifyTrackCandidate> = emptyList()
@@ -538,39 +649,31 @@ object SpotifyMoodEngine {
 
         val opBag = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
         val expandedBag = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
-        withTimeoutOrNull(2_400L) {
+        val sem = Semaphore(6)
+        val searchTimeoutMs = if (isNetworkChoked()) 4_500L else 3_800L
+        withTimeoutOrNull(searchTimeoutMs) {
             coroutineScope {
-                launch(Dispatchers.IO) { recentIds = fetchRecentlyPlayedIds(validToken) }
-                launch(Dispatchers.IO) { directBestTracks = searchTracksBestMatch(validToken, blueprint.cleanQuery, 0) }
+                launch(Dispatchers.IO) { sem.withPermit { recentIds = fetchRecentlyPlayedIds(validToken) } }
+                // BeatWall v31.1 — 4-in-1 Dec 2026 Combined best_match Search (1 call instead of 4!)
+                val combinedDef = async(Dispatchers.IO) {
+                    sem.withPermit { searchCombinedBestMatch(validToken, blueprint.cleanQuery, plan.coreTokens) }
+                }
                 for (opQ in blueprint.spotifyOperatorQueries.distinct().take(2)) {
-                    launch(Dispatchers.IO) { opBag.addAll(searchTracks(validToken, opQ, 0)) }
+                    launch(Dispatchers.IO) { sem.withPermit { opBag.addAll(searchTracks(validToken, opQ, 0)) } }
                 }
                 for ((idx, q) in allBroadQueries.withIndex()) {
                     launch(Dispatchers.IO) {
-                        val r = searchTracksBestMatch(validToken, q, if (idx == 0) 0 else Random.nextInt(3))
-                        expandedBag.addAll(if (r.size < 3) r + searchTracks(validToken, q, 0) else r)
+                        sem.withPermit {
+                            val r = searchTracksBestMatch(validToken, q, if (idx == 0) 0 else Random.nextInt(3))
+                            expandedBag.addAll(if (r.size < 3) r + searchTracks(validToken, q, 0) else r)
+                        }
                     }
-                }
-                launch(Dispatchers.IO) {
-                    val albQ = if (modeFilter == SearchModeFilter.ALBUM || blueprint.intent == "ALBUM") blueprint.cleanQuery else plan.albumQuery
-                    albumTracks = searchAlbumsAndFetchTracks(validToken, albQ, limit = if (blueprint.intent == "ALBUM") 5 else 3)
-                }
-                launch(Dispatchers.IO) {
-                    val matched = findMatchingArtistForQuery(validToken, blueprint.cleanQuery)
-                    if (matched != null) {
-                        matchedArtistId = matched.first
-                        artistDiscogTracks = fetchArtistDiscographyTracksByName(validToken, matched.second)
-                    }
-                }
-                launch(Dispatchers.IO) {
-                    val plQueries = (blueprint.spotifyBroadQueries.take(2) + plan.playlistQueries).distinct().take(3)
-                    playlistMining = mineRelevantPlaylistsForQuery(validToken, plQueries, plan.coreTokens, maxPlaylists = 3)
                 }
                 if (blueprint.seedFromNowPlaying && !nowTitle.isNullOrBlank()) {
                     launch(Dispatchers.IO) {
-                        val nowHits = searchTracksBestMatch(validToken, "$nowTitle ${nowArtist.orEmpty()}".trim(), 0)
+                        val nowHits = sem.withPermit { searchTracksBestMatch(validToken, "$nowTitle ${nowArtist.orEmpty()}".trim(), 0) }
                         val seedId = nowHits.firstOrNull()?.id
-                        if (!seedId.isNullOrBlank()) {
+                        if (!seedId.isNullOrBlank() && !isNetworkChoked()) {
                             reccoSeedTracks = ReccoBeatsClient.fetchRecommendationCandidates(
                                 seeds = listOf(seedId),
                                 targetEnergy = blueprint.targetEnergy,
@@ -580,21 +683,77 @@ object SpotifyMoodEngine {
                         }
                     }
                 }
+
+                val combined = combinedDef.await()
+                bestMatchTrack = combined.bestMatchTrack
+                directBestTracks = combined.tracks
+                val albLimit = if (blueprint.intent == "ALBUM") 5 else 3
+                launch(Dispatchers.IO) {
+                    sem.withPermit {
+                        val ids = combined.albumIds.take(albLimit)
+                        albumTracks = if (ids.isNotEmpty()) {
+                            fetchAlbumsByIds(validToken, ids, maxTracksPerAlbum = 8)
+                        } else {
+                            val albQ = if (modeFilter == SearchModeFilter.ALBUM || blueprint.intent == "ALBUM") blueprint.cleanQuery else plan.albumQuery
+                            searchAlbumsAndFetchTracks(validToken, albQ, limit = albLimit)
+                        }
+                    }
+                }
+                launch(Dispatchers.IO) {
+                    val matched = combined.matchedArtist
+                    if (matched != null) {
+                        matchedArtistId = matched.first
+                        artistDiscogTracks = sem.withPermit { fetchArtistDiscographyTracksByName(validToken, matched.second) }
+                    }
+                }
+                launch(Dispatchers.IO) {
+                    if (combined.playlists.isNotEmpty()) {
+                        val pickedPls = combined.playlists.distinctBy { it.first }.take(3)
+                        val slices = coroutineScope {
+                            pickedPls.map { (plId, total) ->
+                                async(Dispatchers.IO) {
+                                    sem.withPermit {
+                                        val maxOff = (total - 40).coerceIn(0, 60)
+                                        val offset = if (maxOff > 0) Random.nextInt(minOf(maxOff, 20) + 1) else 0
+                                        fetchPlaylistTracksSlice(validToken, plId, offset)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        val tCo = HashMap<String, Int>()
+                        val aCo = HashMap<String, Int>()
+                        val merged = ArrayList<SpotifyTrackCandidate>()
+                        for (slice in slices) {
+                            val sT = HashSet<String>()
+                            val sA = HashSet<String>()
+                            for (t in slice) {
+                                merged.add(t)
+                                if (sT.add(t.id)) tCo[t.id] = (tCo[t.id] ?: 0) + 1
+                                if (sA.add(t.primaryArtistId)) aCo[t.primaryArtistId] = (aCo[t.primaryArtistId] ?: 0) + 1
+                            }
+                        }
+                        playlistMining = PlaylistMiningResult(merged.distinctBy { it.id }, tCo, aCo)
+                    } else {
+                        val plQueries = (blueprint.spotifyBroadQueries.take(2) + plan.playlistQueries).distinct().take(2)
+                        playlistMining = mineRelevantPlaylistsForQuery(validToken, plQueries, plan.coreTokens, maxPlaylists = 3, sem = sem)
+                    }
+                }
             }
         }
         operatorTracks = synchronized(opBag) { opBag.toList() }
         expandedTracks = synchronized(expandedBag) { expandedBag.toList() }
 
-        val directBestIds = (directBestTracks.map { it.id } + operatorTracks.map { it.id }).toSet()
+        val bestMatchPrefix = listOfNotNull(bestMatchTrack)
+        val directBestIds = (bestMatchPrefix.map { it.id } + directBestTracks.map { it.id } + operatorTracks.map { it.id }).toSet()
         val albumTrackIds = albumTracks.map { it.id }.toSet()
         val artistDiscogIds = artistDiscogTracks.map { it.id }.toSet()
         val localVaultMatchIds = localVaultMatches.map { it.id }.toSet()
         val rawCandidates = (
-            operatorTracks + directBestTracks + reccoSeedTracks + artistDiscogTracks +
+            bestMatchPrefix + operatorTracks + directBestTracks + reccoSeedTracks + artistDiscogTracks +
             playlistMining.tracks + albumTracks + expandedTracks + localVaultMatches
         ).distinctBy { it.id }
 
-        // Run Spotify Artist Genres + Free ReccoBeats Audio-Physics in parallel!
+        // Run Spotify Artist Genres + Free ReccoBeats Audio-Physics in parallel (skip ReccoBeats if network is choked)
         var audioPhysics: Map<String, TrackAudioPhysics> = emptyMap()
         coroutineScope {
             val gDef = async(Dispatchers.IO) {
@@ -602,7 +761,8 @@ object SpotifyMoodEngine {
                 fetchArtistGenresBatch(validToken, candidateArtistIds)
             }
             val pDef = async(Dispatchers.IO) {
-                ReccoBeatsClient.fetchAudioFeaturesBatch(rawCandidates.map { it.id }.take(40), timeoutMs = 850)
+                if (isNetworkChoked()) emptyMap()
+                else ReccoBeatsClient.fetchAudioFeaturesBatch(rawCandidates.map { it.id }.take(40), timeoutMs = 850)
             }
             gDef.await()
             audioPhysics = pDef.await()
@@ -610,7 +770,7 @@ object SpotifyMoodEngine {
 
         val excludeTermsLow = blueprint.excludeTerms.map { it.lowercase(Locale.US) }.filter { it.isNotBlank() }
 
-        // Deterministic pre-computed relevance + audio-physics + co-occurrence ranking
+        // Deterministic pre-computed relevance + audio-physics + co-occurrence + restored album.label ranking
         val scoredCandidates = rawCandidates.map { t ->
             val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
             var coreHits = 0
@@ -626,6 +786,7 @@ object SpotifyMoodEngine {
             val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
 
             var score = Random.nextFloat() * 0.40f
+            if (bestMatchTrack != null && t.id == bestMatchTrack!!.id) score += 5.0f
             if (isTargetArtist) score += 4.2f
             if (t.id in directBestIds) score += 2.3f
             if (t.id in localVaultMatchIds) score += 1.5f
@@ -636,6 +797,7 @@ object SpotifyMoodEngine {
             if (aCo >= 2) score += 0.45f
             if (t.id in albumTrackIds) score += if (blueprint.intent == "ALBUM") 3.0f else 0.55f
             if (t.id in artistDiscogIds) score += 1.2f
+            score += labelBoostFor(t.albumName, 2.5f)
 
             // ReccoBeats physics alignment bonus / penalty
             val phys = audioPhysics[t.id]
@@ -662,12 +824,14 @@ object SpotifyMoodEngine {
             t to score
         }.sortedByDescending { it.second }.map { it.first }
 
-        val targetSize = 24
+        val targetSize = TARGET_TRACKS_NORMAL
         val chosen = ArrayList<SpotifyTrackCandidate>(targetSize)
         val usedIds = HashSet<String>()
         val usedTitleRoots = HashSet<String>()
         val artistCounts = HashMap<String, Int>()
+        val albumCounts = HashMap<String, Int>()
         val defaultMaxPerArtist = if (blueprint.intent == "ALBUM") 8 else 2
+        val maxPerAlbum = if (blueprint.intent == "ALBUM" || modeFilter == SearchModeFilter.ALBUM) 8 else 2
 
         val sacredDeityFilter: Pair<Set<String>, List<Regex>>? = if (plan.isSacredSearch) {
             val qLow = blueprint.cleanQuery.lowercase(Locale.US)
@@ -696,6 +860,8 @@ object SpotifyMoodEngine {
                 val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
                 val artistCap = if (isTargetArtist || blueprint.intent == "ALBUM") 6 else defaultMaxPerArtist
                 if (t.primaryArtistId.isNotBlank() && (artistCounts[t.primaryArtistId] ?: 0) >= artistCap) continue
+                val albKey = t.albumName.trim().lowercase(Locale.US)
+                if (albKey.length >= 4 && (albumCounts[albKey] ?: 0) >= maxPerAlbum) continue
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                 if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
@@ -725,6 +891,9 @@ object SpotifyMoodEngine {
                 if (t.primaryArtistId.isNotBlank()) {
                     artistCounts[t.primaryArtistId] = (artistCounts[t.primaryArtistId] ?: 0) + 1
                 }
+                if (albKey.length >= 4) {
+                    albumCounts[albKey] = (albumCounts[albKey] ?: 0) + 1
+                }
             }
         }
         collect(enforceVault = true, enforceStrictCore = true, enforceExcludes = true)
@@ -735,15 +904,24 @@ object SpotifyMoodEngine {
             return@withContext MoodLaunchResult(false, "No matches found for '$cleanQ'")
         }
 
-        // Pass 2 — Groq Tracklist Curator (drops off-vibe tracks & picks ideal Track #1 opener)
-        val curated = AiDjBrain.curateTracklistWithGroq(context, blueprint, chosen, audioPhysics)
+        // Pass 2 — Groq Tracklist Curator (skipped when network is choked so playback starts fast)
+        val curated = if (isNetworkChoked()) chosen else AiDjBrain.curateTracklistWithGroq(context, blueprint, chosen, audioPhysics)
 
-        // Real DJ Energy-Curve & BPM Sequencing + Zero Back-to-Back Same Artist
+        // Real DJ Energy-Curve & BPM Sequencing + Zero Back-to-Back Same Artist (28-track full queue)
         val isSleep = SleepFadeController.getRemainingMinutes(context) > 0
-        val arced = ReccoBeatsClient.sequenceDjArc(curated, audioPhysics, blueprint.arcMode, isSleep)
-        val finalChosen = separateAdjacentArtists(arced).take(20)
+        val arced = if (audioPhysics.isEmpty()) curated else ReccoBeatsClient.sequenceDjArc(curated, audioPhysics, blueprint.arcMode, isSleep)
+        val spaced = separateAdjacentArtists(arced).take(TARGET_TRACKS_NORMAL).toMutableList()
+        // BeatWall v31.1 — Pin exact best_match Track #1 when user searched for a specific song
+        val pinCandidate = bestMatchTrack
+        if (pinCandidate != null && (blueprint.intent == "TRACK" || modeFilter == SearchModeFilter.SONG || pinCandidate.name.lowercase(Locale.US).contains(blueprint.cleanQuery.lowercase(Locale.US)))) {
+            val idx = spaced.indexOfFirst { it.id == pinCandidate.id }
+            if (idx > 0) {
+                val pinned = spaced.removeAt(idx)
+                spaced.add(0, pinned)
+            }
+        }
         chosen.clear()
-        chosen.addAll(finalChosen)
+        chosen.addAll(spaced)
 
         for (t in chosen) {
             if (t.name.isNotBlank()) {
@@ -752,6 +930,9 @@ object SpotifyMoodEngine {
         }
         if (blueprint.wallpaperMood != null) {
             SpotifyPrefsStore.setActiveMoodId(context, blueprint.wallpaperMood.id)
+        }
+        if (launchGeneration.get() != myGen) {
+            return@withContext MoodLaunchResult(false, "Switched to newer mood")
         }
         val dnaLabel = blueprint.djBadge
         val (playlistId, plErr) = ensureMoodDialPlaylist(context, validToken, dnaLabel)
@@ -763,6 +944,7 @@ object SpotifyMoodEngine {
 
         activeCustomRefillQuery = cleanQ
         val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
+        SpotifyPrefsStore.saveCachedMoodQueue(context, "custom_last", queueItems.map { Triple(it.uri, it.title, it.artist) })
         publishActiveQueue(context, "Up Next · $cleanQ", queueItems, backedByPlaylist = true)
         val contextUri = "spotify:playlist:$playlistId"
         val started = wakeAndPlaySpotifyContext(context, validToken, contextUri, playlistId)
@@ -770,6 +952,9 @@ object SpotifyMoodEngine {
             return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
         return@withContext MoodLaunchResult(true, "$cleanQ · ${chosen.size} matched tracks", dnaLabel, chosen.size)
+        } finally {
+            activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
+        }
     }
 
     suspend fun triggerMoreLikeThis(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
@@ -1177,6 +1362,30 @@ object SpotifyMoodEngine {
                 "Open BeatWall Settings → Spotify MoodDial to connect once"
             )
         }
+        // BeatWall v31.1 — Instant dead-zone / captive-portal offline fallback (< 5 ms)
+        if (!hasValidatedInternet(context)) {
+            val curWin = MoodDialMatrix.detectLiveWindow(context)
+            val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
+                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
+            val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
+            val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
+            if (!fallbackUri.isNullOrBlank()) {
+                if (cached.isNotEmpty()) {
+                    publishActiveQueue(
+                        context,
+                        "Offline · ${preset.shortLabel}",
+                        cached.map { QueueTrackItem(it.first, it.second, it.third) }
+                    )
+                }
+                val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
+                    sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                if (woke) {
+                    return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
+                }
+            }
+            return MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+        }
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
             if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
@@ -1316,29 +1525,33 @@ object SpotifyMoodEngine {
         val curMicroSlot = MoodDialMatrix.detectMicroSlot(context)
         val albumSeedQueries = MoodDialMatrix.albumQueriesForPreset(preset, curMicroSlot).shuffled().take(1)
 
-        // BeatWall v31.0 — 4-Channel Living Discovery (Community Playlists + Movie Soundtracks + Artist Discog + Live Search)
-        withTimeoutOrNull(2_800L) {
+        // BeatWall v31.1 — 4-Channel Living Discovery under Priority Semaphore(6) Sliding Window
+        val sem = Semaphore(6)
+        val moodFetchTimeoutMs = if (isNetworkChoked()) 4_500L else 2_800L
+        withTimeoutOrNull(moodFetchTimeoutMs) {
             coroutineScope {
-                val recentDef = async(Dispatchers.IO) { recentIds = fetchRecentlyPlayedIds(token) }
-                val likedDef = async(Dispatchers.IO) { likedTracks = fetchLikedTracksCached(context, token) }
+                val recentDef = async(Dispatchers.IO) { sem.withPermit { recentIds = fetchRecentlyPlayedIds(token) } }
+                val likedDef = async(Dispatchers.IO) { sem.withPermit { likedTracks = fetchLikedTracksCached(context, token) } }
                 val communityDef = async(Dispatchers.IO) {
-                    miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 3, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS))
+                    miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 3, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS), sem = sem)
                 }
                 val albumDefs = albumSeedQueries.map { albQ ->
-                    async(Dispatchers.IO) { collectedAlbums.addAll(searchAlbumsAndFetchTracks(token, albQ, limit = 2)) }
+                    async(Dispatchers.IO) { sem.withPermit { collectedAlbums.addAll(searchAlbumsAndFetchTracks(token, albQ, limit = 2)) } }
                 }
                 val artistDiscogDefs = artistQueryNames.map { aName ->
-                    async(Dispatchers.IO) { collectedDiscog.addAll(fetchArtistDiscographyTracksByName(token, aName)) }
+                    async(Dispatchers.IO) { sem.withPermit { collectedDiscog.addAll(fetchArtistDiscographyTracksByName(token, aName)) } }
                 }
                 val searchDefs = plan.queries.map { spec ->
                     async(Dispatchers.IO) {
-                        val primary = searchTracks(token, spec.query, spec.offset)
-                        val res = if (primary.size < 3 && spec.offset > 0) {
-                            primary + searchTracks(token, spec.query, 0)
-                        } else {
-                            primary
+                        sem.withPermit {
+                            val primary = searchTracks(token, spec.query, spec.offset)
+                            val res = if (primary.size < 3 && spec.offset > 0) {
+                                primary + searchTracks(token, spec.query, 0)
+                            } else {
+                                primary
+                            }
+                            collectedSearch.addAll(res)
                         }
-                        collectedSearch.addAll(res)
                     }
                 }
                 recentDef.await()
@@ -1424,7 +1637,8 @@ object SpotifyMoodEngine {
                 val aCo = miningRes.artistCoOccurrence[cand.primaryArtistId] ?: 0
                 val coOccBonus = (maxOf(0, tCo - 1) * 0.38f) + (if (aCo >= 2) 0.16f else 0f) + (if (tCo >= 1) 0.12f else 0f)
                 val popBonus = (cand.popularity.coerceIn(0, 100) / 250f)
-                cand to ((Random.nextFloat() * 0.45f) + (loveWeight.toFloat() * 0.18f) + tasteBonus + coOccBonus + popBonus)
+                val lblBonus = labelBoostFor(cand.albumName, 0.25f)
+                cand to ((Random.nextFloat() * 0.45f) + (loveWeight.toFloat() * 0.18f) + tasteBonus + coOccBonus + popBonus + lblBonus)
             }.sortedByDescending { it.second }.map { it.first }
         }
 
@@ -1560,7 +1774,7 @@ object SpotifyMoodEngine {
                     if (!addedInRound) break
                 }
             }
-            if (chosen.size >= 4) {
+            if (chosen.size >= 4 && !isNetworkChoked()) {
                 val moodPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(chosen.map { it.id }, timeoutMs = 700)
                 val arcForPreset = when (preset) {
                     MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
@@ -1806,33 +2020,104 @@ object SpotifyMoodEngine {
         return out
     }
 
-    /** BeatWall v28.5 — Album catalog search (GET /v1/search?type=album -> batch GET /v1/albums?ids=...). */
-    private fun searchAlbumsAndFetchTracks(token: String, query: String, limit: Int = 4): List<SpotifyTrackCandidate> {
-        val out = ArrayList<SpotifyTrackCandidate>()
-        val qEnc = try { URLEncoder.encode(query, "UTF-8") } catch (_: Exception) { return out }
-        val searchBody = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=album&market=IN&limit=${limit.coerceIn(1, 6)}")
-            ?: return out
+    /** BeatWall v31.1 — 4-in-1 Dec 2026 Combined Search (track + album + artist + playlist + best_match=true in 1 HTTP call). */
+    private fun searchCombinedBestMatch(token: String, query: String, coreTokens: Set<String>): CombinedSearchResult {
+        val empty = CombinedSearchResult(null, emptyList(), null, emptyList(), emptyList())
+        val clean = query.trim()
+        if (clean.isBlank()) return empty
+        val qEnc = try { URLEncoder.encode(clean, "UTF-8") } catch (_: Exception) { return empty }
+        val url = "https://api.spotify.com/v1/search?q=$qEnc&type=track,album,artist,playlist&market=IN&limit=10&best_match=true"
+        val body = apiGet(token, url) ?: return empty
+        var bestTrack: SpotifyTrackCandidate? = null
+        val tracks = ArrayList<SpotifyTrackCandidate>()
+        var matchedArtist: Pair<String, String>? = null
         val albumIds = ArrayList<String>()
+        val playlists = ArrayList<Pair<String, Int>>()
         try {
-            val items = JSONObject(searchBody).optJSONObject("albums")?.optJSONArray("items") ?: return out
-            for (i in 0 until items.length()) {
-                val alb = items.optJSONObject(i) ?: continue
-                val id = alb.optString("id", "")
-                if (id.isNotBlank()) albumIds.add(id)
+            val root = JSONObject(body)
+            val bmItems = root.optJSONObject("best_match")?.optJSONArray("items")
+            if (bmItems != null && bmItems.length() > 0) {
+                val firstBm = bmItems.optJSONObject(0)
+                if (firstBm != null && firstBm.optString("type", "").equals("track", ignoreCase = true)) {
+                    bestTrack = parseTrack(firstBm)
+                }
+            }
+            val trackItems = root.optJSONObject("tracks")?.optJSONArray("items")
+            if (trackItems != null) {
+                for (i in 0 until trackItems.length()) {
+                    val t = trackItems.optJSONObject(i) ?: continue
+                    parseTrack(t)?.let { tracks.add(it) }
+                }
+            }
+            if (bestTrack == null) bestTrack = tracks.firstOrNull()
+
+            val cleanLow = clean.lowercase(Locale.US)
+            val artistItems = root.optJSONObject("artists")?.optJSONArray("items")
+            if (artistItems != null && cleanLow.length >= 3) {
+                for (i in 0 until minOf(artistItems.length(), 3)) {
+                    val a = artistItems.optJSONObject(i) ?: continue
+                    val id = a.optString("id", "")
+                    val name = a.optString("name", "")
+                    val nameLow = name.trim().lowercase(Locale.US)
+                    if (id.isBlank() || nameLow.isBlank()) continue
+                    if (nameLow == cleanLow || (cleanLow.length >= 5 && (nameLow.contains(cleanLow) || cleanLow.contains(nameLow)))) {
+                        matchedArtist = Pair(id, name)
+                        artistIdCache.put(nameLow, id)
+                        break
+                    }
+                }
+            }
+
+            val albItems = root.optJSONObject("albums")?.optJSONArray("items")
+            if (albItems != null) {
+                for (i in 0 until minOf(albItems.length(), 6)) {
+                    val id = albItems.optJSONObject(i)?.optString("id", "").orEmpty()
+                    if (id.isNotBlank()) albumIds.add(id)
+                }
+            }
+
+            val plItems = root.optJSONObject("playlists")?.optJSONArray("items")
+            if (plItems != null) {
+                for (i in 0 until plItems.length()) {
+                    val pl = plItems.optJSONObject(i) ?: continue
+                    val id = pl.optString("id", "")
+                    val plName = pl.optString("name", "")
+                    val plDesc = pl.optString("description", "")
+                    val ownerId = pl.optJSONObject("owner")?.optString("id", "").orEmpty()
+                    val total = pl.optJSONObject("items")?.optInt("total", 0)
+                        ?: pl.optJSONObject("tracks")?.optInt("total", 0)
+                        ?: 0
+                    if (id.isBlank() || total < 4) continue
+                    if (ownerId.equals("spotify", ignoreCase = true)) continue
+                    if (plName.contains("beatwall", ignoreCase = true)) continue
+                    val hay = "$plName $plDesc".lowercase(Locale.US)
+                    if (coreTokens.isNotEmpty() && coreTokens.none { hay.contains(it) }) continue
+                    playlists.add(Pair(id, total))
+                }
             }
         } catch (_: Throwable) {
-            return out
         }
-        if (albumIds.isEmpty()) return out
-        val batchBody = apiGet(token, "https://api.spotify.com/v1/albums?ids=${albumIds.joinToString(",")}&market=IN")
+        return CombinedSearchResult(bestTrack, tracks, matchedArtist, albumIds, playlists)
+    }
+
+    /** BeatWall v31.1 — Batch GET /v1/albums?ids=... (restored Dec 2026) with album.label caching. */
+    private fun fetchAlbumsByIds(token: String, albumIds: List<String>, maxTracksPerAlbum: Int = 8): List<SpotifyTrackCandidate> {
+        val out = ArrayList<SpotifyTrackCandidate>()
+        val cleanIds = albumIds.filter { it.isNotBlank() }.distinct().take(10)
+        if (cleanIds.isEmpty()) return out
+        val batchBody = apiGet(token, "https://api.spotify.com/v1/albums?ids=${cleanIds.joinToString(",")}&market=IN")
             ?: return out
         try {
             val albums = JSONObject(batchBody).optJSONArray("albums") ?: return out
             for (i in 0 until albums.length()) {
                 val alb = albums.optJSONObject(i) ?: continue
                 val albName = alb.optString("name", "")
+                val albLabel = alb.optString("label", "").trim().lowercase(Locale.US)
+                if (albName.isNotBlank() && albLabel.isNotBlank()) {
+                    albumLabelCache.put(albName.trim().lowercase(Locale.US), albLabel)
+                }
                 val tracks = alb.optJSONObject("tracks")?.optJSONArray("items") ?: continue
-                for (j in 0 until minOf(tracks.length(), 8)) {
+                for (j in 0 until minOf(tracks.length(), maxTracksPerAlbum)) {
                     val tr = tracks.optJSONObject(j) ?: continue
                     val id = tr.optString("id", "")
                     val uri = tr.optString("uri", "")
@@ -1850,29 +2135,22 @@ object SpotifyMoodEngine {
         return out
     }
 
-    /** BeatWall v28.5 — Smart Artist Mode detector: checks if user's search query closely matches a real Spotify artist. */
-    private fun findMatchingArtistForQuery(token: String, query: String): Pair<String, String>? {
-        val clean = query.trim().lowercase(Locale.US)
-        if (clean.length < 3) return null
-        val qEnc = try { URLEncoder.encode(query.trim(), "UTF-8") } catch (_: Exception) { return null }
-        val body = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=artist&market=IN&limit=2") ?: return null
+    /** BeatWall v28.5 — Album catalog search (GET /v1/search?type=album -> batch GET /v1/albums?ids=...). */
+    private fun searchAlbumsAndFetchTracks(token: String, query: String, limit: Int = 4): List<SpotifyTrackCandidate> {
+        val qEnc = try { URLEncoder.encode(query, "UTF-8") } catch (_: Exception) { return emptyList() }
+        val searchBody = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=album&market=IN&limit=${limit.coerceIn(1, 6)}")
+            ?: return emptyList()
+        val albumIds = ArrayList<String>()
         try {
-            val items = JSONObject(body).optJSONObject("artists")?.optJSONArray("items") ?: return null
+            val items = JSONObject(searchBody).optJSONObject("albums")?.optJSONArray("items") ?: return emptyList()
             for (i in 0 until items.length()) {
-                val a = items.optJSONObject(i) ?: continue
-                val id = a.optString("id", "")
-                val name = a.optString("name", "")
-                val nameLow = name.trim().lowercase(Locale.US)
-                if (id.isBlank() || nameLow.isBlank()) continue
-                val exactOrTight = nameLow == clean ||
-                    (clean.length >= 5 && (nameLow.contains(clean) || clean.contains(nameLow)))
-                if (exactOrTight) {
-                    return Pair(id, name)
-                }
+                val id = items.optJSONObject(i)?.optString("id", "").orEmpty()
+                if (id.isNotBlank()) albumIds.add(id)
             }
         } catch (_: Throwable) {
+            return emptyList()
         }
-        return null
+        return fetchAlbumsByIds(token, albumIds, maxTracksPerAlbum = 8)
     }
 
     /**
@@ -1884,7 +2162,8 @@ object SpotifyMoodEngine {
         token: String,
         playlistQueries: List<String>,
         coreTokens: Set<String>,
-        maxPlaylists: Int = 3
+        maxPlaylists: Int = 3,
+        sem: Semaphore? = null
     ): PlaylistMiningResult {
         val cleanQueries = playlistQueries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
         if (cleanQueries.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
@@ -1895,7 +2174,8 @@ object SpotifyMoodEngine {
                 async(Dispatchers.IO) {
                     val found = ArrayList<ScoredPlaylist>()
                     val qEnc = try { URLEncoder.encode(q, "UTF-8") } catch (_: Exception) { return@async found }
-                    val body = apiGet(token, "https://api.spotify.com/v1/search?q=$qEnc&type=playlist&market=IN&limit=8")
+                    val url = "https://api.spotify.com/v1/search?q=$qEnc&type=playlist&market=IN&limit=8"
+                    val body = (if (sem != null) sem.withPermit { apiGet(token, url) } else apiGet(token, url))
                         ?: return@async found
                     try {
                         val items = JSONObject(body).optJSONObject("playlists")?.optJSONArray("items")
@@ -1939,7 +2219,8 @@ object SpotifyMoodEngine {
                 async(Dispatchers.IO) {
                     val maxOff = (pl.total - 40).coerceIn(0, 60)
                     val offset = if (maxOff > 0) Random.nextInt(minOf(maxOff, 20) + 1) else 0
-                    fetchPlaylistTracksSlice(token, pl.id, offset)
+                    if (sem != null) sem.withPermit { fetchPlaylistTracksSlice(token, pl.id, offset) }
+                    else fetchPlaylistTracksSlice(token, pl.id, offset)
                 }
             }.awaitAll()
         }
@@ -1988,7 +2269,8 @@ object SpotifyMoodEngine {
         playlistQueries: List<String>,
         maxPlaylists: Int = 4,
         presetFilter: MoodPreset? = null,
-        isMorningSacred: Boolean = false
+        isMorningSacred: Boolean = false,
+        sem: Semaphore? = null
     ): PlaylistMiningResult {
         val cleanQueries = playlistQueries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
         if (cleanQueries.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
@@ -1998,10 +2280,9 @@ object SpotifyMoodEngine {
                 async(Dispatchers.IO) {
                     val found = ArrayList<Pair<String, Int>>()
                     val qEnc = try { URLEncoder.encode(q, "UTF-8") } catch (_: Exception) { return@async found }
-                    val body = apiGet(
-                        token,
-                        "https://api.spotify.com/v1/search?q=$qEnc&type=playlist&market=IN&limit=8"
-                    ) ?: return@async found
+                    val url = "https://api.spotify.com/v1/search?q=$qEnc&type=playlist&market=IN&limit=8"
+                    val body = (if (sem != null) sem.withPermit { apiGet(token, url) } else apiGet(token, url))
+                        ?: return@async found
                     try {
                         val items = JSONObject(body).optJSONObject("playlists")?.optJSONArray("items")
                             ?: return@async found
@@ -2037,7 +2318,8 @@ object SpotifyMoodEngine {
                 async(Dispatchers.IO) {
                     val maxOff = (total - 50).coerceIn(0, 200)
                     val offset = if (maxOff > 0) Random.nextInt(0, maxOff + 1) else 0
-                    fetchPlaylistTracksSlice(token, plId, offset)
+                    if (sem != null) sem.withPermit { fetchPlaylistTracksSlice(token, plId, offset) }
+                    else fetchPlaylistTracksSlice(token, plId, offset)
                 }
             }.awaitAll()
         }
@@ -2064,25 +2346,63 @@ object SpotifyMoodEngine {
         return PlaylistMiningResult(uniqueTracks.values.toList(), trackCounts, artistCounts)
     }
 
-    /** Dec 2026 Personal Tier: calls live GET /playlists/{id}/items FIRST, falling back to deprecated /tracks only if needed. */
+    /** BeatWall v31.1 — 30-min cached Dec 2026 GET /playlists/{id}/items with safe fields= trimming & session fallback. */
     private fun fetchPlaylistTracksSlice(token: String, playlistId: String, offset: Int): List<SpotifyTrackCandidate> {
-        val out = ArrayList<SpotifyTrackCandidate>()
-        val body = apiGet(
-            token,
-            "https://api.spotify.com/v1/playlists/$playlistId/items?market=IN&limit=50&offset=$offset"
-        ) ?: apiGet(
-            token,
-            "https://api.spotify.com/v1/playlists/$playlistId/tracks?market=IN&limit=50&offset=$offset"
-        ) ?: return out
-        try {
-            val items = JSONObject(body).optJSONArray("items") ?: return out
-            for (i in 0 until items.length()) {
-                val entry = items.optJSONObject(i) ?: continue
-                val track = entry.optJSONObject("item") ?: entry.optJSONObject("track") ?: continue
-                if (track.optBoolean("is_local", false)) continue
-                parseTrack(track)?.let { out.add(it) }
+        val cacheKey = "$playlistId:$offset"
+        val now = System.currentTimeMillis()
+        playlistSliceCache.get(cacheKey)?.let { cached ->
+            if (now - cached.cachedAtMs < MEDIA_SLICE_TTL_MS && cached.tracks.isNotEmpty()) {
+                return cached.tracks
             }
-        } catch (_: Throwable) {
+        }
+        fun parseSlice(rawBody: String?): List<SpotifyTrackCandidate> {
+            val list = ArrayList<SpotifyTrackCandidate>()
+            if (rawBody.isNullOrBlank()) return list
+            try {
+                val items = JSONObject(rawBody).optJSONArray("items") ?: return list
+                for (i in 0 until items.length()) {
+                    val entry = items.optJSONObject(i) ?: continue
+                    val track = entry.optJSONObject("item") ?: entry.optJSONObject("track") ?: continue
+                    if (track.optBoolean("is_local", false)) continue
+                    parseTrack(track)?.let { list.add(it) }
+                }
+            } catch (_: Throwable) {
+            }
+            return list
+        }
+        val fieldsParam = "items(item(id,uri,name,duration_ms,popularity,is_local,album(name),artists(id,name)),track(id,uri,name,duration_ms,popularity,is_local,album(name),artists(id,name)))"
+        val fieldsEnc = try { URLEncoder.encode(fieldsParam, "UTF-8") } catch (_: Exception) { "" }
+        var out: List<SpotifyTrackCandidate> = emptyList()
+        if (playlistFieldsSupported && fieldsEnc.isNotBlank()) {
+            val trimmedBody = apiGet(
+                token,
+                "https://api.spotify.com/v1/playlists/$playlistId/items?market=IN&limit=50&offset=$offset&fields=$fieldsEnc"
+            )
+            out = parseSlice(trimmedBody)
+            // Only retry unfiltered if HTTP 200 returned JSON with "items" yet parsed empty (never on 404/429/timeout null)
+            if (out.isEmpty() && !trimmedBody.isNullOrBlank() && trimmedBody.contains("\"items\"")) {
+                val fullBody = apiGet(
+                    token,
+                    "https://api.spotify.com/v1/playlists/$playlistId/items?market=IN&limit=50&offset=$offset"
+                )
+                val fullOut = parseSlice(fullBody)
+                if (fullOut.isNotEmpty()) {
+                    playlistFieldsSupported = false
+                    out = fullOut
+                }
+            }
+        } else {
+            val fullBody = apiGet(
+                token,
+                "https://api.spotify.com/v1/playlists/$playlistId/items?market=IN&limit=50&offset=$offset"
+            ) ?: apiGet(
+                token,
+                "https://api.spotify.com/v1/playlists/$playlistId/tracks?market=IN&limit=50&offset=$offset"
+            )
+            out = parseSlice(fullBody)
+        }
+        if (out.isNotEmpty()) {
+            playlistSliceCache.put(cacheKey, TimedTracks(out, now))
         }
         return out
     }
@@ -2096,6 +2416,12 @@ object SpotifyMoodEngine {
         val cleanName = artistName.trim()
         if (cleanName.isBlank()) return emptyList()
         val cacheKey = cleanName.lowercase(Locale.US)
+        val nowMs = System.currentTimeMillis()
+        discogCache.get(cacheKey)?.let { cached ->
+            if (nowMs - cached.cachedAtMs < MEDIA_SLICE_TTL_MS && cached.tracks.isNotEmpty()) {
+                return cached.tracks
+            }
+        }
         var artistId = artistIdCache.get(cacheKey)
         if (artistId.isNullOrBlank()) {
             val qEnc = try { URLEncoder.encode(cleanName, "UTF-8") } catch (_: Exception) { return emptyList() }
@@ -2150,6 +2476,10 @@ object SpotifyMoodEngine {
             for (i in 0 until albums.length()) {
                 val alb = albums.optJSONObject(i) ?: continue
                 val albName = alb.optString("name", "")
+                val albLabel = alb.optString("label", "").trim().lowercase(Locale.US)
+                if (albName.isNotBlank() && albLabel.isNotBlank()) {
+                    albumLabelCache.put(albName.trim().lowercase(Locale.US), albLabel)
+                }
                 val albPop = alb.optInt("popularity", 50).coerceIn(30, 85)
                 val tracks = alb.optJSONObject("tracks")?.optJSONArray("items") ?: continue
                 for (j in 0 until tracks.length()) {
@@ -2167,11 +2497,15 @@ object SpotifyMoodEngine {
             }
         } catch (_: Throwable) {
         }
+        if (out.isNotEmpty()) {
+            discogCache.put(cacheKey, TimedTracks(out, nowMs))
+        }
         return out
     }
 
     /** BeatWall v28.1 — Batch-fetches real Spotify artist genres[] (up to 50/call, restored Dec 2026) into artistGenresCache. */
     private suspend fun fetchArtistGenresBatch(token: String, artistIds: List<String>) {
+        if (personalTierGenresStripped) return
         val missing = artistIds
             .filter { it.length in 18..26 && it.all { ch -> ch.isLetterOrDigit() } && artistGenresCache.get(it) == null }
             .distinct()
@@ -2184,6 +2518,7 @@ object SpotifyMoodEngine {
                         ?: return@async
                     try {
                         val artists = JSONObject(body).optJSONArray("artists") ?: return@async
+                        var totalGenresReturned = 0
                         for (i in 0 until artists.length()) {
                             val a = artists.optJSONObject(i) ?: continue
                             val id = a.optString("id", "")
@@ -2196,7 +2531,13 @@ object SpotifyMoodEngine {
                                     if (g.isNotBlank()) gSet.add(g)
                                 }
                             }
+                            totalGenresReturned += gSet.size
                             artistGenresCache.put(id, gSet)
+                        }
+                        if (totalGenresReturned > 0) {
+                            consecutiveEmptyGenreBatches.set(0)
+                        } else if (artists.length() >= 15 || (artists.length() >= 8 && consecutiveEmptyGenreBatches.incrementAndGet() >= 2)) {
+                            personalTierGenresStripped = true
                         }
                     } catch (_: Throwable) {
                     }
@@ -2794,6 +3135,7 @@ object SpotifyMoodEngine {
         val appCtx = context.applicationContext
         if (!SpotifyPrefsStore.isConnected(appCtx)) return
         if (isLowBatteryOrPowerSaver(appCtx)) return
+        if (isQuotaExceededCooldown() || isNetworkChoked() || !hasValidatedInternet(appCtx)) return
         val topIds = (listOf(MoodPreset.AUTO_PILOT.id) + SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 3)).distinct().take(3)
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastPreWarmAttemptAtMs < 30_000L) return
@@ -2956,7 +3298,7 @@ object SpotifyMoodEngine {
             )
             itemsCode = c
             if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2) {
+            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2 && !isQuotaExceededCooldown()) {
                 try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
             } else {
                 break
@@ -2991,7 +3333,7 @@ object SpotifyMoodEngine {
             )
             itemsCode = c
             if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2) {
+            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2 && !isQuotaExceededCooldown()) {
                 try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
             } else {
                 break
@@ -3298,23 +3640,36 @@ object SpotifyMoodEngine {
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 6000
-                readTimeout = 6000
+                connectTimeout = 3800
+                readTimeout = 3800
                 setRequestProperty("Authorization", "Bearer $token")
             }
             var retryAfterMs = 0L
+            val t0 = System.currentTimeMillis()
             try {
                 val code = conn.responseCode
+                val elapsed = System.currentTimeMillis() - t0
                 if (code == 200) {
+                    recordNetworkOutcome(elapsed, failed = false)
                     return conn.inputStream.bufferedReader().use { it.readText() }
                 }
-                if (code == 429 && attempt == 0) {
+                if (code == 429) {
+                    val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
-                    retryAfterMs = (hdr * 1000L).coerceIn(500L, 2500L)
+                    if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
+                        quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                        return null
+                    }
+                    if (attempt == 0) {
+                        retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
+                    } else {
+                        return null
+                    }
                 } else {
                     return null
                 }
             } catch (_: Throwable) {
+                recordNetworkOutcome(System.currentTimeMillis() - t0, failed = true)
                 return null
             } finally {
                 conn.disconnect()
@@ -3334,21 +3689,44 @@ object SpotifyMoodEngine {
                 connectTimeout = 7000
                 readTimeout = 7000
                 setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Content-Type", "application/json")
+                if (jsonBody.isNotEmpty()) {
+                    setRequestProperty("Content-Type", "application/json")
+                } else {
+                    setFixedLengthStreamingMode(0)
+                }
             }
             var retryAfterMs = 0L
+            val t0 = System.currentTimeMillis()
             try {
-                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                if (jsonBody.isNotEmpty()) {
+                    conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                } else {
+                    conn.outputStream.close()
+                }
                 val code = conn.responseCode
-                if (code == 429 && attempt == 0) {
+                val elapsed = System.currentTimeMillis() - t0
+                if (code in 200..299) {
+                    recordNetworkOutcome(elapsed, failed = false)
+                }
+                if (code == 429) {
+                    val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
-                    retryAfterMs = (hdr * 1000L).coerceIn(500L, 2500L)
+                    if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
+                        quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
+                        return Pair(429, errBody)
+                    }
+                    if (attempt == 0) {
+                        retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
+                    } else {
+                        return Pair(429, errBody)
+                    }
                 } else {
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                     val body = stream?.bufferedReader()?.use { it.readText() }
                     return Pair(code, body)
                 }
             } catch (_: Throwable) {
+                recordNetworkOutcome(System.currentTimeMillis() - t0, failed = true)
                 return Pair(-1, null)
             } finally {
                 conn.disconnect()

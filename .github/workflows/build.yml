@@ -1,4 +1,4 @@
-name: Build BeatWall v31.0.3 APK
+name: Build BeatWall v31.1.1 APK
 
 on:
   push:
@@ -26,25 +26,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v31.0.3)
+      - name: Build Signed Release APK (v31.1.1)
         run: |
           if [ -f BeatWall/settings.gradle.kts ]; then
             cd BeatWall
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v31.0.3.apk
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v31.1.1.apk
 
-      - name: Upload BeatWall v31.0.3 Release APK Artifact
+      - name: Upload BeatWall v31.1.1 Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v31.0.3-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v31.0.3.apk"
+          name: BeatWall-v31.1.1-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v31.1.1.apk"
 
-      - name: Publish GitHub Release v31.0.3
+      - name: Publish GitHub Release v31.1.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v31.0.3
-          name: BeatWall v31.0.3
-          body: "BeatWall v31.0.3 Lyrics Perfection & The Ultimate Edition — 24 Lyric Designs, 10 Fonts & 14 Audio-Art Worlds — Parallel LRCLIB + multi-artist retry & en-dash title cleaner (zero missing mega-hits, zero poisoned cache), 8 genuinely distinct upright lyric designs (Editorial Margin, Cinema Monolith, Ghost Echo Watermark, Swiss Timecode, Duet Left/Right Split, Zero-Wobble Kinetic Spotlight, Book Poetry Serif, Sacred Manuscript) with anti-repeat rotation & Settings style picker, vsync-locked zero-stutter scrolling, smooth mid-song lyric fade-in, dimmed margin-biased golden notes, and schwa-clean offline Devanagari/Odia Romanizer."
-          files: "**/app/build/outputs/apk/release/BeatWall-v31.0.3.apk"
+          tag_name: v31.1.1
+          name: BeatWall v31.1.1
+          body: "BeatWall v31.1.1 — Dec 2026 Spotify Personal Tier & Smart Network Resilience: 4-in-1 combined best_match search, PUT /v1/me/library 1-Tap Love migration, Priority Semaphore(6) sliding window, real-RTT slow-network guard + QUOTA_EXCEEDED shield + 4s Retry-After cap, instant offline dead-zone fallback, 30-min discog/playlist slice cache, safe fields= playlist trimming, auto-detected stripped genres, restored album.label soft tie-breaker boost, Indian/Odia spelling normalizer, Android Auto voice filler stripper, 28-track search queues with exact Track #1 pinning, 5-min early OAuth refresh, and Wi-Fi-gated predictive prefetch."
+          files: "**/app/build/outputs/apk/release/BeatWall-v31.1.1.apk"
           fail_on_unmatched_files: false

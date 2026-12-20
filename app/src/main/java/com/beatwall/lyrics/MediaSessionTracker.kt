@@ -9,6 +9,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -755,8 +757,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     playbackSpeed = syncedSpeed
                 )
                 notifyListeners(currentState)
-                // BeatWall v28.7 — Predictively pre-fetch lyrics for next 2 upcoming queue tracks
-                scope.launch {
+                // BeatWall v31.1 — Predictively pre-fetch next 2 tracks only on unmetered/Wi-Fi so slow mobile data stays free for Spotify
+                if (isOnUnmeteredWifi()) scope.launch {
                     try {
                         val (_, qItems) = com.beatwall.lyrics.spotify.SpotifyMoodEngine.getActiveQueueSnapshot(appContext)
                         val curIdx = qItems.indexOfFirst {
@@ -1113,6 +1115,17 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             return instance ?: synchronized(this) {
                 instance ?: MediaSessionTracker(context.applicationContext).also { instance = it }
             }
+        }
+    }
+
+    private fun isOnUnmeteredWifi(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Throwable) {
+            true
         }
     }
 }

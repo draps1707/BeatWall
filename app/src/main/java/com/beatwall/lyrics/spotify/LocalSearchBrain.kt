@@ -76,6 +76,32 @@ object LocalSearchBrain {
     private val RELATIVE_CALM = setOf("slow it down", "slower", "calmer", "more soothing", "less loud", "chill it down", "softer")
     private val RELATIVE_SIMILAR = setOf("similar to this", "like this", "more like this", "same vibe", "this vibe")
 
+    private val INDIAN_SPELLING_FIXES: List<Pair<Regex, String>> = listOf(
+        Regex("""\bshreya\s+ghosal\b""", RegexOption.IGNORE_CASE) to "shreya ghoshal",
+        Regex("""\ba\.?\s*r\.?\s*rehman\b""", RegexOption.IGNORE_CASE) to "a.r. rahman",
+        Regex("""\bemran\s+hashmi\b""", RegexOption.IGNORE_CASE) to "emraan hashmi",
+        Regex("""\bbabushan\b""", RegexOption.IGNORE_CASE) to "babushaan",
+        Regex("""\bhuman\s+sagar\b""", RegexOption.IGNORE_CASE) to "humane sagar",
+        Regex("""\bsambalpuria\b""", RegexOption.IGNORE_CASE) to "sambalpuri",
+        Regex("""\bhanuman\s+chalisha\b""", RegexOption.IGNORE_CASE) to "hanuman chalisa",
+        Regex("""\barijit\s+sing\b""", RegexOption.IGNORE_CASE) to "arijit singh",
+        Regex("""\bkishor\s+kumar\b""", RegexOption.IGNORE_CASE) to "kishore kumar",
+        Regex("""\bshankar\s+ehsan\s+loy\b""", RegexOption.IGNORE_CASE) to "shankar ehsaan loy",
+        Regex("""\bsonu\s+nigham\b""", RegexOption.IGNORE_CASE) to "sonu nigam",
+        Regex("""\bakshay\s+mohanty\b""", RegexOption.IGNORE_CASE) to "akshaya mohanty",
+        Regex("""\bmohd\.?\s+rafi\b""", RegexOption.IGNORE_CASE) to "mohammed rafi",
+        Regex("""\bbadsah\b""", RegexOption.IGNORE_CASE) to "badshah"
+    )
+
+    /** BeatWall v31.1 — Fixes common Indian/Odia/Hinglish dictation & typing slips before Spotify search. */
+    fun normalizeIndianSearchQuery(raw: String): String {
+        var out = raw.trim()
+        for ((rx, repl) in INDIAN_SPELLING_FIXES) {
+            out = rx.replace(out, repl)
+        }
+        return out.replace(Regex("""\s+"""), " ").trim()
+    }
+
     fun analyze(
         context: Context,
         rawQuery: String,
@@ -83,7 +109,7 @@ object LocalSearchBrain {
         nowTitle: String? = null,
         nowArtist: String? = null
     ): DjSearchBlueprint {
-        val trimmed = rawQuery.trim()
+        val trimmed = normalizeIndianSearchQuery(rawQuery)
         val lowFull = trimmed.lowercase(Locale.US)
 
         // 1. Extract negative constraints ("no remix", "without sad", "not slow", "skip aarti")

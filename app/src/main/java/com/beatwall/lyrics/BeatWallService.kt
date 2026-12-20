@@ -1752,20 +1752,6 @@ class BeatWallService : WallpaperService() {
             return false
         }
 
-        private fun preferredHighFrameRate(): Float {
-            cachedPreferredHighFrameRate?.let { return it }
-            // Avoid hard-coding 120Hz on devices whose display tops out at 60Hz
-            // or 90Hz. Cache the display-mode query; do not enumerate modes per frame.
-            val rate = try {
-                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                wm.defaultDisplay.supportedModes.maxOfOrNull { it.refreshRate }?.coerceAtLeast(60f) ?: 60f
-            } catch (_: Exception) {
-                60f
-            }
-            cachedPreferredHighFrameRate = rate
-            return rate
-        }
-
         private fun scheduleNextFrame() {
             if (!visible || !surfaceReady || !powerManager.isInteractive) return
             // If a low-rate timer is waiting and the workload becomes active,
@@ -3143,14 +3129,6 @@ class BeatWallService : WallpaperService() {
             ribbonPaint.strokeWidth = density * 1.55f
             ribbonPaint.alpha = (masterAlpha * (0.48f + 0.36f * eqAmp)).toInt().coerceIn(0, 255)
             canvas.drawPath(ribbonPath, ribbonPaint)
-        }
-
-        private fun drawClassicalBadge(canvas: Canvas, cx: Float, y: Float, label: String, color: Int, masterAlpha: Int) {
-            if (label.isBlank()) return
-            studioTimerPaint.textSize = width * 0.028f
-            studioTimerPaint.color = ColorUtils.blendARGB(color, Color.WHITE, 0.52f)
-            studioTimerPaint.alpha = (masterAlpha * 0.78f).toInt().coerceIn(0, 255)
-            canvas.drawText(label.uppercase(java.util.Locale.US), cx, y, studioTimerPaint)
         }
 
         private fun stepLiveNotation(dtSec: Float, isPlaying: Boolean) {
