@@ -64,7 +64,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     @Volatile private var androidAutoConnected: Boolean = false
     @Volatile private var userPausedAtMs: Long = 0L
     @Volatile private var lastObservedPlayingAtMs: Long = 0L
+    @Volatile private var lastMirroredWasPlaying: Boolean = false
     @Volatile private var passiveResumeJob: Job? = null
+    @Volatile private var voicePauseCheckJob: Job? = null
     @Volatile private var autoConnectJob: Job? = null
     private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
@@ -108,7 +110,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             setMetadata(
                 MediaMetadataCompat.Builder()
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE, "BeatWall MoodDial")
-                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Tap Auto-Pilot to drive")
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Tap BeatFlow to drive")
                     .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "BeatWall Drive")
                     .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bootArt)
                     .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bootArt)
@@ -131,8 +133,11 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         SpotifyMoodEngine.onActiveQueueChanged = null
         mainHandler.removeCallbacks(clearTransientStatusRunnable)
         mainHandler.removeCallbacks(playbackWatchdogRunnable)
+        DriveDiagnosticsLog.record(applicationContext, "AA_DESTROY", "Service destroyed (wasConnected=$androidAutoConnected)", flushNow = true)
         androidAutoConnected = false
+        lastMirroredWasPlaying = false
         passiveResumeJob?.cancel()
+        voicePauseCheckJob?.cancel()
         autoConnectJob?.cancel()
         tracker.removeListener(this)
         serviceScope.cancel()
@@ -171,6 +176,15 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 }
             }
             val nowElapsed = System.currentTimeMillis()
+            val prevWasPlaying = lastMirroredWasPlaying
+            lastMirroredWasPlaying = state.isPlaying
+            if (state.isPlaying != prevWasPlaying) {
+                DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "PB_FLIP",
+                    "${if (prevWasPlaying) "PLAY" else "PAUSE"}->${if (state.isPlaying) "PLAY" else "PAUSE"} title='${state.title.take(36)}' pos=${state.currentPositionMs()}ms car=${isActuallyInCarMode()} aa=$androidAutoConnected"
+                )
+            }
             if (state.isPlaying) {
                 lastObservedPlayingAtMs = nowElapsed
                 val activeSlotName = MoodDialMatrix.detectMicroSlot(applicationContext).name
@@ -181,16 +195,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 }
                 passiveResumeJob?.cancel()
                 passiveResumeJob = null
+                voicePauseCheckJob?.cancel()
+                voicePauseCheckJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
-            } else if (androidAutoConnected &&
-                isActuallyInCarMode() &&
+            } else if (prevWasPlaying &&
+                (androidAutoConnected || isActuallyInCarMode()) &&
                 SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
                 !isRollingCommand &&
-                lastObservedPlayingAtMs > 0L &&
-                (nowElapsed - lastObservedPlayingAtMs) in 1L..5_000L &&
                 (nowElapsed - maxOf(userPausedAtMs, externalUserPausedAtMs)) > 4_000L
             ) {
-                schedulePassiveCarResumeGuard(pauseStampMs = nowElapsed)
+                schedulePassiveCarResumeGuard(pauseStampMs = nowElapsed, reason = "transient_audio_focus")
             }
             val artistClean = formatCompactArtist(state.artist)
             val displaySubtitle = transientStatusText ?: artistClean
@@ -325,6 +339,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (pkgLower.contains("gearhead") || pkgLower.contains("projection") || pkgLower.contains("car") || pkgLower.contains("auto")) {
             androidAutoConnected = true
             SpotifyPrefsStore.setAudioRouteContext(applicationContext, "CAR")
+            DriveDiagnosticsLog.record(applicationContext, "AA_CONNECT", "onGetRoot pkg=$clientPackageName carUi=${isActuallyInCarMode()}", flushNow = true)
             scheduleAutoPlayOnCarConnect()
         }
         val extras = Bundle().apply {
@@ -361,11 +376,57 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
      * Waits 2.5s for car audio handshake, respects 10-min cooldown & phone calls,
      * resumes paused track first, else rolls Auto-Pilot (Morning Sacred or AI DJ Drive).
      */
+    private fun isVoiceOrMicActive(): Boolean {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            val micActive = am.activeRecordingConfigurations.isNotEmpty()
+            micActive || isPhoneCallActive()
+        } catch (_: Throwable) {
+            isPhoneCallActive()
+        }
+    }
+
+    /**
+     * BeatWall v31.1.4 — Unified Car Connect / onPlay Fresh-BeatFlow Rule:
+     * Only resume an existing paused track if it was playing < 5 minutes ago in the SAME MicroSlot
+     * (protects against a 10-sec Wireless AA hiccup or 2-min petrol stop) AND passes Morning Sacred Lock.
+     * Any pause >= 5 min or different time slot ALWAYS rolls fresh BeatFlow!
+     */
+    private fun shouldResumeRecentTrackInCar(appCtx: Context, live: ActiveTrackState?): Boolean {
+        val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
+        val sameSlotRecent = SpotifyPrefsStore.wasPausedInSameSlotWithinMs(
+            appCtx,
+            curSlot.name,
+            5L * 60L * 1000L
+        )
+        val pausedTitle = live?.title?.trim().orEmpty().ifBlank {
+            SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
+        }
+        val pausedArtist = live?.artist?.trim().orEmpty().ifBlank {
+            SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx).orEmpty()
+        }
+        val sacredSafe = !curSlot.isSacredLocked || (
+            pausedTitle.isNotBlank() &&
+                MoodDialMatrix.isMorningSacredVerified(pausedTitle, pausedArtist, "")
+        )
+        val hasPaused = (live != null && live.title.isNotBlank()) ||
+            !SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).isNullOrBlank() ||
+            hasRealSessionMetadataTitle()
+        val ok = hasPaused && sameSlotRecent && sacredSafe
+        DriveDiagnosticsLog.record(
+            appCtx,
+            "CAR_DECIDE",
+            "slot=${curSlot.name} hasPaused=$hasPaused sameSlot5m=$sameSlotRecent sacredSafe=$sacredSafe -> ${if (ok) "RESUME" else "FRESH_BEATFLOW"}"
+        )
+        return ok
+    }
+
     private fun scheduleAutoPlayOnCarConnect() {
         val appCtx = applicationContext
         if (!SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(appCtx)) return
         val now = System.currentTimeMillis()
-        if (now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 10L * 60L * 1000L) return
+        // BeatWall v31.1.4: 90s anti-double-trigger debounce (down from 10m so new drives always roll fresh BeatFlow)
+        if (now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 90_000L) return
         if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) return
         val curLive = tracker.getCurrentState()
         if (curLive != null && curLive.isPlaying) return
@@ -373,65 +434,80 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         SpotifyPrefsStore.setLastAndroidAutoTriggerMs(appCtx, now)
         autoConnectJob?.cancel()
         autoConnectJob = serviceScope.launch {
-            delay(2_500L)
-            if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) return@launch
+            delay(2_200L)
+            if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) {
+                DriveDiagnosticsLog.record(appCtx, "AA_AUTOPLAY", "Skipped: call/roll already active")
+                return@launch
+            }
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am?.isMusicActive == true) return@launch
+            if (am?.isMusicActive == true) {
+                DriveDiagnosticsLog.record(appCtx, "AA_AUTOPLAY", "Skipped: audio already playing")
+                return@launch
+            }
             val liveAfter = tracker.getCurrentState()
             if (liveAfter != null && liveAfter.isPlaying) return@launch
 
-            // BeatWall v30.5 — Smart Same-Slot Car Resume:
-            // Only resume a paused track if it was playing < 45 min ago in the SAME MicroSlot
-            // AND (during 4:30–10:30 AM Sacred Lock) passes isSacredTrackAllowed().
-            // Otherwise ignore last night's/earlier track and roll fresh time-appropriate Auto-Pilot!
-            val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
-            val sameSlotRecent = SpotifyPrefsStore.wasPausedInSameSlotWithinMs(
-                appCtx,
-                curSlot.name,
-                45L * 60L * 1000L
-            )
-            val pausedTitle = liveAfter?.title?.trim().orEmpty().ifBlank {
-                SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
-            }
-            val pausedArtist = liveAfter?.artist?.trim().orEmpty().ifBlank {
-                SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx).orEmpty()
-            }
-            val sacredSafe = !curSlot.isSacredLocked || (
-                pausedTitle.isNotBlank() &&
-                    MoodDialMatrix.isMorningSacredVerified(pausedTitle, pausedArtist, "")
-            )
-            val hasPaused = (liveAfter != null && liveAfter.title.isNotBlank()) ||
-                hasRealSessionMetadataTitle()
-            if (hasPaused && sameSlotRecent && sacredSafe) {
+            if (shouldResumeRecentTrackInCar(appCtx, liveAfter)) {
                 if (tracker.resumePlayback()) return@launch
                 if (SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)) return@launch
             }
+            DriveDiagnosticsLog.record(appCtx, "AA_AUTOPLAY", "Rolling fresh BeatFlow on car connect", flushNow = true)
             triggerDriveMood(MoodPreset.AUTO_PILOT)
         }
     }
 
     /**
-     * BeatWall v30.4 — Passive Car-Reverse & Google-Assistant Auto-Resume Guard (ZERO requestAudioFocus!).
-     * If music unexpectedly flips PLAYING -> PAUSED in the car without user tapping Pause/Stop,
-     * gently checks at 2.2s / 5.0s / 8.5s and sends a single clean resume once calls/voice clear.
+     * BeatWall v31.1.4 — Smart Gemini / Voice-Assistant & Car-Reverse Auto-Resume Guard (ZERO requestAudioFocus!).
+     * Waits patiently up to 35s while Gemini is listening (active mic) or speaking (am.isMusicActive while Spotify paused),
+     * then sends a single clean resume once voice/calls clear. Respects deliberate manual pauses.
      */
-    private fun schedulePassiveCarResumeGuard(pauseStampMs: Long) {
+    private fun schedulePassiveCarResumeGuard(pauseStampMs: Long, reason: String = "transient") {
         if (passiveResumeJob?.isActive == true) return
         val appCtx = applicationContext
+        DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Armed ($reason)")
         passiveResumeJob = serviceScope.launch {
-            delay(2_600L)
-            if (!androidAutoConnected || !isActuallyInCarMode() || isRollingCommand) return@launch
-            if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
-            if (maxOf(userPausedAtMs, externalUserPausedAtMs) >= pauseStampMs - 4_000L) return@launch
-            if (isPhoneCallActive()) return@launch
-            val live = tracker.getCurrentState()
-            if (live != null && live.isPlaying) return@launch
-            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am?.isMusicActive == true) return@launch
-            val ok = tracker.resumePlayback()
-            if (!ok) {
-                SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
+            var sawVoiceOrTts = false
+            var quietChecks = 0
+            val deadlineMs = System.currentTimeMillis() + 35_000L
+            delay(1_400L)
+            while (System.currentTimeMillis() < deadlineMs) {
+                if ((!androidAutoConnected && !isActuallyInCarMode()) || isRollingCommand) return@launch
+                if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
+                if (maxOf(userPausedAtMs, externalUserPausedAtMs) >= pauseStampMs - 3_500L) {
+                    DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Aborted: manual user pause detected")
+                    return@launch
+                }
+                val live = tracker.getCurrentState()
+                if (live != null && live.isPlaying) {
+                    DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Already playing again")
+                    return@launch
+                }
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val micOrCall = isVoiceOrMicActive()
+                val ttsSpeaking = (am?.isMusicActive == true) && (live?.isPlaying != true)
+                if (micOrCall || ttsSpeaking) {
+                    sawVoiceOrTts = true
+                    quietChecks = 0
+                } else {
+                    quietChecks++
+                    // If Gemini/voice was active, wait 1 quiet cycle (~1.2s) after it finishes;
+                    // for silent reverse-chime pauses, wait 2 checks (~2.6s) before resuming.
+                    val neededQuiet = if (sawVoiceOrTts) 1 else 2
+                    if (quietChecks >= neededQuiet) {
+                        val ok = tracker.resumePlayback()
+                        val webOk = if (!ok) SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx) else false
+                        DriveDiagnosticsLog.record(
+                            appCtx,
+                            "VOICE_GUARD",
+                            "Auto-resumed (sawVoice=$sawVoiceOrTts localOk=$ok webOk=$webOk)",
+                            flushNow = true
+                        )
+                        return@launch
+                    }
+                }
+                delay(1_200L)
             }
+            DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Timed out after 35s (sawVoice=$sawVoiceOrTts)")
         }
     }
 
@@ -464,7 +540,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 items.add(
                     buildPlayableItem(
                         mediaId = "$PREFIX_MOOD${MoodPreset.AUTO_PILOT.id}",
-                        title = "Auto-Pilot",
+                        title = "BeatFlow",
                         subtitle = slot.shortLabel,
                         monogram = "▶",
                         accentColor = 0xFF059669.toInt(),
@@ -572,25 +648,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {
         override fun onPlay() {
+            val prevManualPauseMs = userPausedAtMs
             userPausedAtMs = 0L
             passiveResumeJob?.cancel()
+            voicePauseCheckJob?.cancel()
             val cur = tracker.getCurrentState()
-            val lastKnownTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(applicationContext)
-            val hasVisibleTrack = (cur != null && cur.title.isNotBlank()) ||
-                !lastKnownTitle.isNullOrBlank() ||
-                hasRealSessionMetadataTitle()
-            if (cur != null && cur.title.isNotBlank()) {
-                if (!cur.isPlaying) {
-                    val ok = tracker.resumePlayback()
-                    if (!ok) {
-                        serviceScope.launch {
-                            SpotifyMoodEngine.resumePausedSpotifyPlayback(applicationContext)
-                        }
-                    }
-                }
+            if (cur != null && cur.isPlaying) {
+                DriveDiagnosticsLog.record(applicationContext, "ON_PLAY", "Already playing '${cur.title.take(32)}'")
                 return
             }
-            if (hasVisibleTrack) {
+            val justManuallyPaused = prevManualPauseMs > 0L && (System.currentTimeMillis() - prevManualPauseMs) < 5L * 60L * 1000L
+            val allowResume = justManuallyPaused || shouldResumeRecentTrackInCar(applicationContext, cur)
+            if (allowResume) {
+                DriveDiagnosticsLog.record(applicationContext, "ON_PLAY", "Resuming recent track (manualRecent=$justManuallyPaused)")
                 val ok = tracker.resumePlayback()
                 if (ok) return
                 serviceScope.launch {
@@ -601,13 +671,32 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 }
                 return
             }
+            DriveDiagnosticsLog.record(applicationContext, "ON_PLAY", "Stale/new slot -> rolling fresh BeatFlow", flushNow = true)
             triggerDriveMood(MoodPreset.AUTO_PILOT)
         }
 
         override fun onPause() {
-            userPausedAtMs = System.currentTimeMillis()
+            val pauseTs = System.currentTimeMillis()
+            userPausedAtMs = pauseTs
             passiveResumeJob?.cancel()
+            voicePauseCheckJob?.cancel()
+            val wasPlaying = tracker.getCurrentState()?.isPlaying == true || lastMirroredWasPlaying
+            DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "onPause received (wasPlaying=$wasPlaying micNow=${isVoiceOrMicActive()})")
             tracker.pauseIfPlaying()
+            // BeatWall v31.1.4: If Android Auto dispatched onPause() because the user tapped Gemini/Voice mic,
+            // mic recording starts within ~650ms — detect it so we auto-resume cleanly once Gemini finishes!
+            if (wasPlaying && (androidAutoConnected || isActuallyInCarMode()) &&
+                SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext)
+            ) {
+                voicePauseCheckJob = serviceScope.launch {
+                    delay(650L)
+                    if (isVoiceOrMicActive()) {
+                        DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "Gemini/Voice mic detected -> arming auto-resume")
+                        userPausedAtMs = 0L
+                        schedulePassiveCarResumeGuard(pauseStampMs = pauseTs, reason = "gemini_onPause")
+                    }
+                }
+            }
         }
 
         override fun onStop() {
@@ -1005,7 +1094,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
                     CUSTOM_ACTION_AUTOPILOT,
-                    "Fresh Auto-Pilot",
+                    "Fresh BeatFlow",
                     R.drawable.ic_auto_tab_drive
                 ).build()
             )
@@ -1020,7 +1109,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         return when {
             "mashup" in low || "medley" in low || "chetas" in low -> MoodPreset.MASHUPS
             "long drive" in low || "monsoon" in low || "rain" in low || "highway" in low -> MoodPreset.MONSOON_DRIVE
-            "auto" in low || "drive" in low || "pilot" in low -> MoodPreset.AUTO_PILOT
+            "beatflow" in low || "beat flow" in low || "flow" in low || "auto" in low || "drive" in low || "pilot" in low -> MoodPreset.AUTO_PILOT
             "sambalpuri" in low || "rangabati" in low -> MoodPreset.SAMBALPURI
             "south" in low || "telugu" in low || "tamil" in low -> MoodPreset.SOUTH_FOLK
             "2000" in low || "gold" in low || "nostalgia" in low -> MoodPreset.GOLD_2000S

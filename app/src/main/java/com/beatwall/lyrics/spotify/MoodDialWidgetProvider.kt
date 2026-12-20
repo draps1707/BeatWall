@@ -153,7 +153,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                                 refreshAllWidgets(appCtx)
                             } else {
                                 SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
-                                refreshAllWidgets(appCtx, statusOverride = "Starting Auto-Pilot...")
+                                refreshAllWidgets(appCtx, statusOverride = "Starting BeatFlow...")
                                 val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
                                 mainHandler.post {
                                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
@@ -368,7 +368,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 val upText = "${nextUp.title} · ${nextUp.artist}".let { if (it.length > 34) it.take(33).trimEnd() + "…" else it }
                 views.setTextViewText(R.id.txtWidgetHeroPeekTrack, upText)
             } else {
-                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "AUTO-PILOT · ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()}")
+                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "BEATFLOW · ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()}")
                 views.setTextViewText(R.id.txtWidgetHeroPeekTrack, MoodDialMatrix.getLiveWidgetSubtitle(context))
             }
 

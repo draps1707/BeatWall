@@ -406,10 +406,19 @@ object SpotifyMoodEngine {
                 }
             }
 
-            if (useYouTubeMusic) {
-                return@withContext triggerYouTubeMusicMood(context, preset)
+            val t0 = System.currentTimeMillis()
+            val result = if (useYouTubeMusic) {
+                triggerYouTubeMusicMood(context, preset)
+            } else {
+                triggerSpotifyMood(context, preset)
             }
-            return@withContext triggerSpotifyMood(context, preset)
+            DriveDiagnosticsLog.record(
+                context,
+                "ROLL",
+                "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(40)}' msg='${result.message.take(45)}'",
+                flushNow = true
+            )
+            return@withContext result
         } finally {
             activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
         }
@@ -3150,12 +3159,15 @@ object SpotifyMoodEngine {
 
         appIoScope.launch {
             try {
-                if (delayMs > 0L) delay(delayMs)
+                val isCarEarly = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
+                val effectiveDelay = if (isCarEarly) maxOf(delayMs, 12_000L) else delayMs
+                if (effectiveDelay > 0L) delay(effectiveDelay)
                 if (isLowBatteryOrPowerSaver(appCtx)) return@launch
                 val token = SpotifyAuthManager.getValidAccessToken(appCtx) ?: return@launch
                 val preset = MoodPreset.fromId(staleId)
                 val plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
                 val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
+                DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} (car=$isCarRoute)")
                 val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
                     TARGET_TRACKS_SLEEP
                 } else {
@@ -3172,7 +3184,7 @@ object SpotifyMoodEngine {
                 var albumFound: List<SpotifyTrackCandidate> = emptyList()
                 var searchFound: List<SpotifyTrackCandidate> = emptyList()
                 val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, MoodDialMatrix.detectMicroSlot(appCtx)).shuffled().take(1)
-                val pwSem = Semaphore(4)
+                val pwSem = Semaphore(if (isCarRoute) 2 else 4)
                 coroutineScope {
                     val recDef = async(Dispatchers.IO) { pwSem.withPermit { fetchRecentlyPlayedIds(token) } }
                     val likedDef = async(Dispatchers.IO) {

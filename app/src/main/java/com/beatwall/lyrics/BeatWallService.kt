@@ -307,6 +307,26 @@ class BeatWallService : WallpaperService() {
 
         private var visible = false
         private var pendingScreenWakeSync = false
+        private var cachedCarAudioMode = false
+        private var lastCarModeCheckMs = 0L
+
+        private fun refreshCarAudioModeIfStale(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+            if (nowMs - lastCarModeCheckMs < 4_000L) return cachedCarAudioMode
+            lastCarModeCheckMs = nowMs
+            val uiCar = try {
+                val ui = getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+                ui?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_CAR
+            } catch (_: Throwable) {
+                false
+            }
+            val routeCar = try {
+                com.beatwall.lyrics.spotify.SpotifyPrefsStore.getRecentAudioRouteContext(applicationContext) == "CAR"
+            } catch (_: Throwable) {
+                false
+            }
+            cachedCarAudioMode = uiCar || routeCar
+            return cachedCarAudioMode
+        }
         private var surfaceReady = false
         private var width = 1080
         private var height = 2400
@@ -1919,7 +1939,16 @@ class BeatWallService : WallpaperService() {
                 if (abs(pauseMeltAlpha - targetPauseMelt) < 0.005f) pauseMeltAlpha = targetPauseMelt
 
                 val musicPlayingNow = stNow != null && stNow.isPlaying && !isLowBattery
-                val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow && !deviceSense.isHot && !cachedThermalThrottled
+                val inCarMode = refreshCarAudioModeIfStale(nowMs)
+                // BeatWall v31.1.4: Hard-disable Visualizer(0) in CAR mode so AudioFlinger never glitches AA audio
+                val wantReactor = visible && surfaceReady && cachedInteractive && musicPlayingNow && !deviceSense.isHot && !cachedThermalThrottled && !inCarMode
+                if (wantReactor != lastReactorWanted) {
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                        applicationContext,
+                        "VIS_AUDIO",
+                        "Visualizer(0) -> ${if (wantReactor) "ATTACH" else "RELEASE"} (vis=$visible int=$cachedInteractive play=$musicPlayingNow car=$inCarMode hot=${deviceSense.isHot})"
+                    )
+                }
                 if (wantReactor != lastReactorWanted || wantReactor) {
                     lastReactorWanted = wantReactor
                     beatReactor.setActive(wantReactor)

@@ -13,7 +13,7 @@ import java.util.Calendar
 import java.util.Locale
 
 enum class MoodPreset(val id: String, val label: String, val shortLabel: String) {
-    AUTO_PILOT("auto_pilot", "Auto-Pilot 2.0", "Auto-Pilot"),
+    AUTO_PILOT("auto_pilot", "BeatFlow", "BeatFlow"),
     ENERGETIC("energetic", "Adrenaline Power Mix", "Power Mix"),
     DJ_EDM("dj_edm", "DJ & Bass", "DJ & Bass"),
     UNPLUGGED("unplugged", "Unplugged & Acoustic", "Unplugged"),
@@ -525,7 +525,7 @@ object MoodDialMatrix {
     }
 
     /** BeatWall v30.5 — Micro-slot-aware community playlist queries so Morning Sacred NEVER mines Bollywood party lists. */
-    private fun autoPilotPlaylistQueries(slot: MicroSlot, isCar: Boolean, isRain: Boolean, isWeekend: Boolean): List<String> {
+    private fun autoPilotPlaylistQueries(slot: MicroSlot, isCar: Boolean, isRain: Boolean): List<String> {
         if (slot.isSacredLocked) {
             return when (slot) {
                 MicroSlot.PRE_DAWN -> listOf("prabhati bhajan odia jagannath morning", "morning mantra bansuri raag bhairav", "peaceful hindu bhajan aarti morning")
@@ -542,21 +542,21 @@ object MoodDialMatrix {
             MicroSlot.MIDDAY_HOME_1PM -> listOf("2000s bollywood gold hits nostalgic", "best odia romantic melody songs", "feel good hindi driving melodies")
             MicroSlot.POST_LUNCH_GROOVE -> listOf("modern hindi english chill pop", "bollywood breezy afternoon hits", "odia pop hits humane sagar")
             MicroSlot.AFTERNOON_LIFT -> listOf("bollywood upbeat feel good hits", "south indian telugu tamil energetic hits", "english pop upbeat driving")
-            MicroSlot.EVENING_SAMBALPURI_5PM -> if (isWeekend) {
-                listOf("odia romantic evening drive hits", "sambalpuri folk hits mantu chhuria", "bollywood evening long drive hits")
-            } else {
-                listOf("sambalpuri hit songs mantu chhuria umakanta", "odia sambalpuri dance folk hits", "best odisha folk modern hits")
-            }
-            MicroSlot.SUNSET_SURGE -> if (isWeekend) {
-                listOf("bollywood romantic long drive evening", "indian unplugged sunset cruise", "odia soulful evening melodies")
-            } else {
-                listOf("bollywood energetic highway driving hits", "south indian mass beats telugu tamil", "english workout upbeat hits")
-            }
-            MicroSlot.NIGHT_HOME_8PM -> if (isWeekend) {
-                listOf("bollywood romantic night drive couples", "2000s bollywood love classics drive", "hindi acoustic night road trip")
-            } else {
-                listOf("bollywood night drive highway hits", "2000s bollywood evergreen hits", "modern hindi soulful driving songs")
-            }
+            MicroSlot.EVENING_SAMBALPURI_5PM -> listOf(
+                "sambalpuri hit songs mantu chhuria umakanta",
+                "sambalpuri dance folk hits rangabati",
+                "western odisha sambalpuri superhits"
+            )
+            MicroSlot.SUNSET_SURGE -> listOf(
+                "bollywood energetic highway driving hits",
+                "south indian mass beats telugu tamil",
+                "english workout upbeat hits"
+            )
+            MicroSlot.NIGHT_HOME_8PM -> listOf(
+                "bollywood night drive highway hits",
+                "2000s bollywood evergreen hits",
+                "modern hindi soulful driving songs"
+            )
             MicroSlot.POST_DINNER_UNPLUGGED -> listOf("bollywood unplugged acoustic night", "arijit singh shreya ghoshal soulful", "odia unplugged soft melodies")
             MicroSlot.LATE_EVENING_CALM -> if (isCar) {
                 listOf("late night highway drive bollywood", "smooth english night drive chill", "2000s bollywood night cruise")
@@ -578,8 +578,6 @@ object MoodDialMatrix {
         val loc = LocationStore.load(context)
         val weather = WeatherClient.getCachedOrRefresh(context, loc.lat, loc.lon)
         val isRain = weather.sky == SkyWeather.RAIN || weather.sky == SkyWeather.THUNDERSTORM
-        val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
-        val isWeekend = (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY)
         val audioRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context)
         val isCar = (audioRoute == "CAR")
         val blendSlot = autoPilotBlendCursor++
@@ -677,22 +675,16 @@ object MoodDialMatrix {
                             pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
                         }
                         MicroSlot.EVENING_SAMBALPURI_5PM -> {
-                            // 5:00 PM Drive: Sambalpuri & Odisha groove (Rain -> Monsoon; Weekend -> smoother outing blend)
+                            // 5:00 PM Drive (all 7 days): Authentic Sambalpuri-dominant groove (Rain -> Monsoon Odisha blend)
                             if (isRain) {
-                                autoBlendTag = "5 PM Monsoon · Odisha Drive"
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(6))
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
-                            } else if (isWeekend) {
-                                autoBlendTag = "Weekend 5 PM · Odisha & Gold"
-                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                                autoBlendTag = "5 PM Monsoon · Sambalpuri & Odisha"
+                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(5))
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
                             } else {
-                                autoBlendTag = "5 PM · Sambalpuri & Odisha"
-                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(7))
-                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
+                                autoBlendTag = "5 PM · Sambalpuri Pulse"
+                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(9))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
                             }
                         }
                         MicroSlot.SUNSET_SURGE -> {
@@ -700,11 +692,6 @@ object MoodDialMatrix {
                                 autoBlendTag = "Sunset Monsoon · Long Drive"
                                 pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(7))
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
-                            } else if (isWeekend) {
-                                autoBlendTag = "Weekend Sunset · Smooth Drive"
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
                             } else if (blendSlot % 2 == 0) {
                                 autoBlendTag = "Sunset Surge · Power & South"
                                 pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(5))
@@ -718,18 +705,12 @@ object MoodDialMatrix {
                             }
                         }
                         MicroSlot.NIGHT_HOME_8PM -> {
-                            // 8:00 PM Night-Home Drive: Long Drive, 2000s Gold, Modern Hindi, clean hits
+                            // 8:00 PM Night-Home Drive (all 7 days): Long Drive, 2000s Gold, Modern Hindi, clean hits
                             if (isRain) {
                                 autoBlendTag = "8 PM Rain · Night Long Drive"
                                 pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(6))
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
-                            } else if (isWeekend) {
-                                autoBlendTag = "Weekend 8 PM · Romantic Drive"
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
                             } else {
                                 autoBlendTag = if (isCar) "8 PM Home · Long Drive & 2000s" else "Evening · Soulful Hindi & 2000s"
                                 pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
@@ -906,7 +887,7 @@ object MoodDialMatrix {
         }
         val dna = "$modeTitle · $popLabel · $headlineEra"
         val plQueries = if (preset == MoodPreset.AUTO_PILOT) {
-            autoPilotPlaylistQueries(microSlot, isCar, isRain, isWeekend).shuffled(rng).take(3)
+            autoPilotPlaylistQueries(microSlot, isCar, isRain).shuffled(rng).take(3)
         } else {
             playlistQueriesForPreset(preset).shuffled(rng).take(3)
         }
@@ -1655,7 +1636,7 @@ object MoodDialMatrix {
             )
             MoodPreset.AUTO_PILOT -> when (microSlot) {
                 MicroSlot.MIDDAY_HOME_1PM -> listOf("Jannat", "Awarapan", "Sundargarh Ra Salman Khan", "Raaz", "Sister Sridevi Odia", "Bhool Bhulaiyaa")
-                MicroSlot.EVENING_SAMBALPURI_5PM -> listOf("Sundargarh Ra Salman Khan", "Daman Odia", "Chocolate Odia", "Local Toka Love Chokha")
+                MicroSlot.EVENING_SAMBALPURI_5PM -> listOf("Rangabati Sambalpuri", "Mantu Chhuria Sambalpuri", "Umakanta Barik Sambalpuri", "Sambalpuri Superhits")
                 MicroSlot.NIGHT_HOME_8PM -> listOf("Haunted 3D", "1920 Evil Returns", "Murder 2", "Aashiqui 2", "Rockstar", "Tamasha")
                 else -> listOf("Yeh Jawaani Hai Deewani", "Aashiqui 2", "Sundargarh Ra Salman Khan", "Pushpa 2")
             }

@@ -153,6 +153,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
     private lateinit var btnSleepFadeConfig: Button
     private lateinit var btnManageDjBrain: Button
     private lateinit var btnSensoryExtras: Button
+    private lateinit var btnCopyDriveLog: Button
     private val btPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -299,6 +300,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSleepFadeConfig = findViewById(R.id.btnSleepFadeConfig)
         btnManageDjBrain = findViewById(R.id.btnManageDjBrain)
         btnSensoryExtras = findViewById(R.id.btnSensoryExtras)
+        btnCopyDriveLog = findViewById(R.id.btnCopyDriveLog)
 
 
         txtLocationCity = findViewById(R.id.txtLocationCity)
@@ -798,6 +800,28 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSleepFadeConfig.setOnClickListener { showSleepFadePicker() }
         btnManageDjBrain.setOnClickListener { showDjBrainDialog() }
         btnSensoryExtras.setOnClickListener { showSensoryExtrasDialog() }
+        btnCopyDriveLog.setOnClickListener {
+            btnCopyDriveLog.isEnabled = false
+            moodUiScope.launch {
+                val report = withContext(Dispatchers.IO) {
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.buildShareableReport(applicationContext)
+                }
+                if (isDestroyed || isFinishing) return@launch
+                btnCopyDriveLog.isEnabled = true
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall Drive Log", report))
+                    Toast.makeText(this@MainActivity, "Drive Black-Box copied — paste in Gemini", Toast.LENGTH_LONG).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(this@MainActivity, "Could not copy Drive Log", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        btnCopyDriveLog.setOnLongClickListener {
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
+            Toast.makeText(this@MainActivity, "Drive Black-Box log cleared", Toast.LENGTH_SHORT).show()
+            true
+        }
         btnBtAutoPlayDevices.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
@@ -873,7 +897,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
 
         btnSpotifyAutoPilot.setOnClickListener {
             SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(applicationContext)
-            txtSpotifyStatus.text = "Rolling 9-Axis Circadian Auto-Pilot..."
+            txtSpotifyStatus.text = "Rolling 9-Axis Circadian BeatFlow..."
             moodUiScope.launch {
                 val res = SpotifyMoodEngine.triggerMood(applicationContext, MoodPreset.AUTO_PILOT)
                 txtSpotifyStatus.text = res.message
@@ -1134,7 +1158,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Auto-Pilot on Connect (Buds / Car)")
+            .setTitle("BeatFlow on Connect (Buds / Car)")
             .setMultiChoiceItems(namesArr, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
@@ -1151,9 +1175,9 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 if (checked[0]) labels.add("Android Auto")
                 labels.addAll(picked)
                 val msg = if (labels.isEmpty()) {
-                    "Car & Bluetooth Auto-Pilot turned off"
+                    "Car & Bluetooth BeatFlow turned off"
                 } else {
-                    "Auto-Pilot armed for ${labels.joinToString(", ")}"
+                    "BeatFlow armed for ${labels.joinToString(", ")}"
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }

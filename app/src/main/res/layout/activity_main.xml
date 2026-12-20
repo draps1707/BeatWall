@@ -649,7 +649,7 @@
                     android:layout_marginStart="6dp"
                     android:layout_marginBottom="8dp"
                     android:letterSpacing="0.08"
-                    android:text="MUSIC &amp; AUTO-PILOT"
+                    android:text="MUSIC &amp; BEATFLOW"
                     android:textColor="#71717A"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -712,7 +712,7 @@
                                 android:insetBottom="0dp"
                                 android:minWidth="0dp"
                                 android:paddingHorizontal="14dp"
-                                android:text="✦ Auto-Pilot"
+                                android:text="✦ BeatFlow"
                                 android:textAllCaps="false"
                                 android:textColor="#052E16"
                                 android:textSize="12sp"
@@ -910,7 +910,7 @@
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:maxLines="1"
-                                android:text="Car: Auto-Pilot"
+                                android:text="Car: BeatFlow"
                                 android:textAllCaps="false"
                                 android:textColor="#D4D4D8"
                                 android:textSize="11.5sp"
@@ -926,7 +926,7 @@
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:maxLines="1"
-                                android:text="Buds: Auto-Pilot"
+                                android:text="Buds: BeatFlow"
                                 android:textAllCaps="false"
                                 android:textColor="#D4D4D8"
                                 android:textSize="11.5sp"
@@ -954,6 +954,20 @@
                                 android:layout_weight="1"
                                 android:text="Mute Artist" />
                         </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyDriveLog"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="Copy Drive Black-Box Log"
+                            android:textAllCaps="false"
+                            android:textColor="#93C5FD"
+                            android:textSize="11.5sp"
+                            app:backgroundTint="#172033"
+                            app:cornerRadius="12dp" />
 
                         <!-- Collapsible Spotify Account & Setup Drawer (Auto-Collapsed When Connected) -->
                         <View
