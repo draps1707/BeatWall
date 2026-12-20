@@ -107,6 +107,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+    private fun isScreenInteractive(): Boolean = try { powerManager.isInteractive } catch (_: Throwable) { true }
     private val mediaSessionManager =
         appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
     private val lrcClient = LrcLibClient(appContext)
@@ -269,6 +271,29 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
     }
 
+    fun upgradeArtForWakeIfNeeded() {
+        val tk = currentTrackKey ?: return
+        val cur = currentState?.takeIf { it.trackKey == tk && !it.isNotebookLm } ?: return
+        val existingArt = cur.processedArt ?: return
+        if (!existingArt.isLightOnly) return
+        val cover = existingArt.coverArt
+        if (cover.isRecycled) return
+        artJob?.cancel()
+        artJob = scope.launch {
+            val activeMood = com.beatwall.lyrics.spotify.MoodPreset.fromId(
+                com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
+            )
+            val artistGenres = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedGenres(cur.title)
+            val fullProcessed = withContext(Dispatchers.Default) {
+                artProcessor.process(cover, activeMood, artistGenres, lightOnly = false)
+            }
+            if (tk != currentTrackKey) return@launch
+            val latest = currentState?.takeIf { it.trackKey == tk } ?: return@launch
+            currentState = latest.copy(processedArt = fullProcessed, isArtForCurrentTrack = true)
+            notifyListeners(currentState)
+        }
+    }
+
     fun refetchCurrentTrackLyrics() {
         scope.launch {
             val tk = currentTrackKey ?: return@launch
@@ -337,7 +362,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private val settledResyncRunnable = Runnable { resyncPositionFromController(onlyIfDrifted = false) }
     private val periodicResyncRunnable: Runnable = object : Runnable {
         override fun run() {
-            if (currentState?.isPlaying == true && activeController != null) {
+            // BeatWall v31.0.1 Thermal Fix: Stop 8s polling when screen is OFF (Android Auto tracks progress natively)
+            if (currentState?.isPlaying == true && activeController != null && isScreenInteractive()) {
                 resyncPositionFromController(onlyIfDrifted = true)
                 mainHandler.postDelayed(this, 8_000L)
             }
@@ -349,6 +375,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         mainHandler.removeCallbacks(earlyResyncRunnable)
         mainHandler.removeCallbacks(settledResyncRunnable)
         mainHandler.removeCallbacks(periodicResyncRunnable)
+        if (!isScreenInteractive()) return
         mainHandler.postDelayed(quickResyncRunnable, 600L)
         mainHandler.postDelayed(earlyResyncRunnable, 1800L)
         mainHandler.postDelayed(settledResyncRunnable, 4000L)
@@ -613,7 +640,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             val prevDur = currentState?.durationMs ?: 0L
             if (durationMs > 0L && prevDur != durationMs) {
                 currentState = currentState?.copy(durationMs = durationMs)
-                if (lyricsFetchedDurationMs <= 0L && currentState?.isNotebookLm != true) {
+                if (lyricsFetchedDurationMs <= 0L && currentState?.isNotebookLm != true && isScreenInteractive()) {
                     val tk = trackKey
                     lyricsJob?.cancel()
                     lyricsFetchedDurationMs = durationMs
@@ -645,22 +672,6 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         currentTrackKey = trackKey
         currentArtSignature = artSig
         if (isNewTrack) {
-            // BeatWall v29.0 — Implicit Listening Habit Brain (zero-tap completion boost & early-skip cooldown)
-            if (outgoingState != null && !outgoingState.isNotebookLm && outgoingState.durationMs >= 60_000L && outgoingState.artist.isNotBlank()) {
-                val playedMs = outgoingState.currentPositionMs()
-                val frac = playedMs.toFloat() / outgoingState.durationMs.toFloat()
-                if (frac >= 0.75f) {
-                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitFullListen(appContext, outgoingState.artist)
-                } else if (playedMs in 2_500L..15_000L) {
-                    com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordImplicitShortSkip(appContext, outgoingState.artist)
-                    com.beatwall.lyrics.spotify.SpotifyMoodEngine.onShortSkipCheckPivot(
-                        appContext,
-                        outgoingState.title,
-                        outgoingState.artist,
-                        outgoingState.packageName
-                    )
-                }
-            }
             artLoadedForTrackKey = null
             pendingYouTubeArt = null
             lyricsFetchedDurationMs = -1L
@@ -694,14 +705,14 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     lastUpdateElapsedMs = updateElapsed,
                     playbackSpeed = speed,
                     isNotebookLm = isNotebook,
-                    isFetchingLyrics = !isNotebook,
+                    isFetchingLyrics = !isNotebook && isScreenInteractive(),
                     isArtForCurrentTrack = isNotebook
                 )
                 notifyListeners(currentState)
             }
 
             lyricsJob?.cancel()
-            if (!isNotebook) {
+            if (!isNotebook && isScreenInteractive()) {
             val cachedSpotifyMeta = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(clean.title)
                 ?: com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedTrackMeta(rawTitle)
             val preKnownDur = if (durationMs > 0L) durationMs else (cachedSpotifyMeta?.durationMs ?: 0L)
@@ -794,8 +805,9 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                 com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
             )
             val artistGenres = com.beatwall.lyrics.spotify.SpotifyMoodEngine.lookupCachedGenres(clean.title)
+            val lightOnly = !isScreenInteractive()
             val processed = withContext(Dispatchers.Default) {
-                artProcessor.process(bmp, activeMood, artistGenres)
+                artProcessor.process(bmp, activeMood, artistGenres, lightOnly = lightOnly)
             }
             if (trackKey != currentTrackKey) return@launch
             if (pkg == youtubePkg && (currentState?.trackKey != trackKey)) {
@@ -880,15 +892,15 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             cached.setLastModified(System.currentTimeMillis())
             BitmapFactory.decodeFile(cached.absolutePath)?.let { return it }
         }
+        var conn: HttpURLConnection? = null
         return try {
             val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
             val url = URL("https://itunes.apple.com/search?term=$q&entity=song&limit=1")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 2500
                 readTimeout = 2500
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
             val results = JSONObject(body).optJSONArray("results") ?: return null
             if (results.length() == 0) return null
             val art100 = results.getJSONObject(0).optString("artworkUrl100")
@@ -901,6 +913,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             bmp
         } catch (_: Exception) {
             null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -915,11 +929,16 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
 
         return try {
             val rawBytes = if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
-                val conn = (URL(uriStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 3000
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(uriStr).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3000
+                        readTimeout = 3000
+                    }
+                    conn.inputStream.use { it.readBytes() }
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
                 }
-                conn.inputStream.use { it.readBytes() }
             } else {
                 appContext.contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
             } ?: return null
@@ -969,6 +988,8 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private var lastObservedPlayPosMs = 0L
     private var lastObservedPlayDurMs = 0L
     private var lastObservedTrackStartElapsedMs = 0L
+    private var lastObservedPausedAtMs = 0L
+    private var accumulatedPausedMs = 0L
 
     private fun notifyListeners(state: ActiveTrackState?) {
         val wTitle = if (state != null && state.isPlaying && !state.isNotebookLm) state.title.trim() else ""
@@ -979,35 +1000,66 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         if (wSig != lastWidgetTrackSig) {
             lastWidgetTrackSig = wSig
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.setNowPlayingWidgetInfo(appContext, wTitle, wPlaying, wAccent, wArtist)
-            try {
-                com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(appContext)
-            } catch (_: Throwable) {
+            if (isScreenInteractive()) {
+                try {
+                    com.beatwall.lyrics.spotify.MoodDialWidgetProvider.refreshAllWidgets(appContext)
+                } catch (_: Throwable) {
+                }
             }
         }
-        // BeatWall v26.2: Silent Auto-Learning Taste DNA (75%+ Full-Listen Boost + Accurate <15s Fast-Skip Cooldown)
+        // BeatWall v31.0: 5-Tier Real-Play Listening Brain (Phone + Buds2 Pro + Android Auto)
+        // - Unplayed queued tracks: 0 cooldown (never burned)
+        // - Listened >= 45% (or >= 60s): Silent Like -> soft artist boost + short 3-day breather
+        // - Fast-skipped (< 25s): 7-day track cooldown + quick-skip steering
+        if (state != null && !state.isPlaying && !state.isNotebookLm && state.trackKey == lastObservedPlayKey) {
+            if (lastObservedPausedAtMs == 0L) {
+                lastObservedPausedAtMs = SystemClock.elapsedRealtime()
+            }
+        }
         if (state != null && state.isPlaying && !state.isNotebookLm) {
             val nowElapsed = SystemClock.elapsedRealtime()
+            if (lastObservedPausedAtMs > 0L) {
+                accumulatedPausedMs += (nowElapsed - lastObservedPausedAtMs).coerceAtLeast(0L)
+                lastObservedPausedAtMs = 0L
+            }
             val prevKey = lastObservedPlayKey
             val prevArtist = lastObservedPlayArtist
             if (prevKey.isNotBlank() && prevKey != state.trackKey) {
                 val realElapsedMs = if (lastObservedTrackStartElapsedMs > 0L) {
-                    (nowElapsed - lastObservedTrackStartElapsedMs).coerceAtLeast(0L)
+                    (nowElapsed - lastObservedTrackStartElapsedMs - accumulatedPausedMs).coerceAtLeast(0L)
                 } else {
                     lastObservedPlayPosMs
                 }
                 val effectiveListenMs = maxOf(lastObservedPlayPosMs, realElapsedMs)
+                val prevTitle = prevKey.substringAfterLast("|").trim()
+                val prevPkg = prevKey.substringBefore("|").trim()
                 if (prevArtist.isNotBlank() && lastObservedPlayDurMs >= 45_000L &&
                     prevKey != fullListenRecordedTrackKey
                 ) {
-                    if (effectiveListenMs in 2_500L..15_000L) {
+                    if (effectiveListenMs in 2_500L..25_000L) {
                         com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordQuickSkipArtist(appContext, prevArtist)
-                    } else if (effectiveListenMs >= (lastObservedPlayDurMs * 80L) / 100L) {
+                        com.beatwall.lyrics.spotify.SpotifyMoodEngine.recordActuallyPlayedTrack(
+                            appContext, prevTitle, prevArtist, isSilentLike = false
+                        )
+                        com.beatwall.lyrics.spotify.SpotifyMoodEngine.onShortSkipCheckPivot(
+                            appContext, prevTitle, prevArtist, prevPkg
+                        )
+                    } else if (effectiveListenMs >= (lastObservedPlayDurMs * 45L) / 100L || effectiveListenMs >= 60_000L) {
                         fullListenRecordedTrackKey = prevKey
                         com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, prevArtist)
+                        com.beatwall.lyrics.spotify.SpotifyMoodEngine.recordActuallyPlayedTrack(
+                            appContext, prevTitle, prevArtist, isSilentLike = true
+                        )
+                    } else if (effectiveListenMs > 25_000L) {
+                        com.beatwall.lyrics.spotify.SpotifyMoodEngine.recordActuallyPlayedTrack(
+                            appContext, prevTitle, prevArtist, isSilentLike = false
+                        )
                     }
                 }
                 lastObservedTrackStartElapsedMs = nowElapsed
-                // BeatWall v26.5: Endless Highway Auto-Refill check on Spotify track change
+                accumulatedPausedMs = 0L
+                lastObservedPausedAtMs = 0L
+                // BeatWall v31.0: Rolling Endless Auto-Refill check on Spotify track change
                 com.beatwall.lyrics.spotify.SpotifyMoodEngine.onTrackChangedCheckAutoRefill(
                     appContext,
                     state.title,
@@ -1025,10 +1077,13 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         if (state != null && state.isPlaying && !state.isNotebookLm &&
             state.artist.isNotBlank() && state.durationMs >= 60_000L &&
             state.trackKey != fullListenRecordedTrackKey &&
-            state.progressFraction() >= 0.75f
+            (state.progressFraction() >= 0.45f || state.currentPositionMs() >= 60_000L)
         ) {
             fullListenRecordedTrackKey = state.trackKey
             com.beatwall.lyrics.spotify.SpotifyPrefsStore.recordFullListenArtist(appContext, state.artist)
+            com.beatwall.lyrics.spotify.SpotifyMoodEngine.recordActuallyPlayedTrack(
+                appContext, state.title, state.artist, isSilentLike = true
+            )
             val activeMood = com.beatwall.lyrics.spotify.SpotifyPrefsStore.getActiveMoodId(appContext)
             val activePreset = com.beatwall.lyrics.spotify.MoodPreset.fromId(activeMood)
             if (activePreset != com.beatwall.lyrics.spotify.MoodPreset.AUTO_PILOT &&

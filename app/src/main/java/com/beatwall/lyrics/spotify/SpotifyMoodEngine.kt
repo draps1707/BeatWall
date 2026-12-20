@@ -79,7 +79,7 @@ data class MoodLaunchResult(
 object SpotifyMoodEngine {
 
     private const val PLAYLIST_NAME = "BeatWall MoodDial"
-    private const val TARGET_TRACKS_NORMAL = 24
+    private const val TARGET_TRACKS_NORMAL = 28
     private const val TARGET_TRACKS_SLEEP = 8
     private const val PKG_SPOTIFY = "com.spotify.music"
     private const val AUTO_REFILL_COUNT = 12
@@ -89,6 +89,8 @@ object SpotifyMoodEngine {
     @Volatile private var activeQueueLabel: String = "Up Next"
     @Volatile private var activeQueueItems: List<QueueTrackItem> = emptyList()
     @Volatile private var activeQueueBackedByPlaylist: Boolean = true
+    @Volatile private var activeCustomRefillQuery: String? = null
+    @Volatile private var lastPreWarmAttemptAtMs: Long = 0L
     @Volatile private var lastQueuePublishedAtMs: Long = 0L
     @Volatile private var lastAutoRefillMs: Long = 0L
     private val isAutoRefilling = AtomicBoolean(false)
@@ -245,16 +247,22 @@ object SpotifyMoodEngine {
         return list
     }
 
-    /** BeatWall v29.0 — Ensures no two adjacent tracks share the exact same primary artist. */
+    /** BeatWall v31.0 — Ensures no two adjacent tracks share the same primary artist OR the same movie/album. */
     private fun separateAdjacentArtists(tracks: List<SpotifyTrackCandidate>): List<SpotifyTrackCandidate> {
         if (tracks.size < 3) return tracks
+        fun clashes(a: SpotifyTrackCandidate, b: SpotifyTrackCandidate): Boolean {
+            if (a.primaryArtistId.isNotBlank() && a.primaryArtistId == b.primaryArtistId) return true
+            val albA = a.albumName.trim().lowercase(Locale.US)
+            val albB = b.albumName.trim().lowercase(Locale.US)
+            return albA.length >= 4 && albA == albB
+        }
         val res = tracks.toMutableList()
         for (i in 1 until res.size) {
-            if (res[i].primaryArtistId.isNotBlank() && res[i].primaryArtistId == res[i - 1].primaryArtistId) {
+            if (clashes(res[i], res[i - 1])) {
                 var swapIdx = -1
                 for (j in i + 1 until res.size) {
-                    val prevOk = res[j].primaryArtistId != res[i - 1].primaryArtistId
-                    val nextOk = (i + 1 >= res.size) || (res[j].primaryArtistId != res[i + 1].primaryArtistId)
+                    val prevOk = !clashes(res[j], res[i - 1])
+                    val nextOk = (i + 1 >= res.size) || !clashes(res[j], res[i + 1])
                     if (prevOk && nextOk) {
                         swapIdx = j
                         break
@@ -268,6 +276,25 @@ object SpotifyMoodEngine {
             }
         }
         return res
+    }
+
+    /** BeatWall v31.0 — Real-Play History: records ONLY tracks the user actually listened to (never burns unplayed queue items). */
+    fun recordActuallyPlayedTrack(context: Context, title: String, artist: String, isSilentLike: Boolean) {
+        if (title.isBlank()) return
+        val lowT = title.trim().lowercase(Locale.US)
+        val (_, qSnap) = getActiveQueueSnapshot(context)
+        val matchedUri = qSnap.firstOrNull { it.title.trim().lowercase(Locale.US) == lowT }?.uri
+            ?: qSnap.firstOrNull {
+                val qt = it.title.trim().lowercase(Locale.US)
+                qt.isNotBlank() && (qt.contains(lowT) || lowT.contains(qt))
+            }?.uri
+        val trackId = matchedUri?.substringAfterLast(":")?.trim().orEmpty()
+        if (trackId.isBlank()) return
+        if (isSilentLike) {
+            SpotifyPrefsStore.recordSilentLikedTrackId(context, trackId)
+        } else {
+            SpotifyPrefsStore.recordPlayedTrackId(context, trackId)
+        }
     }
 
     fun lookupCachedTrackMeta(title: String): CachedTrackMeta? {
@@ -639,7 +666,9 @@ object SpotifyMoodEngine {
                 if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = plan.isSacredSearch, allowRemixes = blueprint.allowRemixesMashups)) continue
-                if (plan.isSacredSearch && !blueprint.allowRemixesMashups && !MoodDialMatrix.isSacredTrackAllowed(t.name, t.primaryArtistName, t.albumName)) continue
+                if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, blueprint.wallpaperMood)) continue
+                if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
+                if (plan.isSacredSearch && !blueprint.allowRemixesMashups && !MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName)) continue
                 val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
                 if (enforceExcludes && excludeTermsLow.any { ex -> hay.contains(ex) }) continue
                 // BeatWall v30.1 — Strict Deity Lock on sacred custom searches (prevents Ram -> Shiv drift)
@@ -709,11 +738,12 @@ object SpotifyMoodEngine {
         if (playlistId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (replaced, repErr) = replacePlaylistItems(validToken, playlistId, chosen.map { it.uri })
         if (!replaced) return@withContext MoodLaunchResult(false, "Could not queue '$cleanQ' ($repErr)")
-        SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
+        chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
+        activeCustomRefillQuery = cleanQ
         val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
-        publishActiveQueue(context, "Up Next · $cleanQ", queueItems)
+        publishActiveQueue(context, "Up Next · $cleanQ", queueItems, backedByPlaylist = true)
         val contextUri = "spotify:playlist:$playlistId"
         val started = wakeAndPlaySpotifyContext(context, validToken, contextUri, playlistId)
         if (!started) {
@@ -855,6 +885,8 @@ object SpotifyMoodEngine {
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                 if (enforceVault && (t.id in recentIds || t.id in localVaultIds)) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = true, allowRemixes = false)) continue
+                if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName)) continue
+                if (MoodDialMatrix.detectMicroSlot(context).isSacredLocked && !MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName)) continue
                 val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                 if (root.isNotBlank() && root in usedTitleRoots) continue
                 val maxPerArtist = if (primaryArtist.isNotBlank() && t.primaryArtistName.equals(primaryArtist, ignoreCase = true)) 3 else 1
@@ -898,7 +930,7 @@ object SpotifyMoodEngine {
                     }
                 }
                 if (queuedCount >= 4) {
-                    SpotifyPrefsStore.recordServedTrackIds(context, queuedList.map { it.id })
+                    queuedList.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
                     SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
                     val queueItems = queuedList.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     publishActiveQueue(context, "Up Next · ∞ Radio", queueItems, backedByPlaylist = false)
@@ -921,7 +953,7 @@ object SpotifyMoodEngine {
         if (!replaced) {
             return@withContext MoodLaunchResult(false, "Could not load radio ($repErr)")
         }
-        SpotifyPrefsStore.recordServedTrackIds(context, chosen.map { it.id })
+        chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
         val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
@@ -1126,7 +1158,9 @@ object SpotifyMoodEngine {
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
             if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
+                val curWin = MoodDialMatrix.detectMicroSlot(context).window
                 val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
+                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
                 val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                     ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
@@ -1149,6 +1183,7 @@ object SpotifyMoodEngine {
             return MoodLaunchResult(false, "Spotify session expired — reconnect once in BeatWall Settings")
         }
 
+        activeCustomRefillQuery = null
         SpotifyPrefsStore.recordMoodUsage(context, preset.id)
         // BeatWall v29.0 — Sub-Second Instant Launch from 3-Mood Standby Pre-Warm Cache!
         lastLiveRollAtMs = System.currentTimeMillis()
@@ -1179,7 +1214,6 @@ object SpotifyMoodEngine {
             if (!plId.isNullOrBlank()) {
                 val (repOk, _) = replacePlaylistItems(token, plId, orderedWarm.map { it.uri })
                 if (repOk) {
-                    SpotifyPrefsStore.recordServedTrackIds(context, orderedWarm.map { it.id })
                     orderedWarm.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
                     val qItems = orderedWarm.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), qItems.map { Triple(it.uri, it.title, it.artist) })
@@ -1255,15 +1289,21 @@ object SpotifyMoodEngine {
         }
         var miningRes = PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
         val collectedDiscog = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
+        val collectedAlbums = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
         val collectedSearch = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
+        val curMicroSlot = MoodDialMatrix.detectMicroSlot(context)
+        val albumSeedQueries = MoodDialMatrix.albumQueriesForPreset(preset, curMicroSlot).shuffled().take(1)
 
-        // BeatWall v28.9 — Strict 3.5s discovery deadline so one slow/429 call NEVER stalls playback for 20-30s!
-        withTimeoutOrNull(2_400L) {
+        // BeatWall v31.0 — 4-Channel Living Discovery (Community Playlists + Movie Soundtracks + Artist Discog + Live Search)
+        withTimeoutOrNull(2_800L) {
             coroutineScope {
                 val recentDef = async(Dispatchers.IO) { recentIds = fetchRecentlyPlayedIds(token) }
                 val likedDef = async(Dispatchers.IO) { likedTracks = fetchLikedTracksCached(context, token) }
                 val communityDef = async(Dispatchers.IO) {
-                    miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 3, presetFilter = preset)
+                    miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 3, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS))
+                }
+                val albumDefs = albumSeedQueries.map { albQ ->
+                    async(Dispatchers.IO) { collectedAlbums.addAll(searchAlbumsAndFetchTracks(token, albQ, limit = 2)) }
                 }
                 val artistDiscogDefs = artistQueryNames.map { aName ->
                     async(Dispatchers.IO) { collectedDiscog.addAll(fetchArtistDiscographyTracksByName(token, aName)) }
@@ -1282,6 +1322,7 @@ object SpotifyMoodEngine {
                 recentDef.await()
                 likedDef.await()
                 communityDef.await()
+                albumDefs.awaitAll()
                 artistDiscogDefs.awaitAll()
                 searchDefs.awaitAll()
             }
@@ -1289,7 +1330,8 @@ object SpotifyMoodEngine {
         if (launchGeneration.get() != myGen) {
             return MoodLaunchResult(false, "Switched to newer mood")
         }
-        val rawCandidates: List<SpotifyTrackCandidate> = miningRes.tracks + collectedDiscog.toList() + collectedSearch.toList()
+        val verifiedSourceIds: Set<String> = (miningRes.tracks + collectedAlbums.toList()).map { it.id }.toHashSet()
+        val rawCandidates: List<SpotifyTrackCandidate> = miningRes.tracks + collectedAlbums.toList() + collectedDiscog.toList() + collectedSearch.toList()
 
         // Batch-fetch real Spotify artist genres[] (capped at 1.8s so playback stays snappy)
         val candidateArtistIds = rawCandidates.map { it.primaryArtistId }.distinct().take(100)
@@ -1309,6 +1351,7 @@ object SpotifyMoodEngine {
         val usedTrackIds = HashSet<String>()
         val usedTitleRoots = HashSet<String>()
         val artistUseCounts = HashMap<String, Int>()
+        val albumUseCounts = HashMap<String, Int>()
         val bucketUseCounts = HashMap<String, Int>()
         val maxPerArtist = when (preset) {
             MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.CLASSICAL -> 3
@@ -1325,6 +1368,8 @@ object SpotifyMoodEngine {
             val root = MoodDialMatrix.normalizeTitleRoot(t.name)
             if (root.isNotBlank()) usedTitleRoots.add(root)
             artistUseCounts[t.primaryArtistId] = (artistUseCounts[t.primaryArtistId] ?: 0) + 1
+            val albKey = t.albumName.trim().lowercase(Locale.US)
+            if (albKey.length >= 4) albumUseCounts[albKey] = (albumUseCounts[albKey] ?: 0) + 1
             val bkt = bucketOf(t)
             bucketUseCounts[bkt] = (bucketUseCounts[bkt] ?: 0) + 1
         }
@@ -1332,13 +1377,15 @@ object SpotifyMoodEngine {
         fun isEligible(t: SpotifyTrackCandidate, enforceLocalVault: Boolean, enforceBucketCap: Boolean): Boolean {
             if (t.id in usedTrackIds) return false
             if ((artistUseCounts[t.primaryArtistId] ?: 0) >= maxPerArtist) return false
+            val albKey = t.albumName.trim().lowercase(Locale.US)
+            if (albKey.length >= 4 && (albumUseCounts[albKey] ?: 0) >= 2) return false
             if (enforceBucketCap && (bucketUseCounts[bucketOf(t)] ?: 0) >= maxPerBucket) return false
             if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) return false
             if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) return false
             if (t.id in recentIds) return false
             if (enforceLocalVault && t.id in hardExclude) return false
             if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
-            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) return false
+            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedSourceIds))) return false
             val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
             if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, aGenres)) return false
             val root = MoodDialMatrix.normalizeTitleRoot(t.name)
@@ -1376,6 +1423,7 @@ object SpotifyMoodEngine {
                     fg.primaryArtistName.trim().lowercase(Locale.US) !in mutedArtists &&
                     MoodDialMatrix.isCleanArtist(fg.primaryArtistName) &&
                     MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes) &&
+                    MoodDialMatrix.isTrackAllowedForPreset(preset, fg.name, fg.primaryArtistName, fg.albumName, plan.window) &&
                     MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.primaryArtistName, fg.albumName)
             }.shuffled().take(4)
             for (fg in matchedFavs) {
@@ -1395,7 +1443,7 @@ object SpotifyMoodEngine {
         val validCandidates = rawCandidates.filter {
             !SpotifyPrefsStore.isTrackBanned(context, it.name, it.primaryArtistName) &&
                 MoodDialMatrix.isCleanArtist(it.primaryArtistName) &&
-                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName, plan.window) &&
+                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName, plan.window, fromVerifiedSource = (it.id in verifiedSourceIds)) &&
                 MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(it.primaryArtistId) ?: emptySet())
         }
         val popsSorted = validCandidates.map { it.popularity }.sorted()
@@ -1531,6 +1579,7 @@ object SpotifyMoodEngine {
 
         if (chosen.isEmpty()) {
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
+                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window) }
             if (cached.isNotEmpty()) {
                 val cachedItems = cached.map { QueueTrackItem(it.first, it.second, it.third) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
@@ -1578,7 +1627,7 @@ object SpotifyMoodEngine {
             return MoodLaunchResult(false, "Weak mobile signal ($repErr) — tap Play to retry")
         }
 
-        SpotifyPrefsStore.recordServedTrackIds(context, ordered.map { it.id })
+        // BeatWall v31.0: Real-Play History — unplayed queued tracks are NOT burned on launch (MediaSessionTracker records actually-played tracks).
         val queueItems = ordered.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
         SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), queueItems.map { Triple(it.uri, it.title, it.artist) })
         publishActiveQueue(context, "Up Next · ${preset.shortLabel}", queueItems)
@@ -1916,7 +1965,8 @@ object SpotifyMoodEngine {
         token: String,
         playlistQueries: List<String>,
         maxPlaylists: Int = 4,
-        presetFilter: MoodPreset? = null
+        presetFilter: MoodPreset? = null,
+        isMorningSacred: Boolean = false
     ): PlaylistMiningResult {
         val cleanQueries = playlistQueries.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
         if (cleanQueries.isEmpty()) return PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
@@ -1944,7 +1994,7 @@ object SpotifyMoodEngine {
                             if (id.isBlank() || total < 5) continue
                             if (ownerId.equals("spotify", ignoreCase = true)) continue
                             if (plName.contains("beatwall", ignoreCase = true)) continue
-                            if (presetFilter != null && !MoodDialMatrix.isPlaylistTitleRelevantForPreset(presetFilter, plName)) continue
+                            if (presetFilter != null && !MoodDialMatrix.isPlaylistTitleRelevantForPreset(presetFilter, plName, isMorningSacred)) continue
                             found.add(Pair(id, total))
                         }
                     } catch (_: Throwable) {
@@ -2420,7 +2470,9 @@ object SpotifyMoodEngine {
                     t.id !in triggerIds &&
                         t.primaryArtistName.trim().lowercase(Locale.US) !in muted &&
                         MoodDialMatrix.isCleanArtist(t.primaryArtistName) &&
-                        MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false)
+                        MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false) &&
+                        MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName) &&
+                        (!MoodDialMatrix.detectMicroSlot(appCtx).isSacredLocked || MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName))
                 }
                 if (cleanRecs.size < 3) return@launch
 
@@ -2443,7 +2495,7 @@ object SpotifyMoodEngine {
 
                 val (appended, _) = appendPlaylistItems(token, plId, finalPivot.map { it.uri })
                 if (appended) {
-                    SpotifyPrefsStore.recordServedTrackIds(appCtx, finalPivot.map { it.id })
+                    // BeatWall v31.0: Real-Play History — appended pivot tracks recorded only when actually played.
                     SpotifyPrefsStore.setLastDnaLabel(appCtx, "DJ · Pivoted Vibe")
                     val mergedQ = (qSnap + finalPivot.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) })
                         .distinctBy { it.uri }
@@ -2520,7 +2572,9 @@ object SpotifyMoodEngine {
         val clean = recs.filter { t ->
             t.id !in negSeeds &&
                 MoodDialMatrix.isCleanArtist(t.primaryArtistName) &&
-                MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false)
+                MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = false) &&
+                MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName) &&
+                (!MoodDialMatrix.detectMicroSlot(appCtx).isSacredLocked || MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName))
         }
         if (clean.size < 4) {
             return@withContext triggerCustomSearch(appCtx, "fresh mix without $nowArtist".trim(), SearchModeFilter.AUTO)
@@ -2544,7 +2598,7 @@ object SpotifyMoodEngine {
         if (plId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (ok, repErr) = replacePlaylistItems(token, plId, finalTracks.map { it.uri })
         if (!ok) return@withContext MoodLaunchResult(false, "Could not pivot ($repErr)")
-        SpotifyPrefsStore.recordServedTrackIds(appCtx, finalTracks.map { it.id })
+        finalTracks.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(appCtx, it) }
         SpotifyPrefsStore.setLastDnaLabel(appCtx, "DJ · Pivoted Vibe")
         publishActiveQueue(appCtx, "DJ · Pivoted Vibe", finalTracks.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) })
         wakeAndPlaySpotifyContext(appCtx, token, "spotify:playlist:$plId", plId)
@@ -2561,7 +2615,7 @@ object SpotifyMoodEngine {
         if (!activeQueueBackedByPlaylist || currentQueue.size < 6) return
         val lowTitle = title.trim().lowercase(Locale.US)
         val matchIdx = currentQueue.indexOfLast { it.title.trim().lowercase(Locale.US) == lowTitle }
-        val localNearEnd = matchIdx >= 0 && matchIdx >= currentQueue.size - 3
+        val localNearEnd = matchIdx >= 0 && matchIdx >= currentQueue.size - 5
         val recentBeatWallSession = (now - lastQueuePublishedAtMs) < 2L * 60L * 60L * 1000L
         val shouldVerifyLiveQueue = !localNearEnd && matchIdx < 0 && recentBeatWallSession
         if (!localNearEnd && !shouldVerifyLiveQueue) return
@@ -2572,12 +2626,13 @@ object SpotifyMoodEngine {
             try {
                 val activeMoodId = SpotifyPrefsStore.getActiveMoodId(appCtx)
                 val preset = MoodPreset.fromId(activeMoodId)
+                val customQ = activeCustomRefillQuery
                 val token = SpotifyAuthManager.getValidAccessToken(appCtx) ?: return@launch
                 if (!localNearEnd) {
                     // BeatWall v28.3 — Verify Spotify is ACTUALLY playing BeatWall's queue (URI overlap check)
                     val expectedUris = currentQueue.map { it.uri }.toHashSet()
                     val liveRemaining = fetchLiveQueueRemainingCount(token, expectedUris)
-                    if (liveRemaining == null || liveRemaining > 3) return@launch
+                    if (liveRemaining == null || liveRemaining > 5) return@launch
                 }
                 val playlistId = SpotifyPrefsStore.getPlaylistId(appCtx)
                 if (playlistId.isBlank()) return@launch
@@ -2594,22 +2649,39 @@ object SpotifyMoodEngine {
                     .filter { it.isNotBlank() }
                     .toHashSet()
                 val seeds = plan.queries.shuffled().take(3)
+                var verifiedRefillIds: Set<String> = emptySet()
                 val raw: List<SpotifyTrackCandidate> = coroutineScope {
-                    val plDef = async(Dispatchers.IO) {
-                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries.take(1), maxPlaylists = 1, presetFilter = preset).tracks
-                    }
-                    val searchDefs = seeds.map { spec ->
-                        async(Dispatchers.IO) {
-                            searchTracks(token, spec.query, spec.offset)
+                    if (!customQ.isNullOrBlank()) {
+                        val cPlan = MoodDialMatrix.buildCustomSearchPlan(customQ)
+                        val plDef = async(Dispatchers.IO) {
+                            mineCommunityPlaylistsWithCoOccurrence(token, cPlan.playlistQueries.take(1), maxPlaylists = 1).tracks
                         }
+                        val sDefs = cPlan.trackQueries.shuffled().take(3).map { q ->
+                            async(Dispatchers.IO) { searchTracks(token, q, Random.nextInt(0, 10)) }
+                        }
+                        val plTracks = plDef.await()
+                        verifiedRefillIds = plTracks.map { it.id }.toHashSet()
+                        plTracks + sDefs.awaitAll().flatten()
+                    } else {
+                        val plDef = async(Dispatchers.IO) {
+                            mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries.take(1), maxPlaylists = 1, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)).tracks
+                        }
+                        val searchDefs = seeds.map { spec ->
+                            async(Dispatchers.IO) {
+                                searchTracks(token, spec.query, spec.offset)
+                            }
+                        }
+                        val plTracks = plDef.await()
+                        verifiedRefillIds = plTracks.map { it.id }.toHashSet()
+                        plTracks + searchDefs.awaitAll().flatten()
                     }
-                    plDef.await() + searchDefs.awaitAll().flatten()
                 }
                 withTimeoutOrNull(1_800L) {
                     fetchArtistGenresBatch(token, raw.map { it.primaryArtistId }.distinct().take(50))
                 }
                 val added = ArrayList<SpotifyTrackCandidate>()
                 val usedArtists = HashMap<String, Int>()
+                val usedAlbums = HashMap<String, Int>()
                 for (t in raw.shuffled()) {
                     if (added.size >= AUTO_REFILL_COUNT) break
                     if (t.uri in existingUris || t.id in servedVault) continue
@@ -2618,21 +2690,29 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) continue
-                    if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
+                    if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, preset)) continue
+                    if (customQ.isNullOrBlank()) {
+                        if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds))) continue
+                        if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
+                    } else {
+                        if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
+                    }
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in existingRoots) continue
                     if ((usedArtists[t.primaryArtistId] ?: 0) >= maxPerArtist) continue
+                    val albKey = t.albumName.trim().lowercase(Locale.US)
+                    if (albKey.length >= 4 && (usedAlbums[albKey] ?: 0) >= 2) continue
                     added.add(t)
                     existingUris.add(t.uri)
                     if (root.isNotBlank()) existingRoots.add(root)
                     usedArtists[t.primaryArtistId] = (usedArtists[t.primaryArtistId] ?: 0) + 1
+                    if (albKey.length >= 4) usedAlbums[albKey] = (usedAlbums[albKey] ?: 0) + 1
                 }
                 if (added.isNotEmpty()) {
                     val (ok, _) = appendPlaylistItems(token, playlistId, added.map { it.uri })
                     if (ok) {
                         lastAutoRefillMs = System.currentTimeMillis()
-                        SpotifyPrefsStore.recordServedTrackIds(appCtx, added.map { it.id })
+                        // BeatWall v31.0: Real-Play History — rolling appended tracks recorded only when actually played.
                         val merged = (currentQueue + added.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }).takeLast(60)
                         publishActiveQueue(appCtx, "Up Next · ${preset.shortLabel}", merged)
                     }
@@ -2692,8 +2772,9 @@ object SpotifyMoodEngine {
         val appCtx = context.applicationContext
         if (!SpotifyPrefsStore.isConnected(appCtx)) return
         if (isLowBatteryOrPowerSaver(appCtx)) return
-        val topIds = SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 5)
+        val topIds = (listOf(MoodPreset.AUTO_PILOT.id) + SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 3)).distinct().take(3)
         val nowMs = System.currentTimeMillis()
+        if (nowMs - lastPreWarmAttemptAtMs < 30_000L) return
         if (nowMs - lastLiveRollAtMs < 20_000L && delayMs < 10_000L) return
         val liveWinName = MoodDialMatrix.detectMicroSlot(appCtx).name
         val staleId = topIds.firstOrNull { id ->
@@ -2701,6 +2782,7 @@ object SpotifyMoodEngine {
             ex == null || ex.windowName != liveWinName || nowMs - ex.createdAtMs >= PREWARM_TTL_MS / 2
         } ?: return
         if (!isPreWarming.compareAndSet(false, true)) return
+        lastPreWarmAttemptAtMs = nowMs
 
         appIoScope.launch {
             try {
@@ -2710,7 +2792,7 @@ object SpotifyMoodEngine {
                 val preset = MoodPreset.fromId(staleId)
                 val plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
                 val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
-                val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && !isCarRoute) {
+                val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
                     TARGET_TRACKS_SLEEP
                 } else {
                     TARGET_TRACKS_NORMAL
@@ -2723,14 +2805,19 @@ object SpotifyMoodEngine {
                 var recentIds: Set<String> = emptySet()
                 var likedIds: Set<String> = emptySet()
                 var miningRes = PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
+                var albumFound: List<SpotifyTrackCandidate> = emptyList()
                 var searchFound: List<SpotifyTrackCandidate> = emptyList()
+                val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, MoodDialMatrix.detectMicroSlot(appCtx)).shuffled().take(1)
                 coroutineScope {
                     val recDef = async(Dispatchers.IO) { fetchRecentlyPlayedIds(token) }
                     val likedDef = async(Dispatchers.IO) {
                         if (pureExplorer) fetchLikedTracksCached(appCtx, token).map { it.id }.toSet() else emptySet()
                     }
                     val plDef = async(Dispatchers.IO) {
-                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset)
+                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS))
+                    }
+                    val albDefs = pwAlbumSeed.map { q ->
+                        async(Dispatchers.IO) { searchAlbumsAndFetchTracks(token, q, limit = 2) }
                     }
                     val searchDefs = plan.queries.take(4).map { spec ->
                         async(Dispatchers.IO) { searchTracks(token, spec.query, spec.offset) }
@@ -2738,16 +2825,19 @@ object SpotifyMoodEngine {
                     recentIds = recDef.await()
                     likedIds = likedDef.await()
                     miningRes = plDef.await()
+                    albumFound = albDefs.awaitAll().flatten()
                     searchFound = searchDefs.awaitAll().flatten()
                 }
 
-                val candidates = (miningRes.tracks + searchFound).distinctBy { it.id }
+                val pwVerifiedIds = (miningRes.tracks + albumFound).map { it.id }.toHashSet()
+                val candidates = (miningRes.tracks + albumFound + searchFound).distinctBy { it.id }
                 if (candidates.isEmpty()) return@launch
                 fetchArtistGenresBatch(token, candidates.map { it.primaryArtistId }.distinct().take(50))
 
                 val usedIds = HashSet<String>()
                 val usedRoots = HashSet<String>()
                 val artistCounts = HashMap<String, Int>()
+                val albumCounts = HashMap<String, Int>()
                 val picked = ArrayList<SpotifyTrackCandidate>(targetCount)
 
                 val ranked = candidates.map { cand ->
@@ -2764,15 +2854,18 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window)) continue
+                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds))) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in usedRoots) continue
                     if ((artistCounts[t.primaryArtistId] ?: 0) >= 2) continue
+                    val albKey = t.albumName.trim().lowercase(Locale.US)
+                    if (albKey.length >= 4 && (albumCounts[albKey] ?: 0) >= 2) continue
                     picked.add(t)
                     usedIds.add(t.id)
                     if (root.isNotBlank()) usedRoots.add(root)
                     artistCounts[t.primaryArtistId] = (artistCounts[t.primaryArtistId] ?: 0) + 1
+                    if (albKey.length >= 4) albumCounts[albKey] = (albumCounts[albKey] ?: 0) + 1
                 }
 
                 if (picked.size >= minOf(targetCount, 8)) {
@@ -2800,6 +2893,10 @@ object SpotifyMoodEngine {
                     val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys)
                     val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
                     val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep))
+                    if (preWarmedRolls.size >= 3 && preset.id !in preWarmedRolls) {
+                        val oldest = preWarmedRolls.entries.minByOrNull { it.value.createdAtMs }?.key
+                        if (oldest != null) preWarmedRolls.remove(oldest)
+                    }
                     preWarmedRolls[preset.id] = PreWarmedRoll(
                         presetId = preset.id,
                         tracks = pwFinal,

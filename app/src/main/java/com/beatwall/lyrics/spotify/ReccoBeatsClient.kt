@@ -52,8 +52,9 @@ object ReccoBeatsClient {
         val joined = batch.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
         val urlStr = "$BASE_URL/audio-features?ids=$joined"
 
+        var conn: HttpURLConnection? = null
         try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -83,9 +84,10 @@ object ReccoBeatsClient {
                     result[spId] = phys
                 }
             }
-            conn.disconnect()
         } catch (_: Throwable) {
             // Silent fail-open — BeatWall continues seamlessly without audio physics
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return result
     }
@@ -119,8 +121,9 @@ object ReccoBeatsClient {
         }
 
         val out = ArrayList<SpotifyTrackCandidate>()
+        var conn: HttpURLConnection? = null
         try {
-            val conn = (URL(sb.toString()).openConnection() as HttpURLConnection).apply {
+            conn = (URL(sb.toString()).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -158,9 +161,10 @@ object ReccoBeatsClient {
                     )
                 }
             }
-            conn.disconnect()
         } catch (_: Throwable) {
             // Silent fail-open
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
         }
         return out
     }
@@ -169,18 +173,19 @@ object ReccoBeatsClient {
      * Quick reachability check used by Settings -> Test AI Keys.
      */
     fun pingHealth(timeoutMs: Int = 1_500): Boolean {
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = (URL("$BASE_URL/audio-features?ids=4cOdK2wGLETKBW3PvgPWqT").openConnection() as HttpURLConnection).apply {
+            conn = (URL("$BASE_URL/audio-features?ids=4cOdK2wGLETKBW3PvgPWqT").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 setRequestProperty("Accept", "application/json")
             }
-            val ok = conn.responseCode in 200..299
-            conn.disconnect()
-            ok
+            conn.responseCode in 200..299
         } catch (_: Throwable) {
             false
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
         }
     }
 

@@ -58,6 +58,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
+    @Volatile private var lastMirroredMetaSig: String = ""
     @Volatile private var isRollingCommand = false
     @Volatile private var activeCommandJob: Job? = null
     @Volatile private var androidAutoConnected: Boolean = false
@@ -194,17 +195,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             val artistClean = formatCompactArtist(state.artist)
             val displaySubtitle = transientStatusText ?: artistClean
             val albumLabel = resolveAlbumLabel(state.title)
-            val metaBuilder = MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title.ifBlank { "BeatWall MoodDial" })
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySubtitle)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, albumLabel)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
             val artBmp = getVibrantNowPlayingArt(state)
-            metaBuilder
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBmp)
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artBmp)
-            mediaSession.setMetadata(metaBuilder.build())
+            val metaSig = "$trackKey|$displaySubtitle|$albumLabel|${state.durationMs}|${System.identityHashCode(artBmp)}"
+            if (metaSig != lastMirroredMetaSig) {
+                lastMirroredMetaSig = metaSig
+                val metaBuilder = MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, state.title.ifBlank { "BeatWall MoodDial" })
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySubtitle)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, albumLabel)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
+                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
+                mediaSession.setMetadata(metaBuilder.build())
+            }
             val pbState = if (state.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
             mediaSession.setPlaybackState(buildPlaybackState(pbState, state.currentPositionMs(), null))
         }
@@ -226,8 +228,6 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 val artBmp = getVibrantNowPlayingArt(live)
                 metaBuilder
                     .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBmp)
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBmp)
-                    .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artBmp)
                 mediaSession.setMetadata(metaBuilder.build())
                 val pbState = if (live.isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
                 mediaSession.setPlaybackState(buildPlaybackState(pbState, live.currentPositionMs(), null))
@@ -303,6 +303,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val fm = textPaint.fontMetrics
         val baseline = size * 0.5f - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(label, size * 0.5f, baseline, textPaint)
+        if (iconCache.size >= 48) {
+            val staleKey = iconCache.keys.firstOrNull { it.startsWith("qbadge_") && it != key }
+            if (staleKey != null) iconCache.remove(staleKey)
+        }
         iconCache[key] = bmp
         return bmp
     }
@@ -1220,9 +1224,6 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             canvas.drawText(pillText, left + padH, textY, pillTextPaint)
         }
 
-        cachedAutoArtBmp?.let { old ->
-            try { if (!old.isRecycled) old.recycle() } catch (_: Throwable) {}
-        }
         cachedAutoArtKey = key
         cachedAutoArtBmp = out
         return out

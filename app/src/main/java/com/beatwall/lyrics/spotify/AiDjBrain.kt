@@ -171,7 +171,7 @@ $listText
         val prompt = """
 You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves Hindi, Odia, Sambalpuri, South Indian, English, Instrumental, Devotional; NO Sufi/Ghazal/Urdu).
 Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, recentLoved=[$loved], avoid=[$skipped].
-CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% family/elder-safe sacred Indian Devotional / God songs (Bhakti, Stotram, Shakti Tandav, Jagannath/Shiv/Ram/Ganesh/Devi bhajans) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick Bollywood/pop/party songs!
+CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% family/elder-safe Hindu Sanatan Devotional songs (Bhakti, Stotram, Shakti Tandav, Jagannath/Shiv/Ram/Ganesh/Hanuman/Devi bhajans) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick Bollywood/pop/party songs and NEVER pick Christian, Christmas, Carol, Gospel, Church, or Yeshu/Masih songs!
 DAILY COMMUTE ANCHORS: ~1 PM = warm 2000s Gold/Odia/Hindi; ~5 PM = Sambalpuri & Odisha groove; ~8 PM = Long Drive/2000s/Modern Hindi; Late Night in CAR = alert smooth highway cruise (never sleepy lullabies).
 Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
@@ -327,24 +327,27 @@ Return ONLY valid JSON:
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code == 429) {
-                geminiRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+                val code = conn.responseCode
+                if (code == 429) {
+                    geminiRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                }
+                val text = if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val root = JSONObject(body)
+                    root.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        ?.trim()
+                } else null
+                text?.takeIf { it.isNotBlank() }
+            } finally {
+                try { conn.disconnect() } catch (_: Throwable) {}
             }
-            val text = if (code in 200..299) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val root = JSONObject(body)
-                root.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text", "")
-                    ?.trim()
-            } else null
-            conn.disconnect()
-            text?.takeIf { it.isNotBlank() }
         } catch (_: Throwable) {
             null
         }
@@ -375,22 +378,25 @@ Return ONLY valid JSON:
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
             }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code == 429) {
-                groqRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+                val code = conn.responseCode
+                if (code == 429) {
+                    groqRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                }
+                val text = if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val root = JSONObject(body)
+                    root.optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content", "")
+                        ?.trim()
+                } else null
+                text?.takeIf { it.isNotBlank() }
+            } finally {
+                try { conn.disconnect() } catch (_: Throwable) {}
             }
-            val text = if (code in 200..299) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val root = JSONObject(body)
-                root.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content", "")
-                    ?.trim()
-            } else null
-            conn.disconnect()
-            text?.takeIf { it.isNotBlank() }
         } catch (_: Throwable) {
             null
         }

@@ -32,7 +32,8 @@ data class ProcessedArt(
     val lyricAccentColor: Int,
     val moodGlowScale: Float = 1.0f,
     val moodBreathPeriodSec: Double = 14.0,
-    val moodRegime: Int = 2
+    val moodRegime: Int = 2,
+    val isLightOnly: Boolean = false
 )
 
 data class CircadianTheme(
@@ -62,6 +63,9 @@ class ArtEffectProcessor {
         )
     }
     private var poolIdx = 0
+    private val lightPlaceholderBackdrop: Bitmap by lazy {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0A0D14.toInt()) }
+    }
 
     private var circadianBitmapBacking: Bitmap? = null
     private val circadianBitmap: Bitmap
@@ -363,7 +367,12 @@ class ArtEffectProcessor {
     }
 
     @Synchronized
-    fun process(rawCover: Bitmap, moodPreset: MoodPreset? = null, artistGenres: Set<String> = emptySet()): ProcessedArt {
+    fun process(
+        rawCover: Bitmap,
+        moodPreset: MoodPreset? = null,
+        artistGenres: Set<String> = emptySet(),
+        lightOnly: Boolean = false
+    ): ProcessedArt {
         val palette = Palette.from(rawCover).maximumColorCount(16).generate()
 
         // BeatWall v25.4 — True Chromatic Accent Scoring:
@@ -427,11 +436,15 @@ class ArtEffectProcessor {
         val domLum = ColorUtils.calculateLuminance(palette.dominantSwatch?.rgb ?: 0xFF202020.toInt())
         val isBrightWhiteCover = domLum > 0.62
 
-        val targetSlot = pool[poolIdx]
-        poolIdx = (poolIdx + 1) % pool.size
-
-        renderBlurredBackdrop(rawCover, targetSlot, primaryGlow, secondaryGlow, isBrightWhiteCover)
-        val crispCover = scaleSquareCover(rawCover, 720)
+        val targetSlot = if (lightOnly) {
+            lightPlaceholderBackdrop
+        } else {
+            val slot = pool[poolIdx]
+            poolIdx = (poolIdx + 1) % pool.size
+            renderBlurredBackdrop(rawCover, slot, primaryGlow, secondaryGlow, isBrightWhiteCover)
+            slot
+        }
+        val crispCover = scaleSquareCover(rawCover, if (lightOnly) 512 else 720)
 
         val domHsl = rankedChromatic.firstOrNull()?.hsl ?: palette.dominantSwatch?.hsl ?: palette.vibrantSwatch?.hsl
         val hue = domHsl?.getOrNull(0) ?: 210f
@@ -460,7 +473,8 @@ class ArtEffectProcessor {
             lyricAccentColor = accentGlow,
             moodGlowScale = moodScale,
             moodBreathPeriodSec = breathSec,
-            moodRegime = regime
+            moodRegime = regime,
+            isLightOnly = lightOnly
         )
     }
 

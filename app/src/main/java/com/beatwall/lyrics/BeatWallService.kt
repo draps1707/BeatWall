@@ -305,6 +305,7 @@ class BeatWallService : WallpaperService() {
         private val density = resources.displayMetrics.density
 
         private var visible = false
+        private var pendingScreenWakeSync = false
         private var surfaceReady = false
         private var width = 1080
         private var height = 2400
@@ -853,6 +854,7 @@ class BeatWallService : WallpaperService() {
                             if (auraConfig.mode == WallpaperMode.AURA && activeState?.isPlaying != true) {
                                 auraEngine.advanceOnScreenOff()
                             }
+                            updateTiltSensor()
                             stopLoop()
                             return@postRender
                         }
@@ -1073,6 +1075,21 @@ class BeatWallService : WallpaperService() {
                 if (visible) {
                     renderHandler.removeCallbacks(trimIdleBackdropsRunnable)
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L
+                    if (pendingScreenWakeSync) {
+                        pendingScreenWakeSync = false
+                        activeState?.let { st ->
+                            st.processedArt?.let { auraEngine.seedFromMusicArt(it, st.trackKey) }
+                            rebuildLayoutsIfNeeded(force = true)
+                            mainHandler.removeCallbacks(deferredColorsRunnable)
+                            mainHandler.postDelayed(deferredColorsRunnable, 900L)
+                            if (st.processedArt?.isLightOnly == true && !st.isNotebookLm) {
+                                tracker.upgradeArtForWakeIfNeeded()
+                            }
+                            if (st.lyrics.isEmpty() && !st.isNotebookLm) {
+                                tracker.refetchCurrentTrackLyrics()
+                            }
+                        }
+                    }
                     if (activeState == null && auraConfig.mode == WallpaperMode.AURA) {
                         auraEngine.ensurePhotosLoaded()
                     }
@@ -1122,6 +1139,13 @@ class BeatWallService : WallpaperService() {
         override fun onTrackStateChanged(state: ActiveTrackState?) {
             postRender {
             try {
+                // BeatWall v31.0.2 Thermal Fix: Whenever wallpaper is invisible (screen OFF or behind Maps/WhatsApp/Spotify),
+                // skip aura seeding, StaticLayout rebuilds, and One UI notifyColorsChanged() until wallpaper becomes visible!
+                if (!visible) {
+                    activeState = state
+                    pendingScreenWakeSync = true
+                    return@postRender
+                }
                 val prevKey = activeState?.trackKey
                 val newKey = state?.trackKey
                 val prevHadLyrics = activeState?.lyrics?.isNotEmpty() == true

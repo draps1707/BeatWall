@@ -58,6 +58,7 @@ object SpotifyPrefsStore {
     private const val KEY_LAST_PLAYING_SLOT_TS = "last_playing_micro_slot_ts"
     private const val KEY_MUTED_ARTISTS = "muted_artists_v1"
     private const val KEY_SERVED_VAULT = "served_track_vault_v1"
+    private const val KEY_SERVED_VAULT_MIGRATED_V31 = "served_vault_migrated_v31"
     private const val KEY_YT_SEED_VAULT = "served_yt_seeds_v1"
     private const val KEY_YT_VIDEO_VAULT = "served_yt_videos_v1"
     private const val KEY_AI_DJ_ENABLED = "ai_dj_enabled_v1"
@@ -68,7 +69,8 @@ object SpotifyPrefsStore {
     const val DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
     const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 
-    private const val NINETY_DAYS_MS = 90L * 24L * 60L * 60L * 1000L
+    private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val THREE_DAYS_MS = 3L * 24L * 60L * 60L * 1000L
     private const val MAX_VAULT_ENTRIES = 1200
     private const val MAX_YT_SEEDS = 40
     private const val MAX_YT_VIDEOS = 120
@@ -523,7 +525,20 @@ object SpotifyPrefsStore {
         prefs(context).edit().putString(KEY_YT_VIDEO_VAULT, arr.toString()).apply()
     }
 
+    /** BeatWall v31.0 — One-time reset of old v30.x burned unplayed vault (keeps login, Loved, Banned, Muted, settings intact). */
+    fun migrateServedVaultForV31IfNeeded(context: Context) {
+        val sp = prefs(context)
+        if (!sp.getBoolean(KEY_SERVED_VAULT_MIGRATED_V31, false)) {
+            sp.edit()
+                .remove(KEY_SERVED_VAULT)
+                .putBoolean(KEY_SERVED_VAULT_MIGRATED_V31, true)
+                .apply()
+        }
+    }
+
+    /** BeatWall v31.0 — Real-Play Vault: entries store expireAtMs (3d breather for Silent-Liked tracks, 7d for fast-skipped/normal plays). */
     fun getServedTrackIds(context: Context): Set<String> {
+        migrateServedVaultForV31IfNeeded(context)
         val raw = prefs(context).getString(KEY_SERVED_VAULT, null) ?: return emptySet()
         val now = System.currentTimeMillis()
         val out = HashSet<String>()
@@ -532,8 +547,8 @@ object SpotifyPrefsStore {
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val id = keys.next()
-                val ts = obj.optLong(id, 0L)
-                if (now - ts <= NINETY_DAYS_MS) {
+                val expireAt = obj.optLong(id, 0L)
+                if (expireAt > now) {
                     out.add(id)
                 }
             }
@@ -542,9 +557,11 @@ object SpotifyPrefsStore {
         return out
     }
 
-    fun recordServedTrackIds(context: Context, ids: Collection<String>) {
+    fun recordServedTrackIds(context: Context, ids: Collection<String>, cooldownMs: Long = SEVEN_DAYS_MS) {
+        migrateServedVaultForV31IfNeeded(context)
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
+        val expireAt = now + cooldownMs.coerceAtLeast(60_000L)
         val map = LinkedHashMap<String, Long>()
         try {
             val raw = prefs(context).getString(KEY_SERVED_VAULT, null)
@@ -553,16 +570,16 @@ object SpotifyPrefsStore {
                 val keys = obj.keys()
                 while (keys.hasNext()) {
                     val id = keys.next()
-                    val ts = obj.optLong(id, 0L)
-                    if (now - ts <= NINETY_DAYS_MS) {
-                        map[id] = ts
+                    val exp = obj.optLong(id, 0L)
+                    if (exp > now) {
+                        map[id] = exp
                     }
                 }
             }
         } catch (_: Throwable) {
         }
         for (id in ids) {
-            if (id.isNotBlank()) map[id] = now
+            if (id.isNotBlank()) map[id] = expireAt
         }
         val trimmed = if (map.size > MAX_VAULT_ENTRIES) {
             map.entries.sortedByDescending { it.value }.take(MAX_VAULT_ENTRIES)
@@ -572,6 +589,18 @@ object SpotifyPrefsStore {
         val outObj = JSONObject()
         for ((k, v) in trimmed) outObj.put(k, v)
         prefs(context).edit().putString(KEY_SERVED_VAULT, outObj.toString()).apply()
+    }
+
+    /** BeatWall v31.0 — Silent Like (listened >= 45%): short 3-day breather so enjoyed tracks return soon. */
+    fun recordSilentLikedTrackId(context: Context, id: String) {
+        if (id.isBlank()) return
+        recordServedTrackIds(context, listOf(id), cooldownMs = THREE_DAYS_MS)
+    }
+
+    /** BeatWall v31.0 — Fast-skipped (< 25s) or partial play: 7-day cooldown. */
+    fun recordPlayedTrackId(context: Context, id: String) {
+        if (id.isBlank()) return
+        recordServedTrackIds(context, listOf(id), cooldownMs = SEVEN_DAYS_MS)
     }
 
     fun getAutoPlayBtDevices(context: Context): Set<String> =

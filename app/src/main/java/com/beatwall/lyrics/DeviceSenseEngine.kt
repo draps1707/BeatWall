@@ -67,11 +67,6 @@ class DeviceSenseEngine(private val appContext: Context) {
     @Volatile var isZenDnd = false
         private set
 
-    /** 0..1 liquid-light charging shimmer progress (decays over 2.2s). */
-    var chargingShimmer = 0f
-        private set
-    private var chargingShimmerAge = 99f
-
     /** 0..1 ultrasonic fingerprint unlock ripple progress (decays over 0.65s). */
     var unlockRipple = 0f
         private set
@@ -131,31 +126,17 @@ class DeviceSenseEngine(private val appContext: Context) {
         }
     }
 
-    fun triggerChargingShimmer() {
-        chargingShimmerAge = 0f
-        chargingShimmer = 1f
-    }
-
     fun triggerUnlockRipple() {
         unlockRippleAge = 0f
         unlockRipple = 1f
     }
 
     fun hasActivePulse(): Boolean {
-        return chargingShimmer > 0.008f || unlockRipple > 0.008f
+        return unlockRipple > 0.008f
     }
 
     fun step(dtSec: Float, smartSenseEnabled: Boolean) {
         val dt = dtSec.coerceIn(0.001f, 0.05f)
-
-        // Charging shimmer (2.2s smooth curve)
-        if (chargingShimmerAge < 2.2f) {
-            chargingShimmerAge += dt
-            val t = (chargingShimmerAge / 2.2f).coerceIn(0f, 1f)
-            chargingShimmer = (1f - t) * (1f - t)
-        } else {
-            chargingShimmer = 0f
-        }
 
         // Fingerprint unlock ripple (0.65s crisp bloom)
         if (unlockRippleAge < 0.65f) {
@@ -220,9 +201,6 @@ class DeviceSenseEngine(private val appContext: Context) {
 
     /** Returns 0..1 progress of unlock ripple (0 at start, 1 at end). */
     fun unlockProgress(): Float = (unlockRippleAge / 0.65f).coerceIn(0f, 1f)
-
-    /** Returns 0..1 progress of charging shimmer (0 at start, 1 at end). */
-    fun chargingProgress(): Float = (chargingShimmerAge / 2.2f).coerceIn(0f, 1f)
 
     /** Subtle OLED burn-in protection micro-shift in dp (-2.4..+2.4dp over a ~6 minute invisible Lissajous drift). */
     fun burnInShiftDpX(): Float {
