@@ -30,6 +30,24 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnCopyDriveLog"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="Logs"
+            android:textAllCaps="false"
+            android:textColor="#93C5FD"
+            android:textSize="13sp"
+            app:backgroundTint="#172033"
+            app:cornerRadius="19dp" />
+
+        <Button
             android:id="@+id/btnToggleSettings"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
@@ -954,20 +972,6 @@
                                 android:layout_weight="1"
                                 android:text="Mute Artist" />
                         </LinearLayout>
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnCopyDriveLog"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:text="Copy Diagnostics Log (4 Modules)"
-                            android:textAllCaps="false"
-                            android:textColor="#93C5FD"
-                            android:textSize="11.5sp"
-                            app:backgroundTint="#172033"
-                            app:cornerRadius="12dp" />
 
                         <!-- Collapsible Spotify Account & Setup Drawer (Auto-Collapsed When Connected) -->
                         <View

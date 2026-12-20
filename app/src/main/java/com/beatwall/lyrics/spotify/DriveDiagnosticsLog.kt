@@ -136,11 +136,11 @@ object DriveDiagnosticsLog {
         } catch (_: Throwable) {
             null
         }
-        val verName = pkgInfo?.versionName ?: "31.1.7"
+        val verName = pkgInfo?.versionName ?: "31.1.8"
         val verCode = try {
-            pkgInfo?.longVersionCode ?: 229L
+            pkgInfo?.longVersionCode ?: 230L
         } catch (_: Throwable) {
-            229L
+            230L
         }
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val thermal = try {

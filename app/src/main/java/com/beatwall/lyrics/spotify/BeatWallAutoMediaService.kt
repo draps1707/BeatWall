@@ -681,6 +681,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {
         override fun onPlay() {
+            if (isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) {
+                DriveDiagnosticsLog.record(applicationContext, "ON_PLAY", "Skipped: BeatFlow roll already in flight")
+                return
+            }
             val prevManualPauseMs = userPausedAtMs
             userPausedAtMs = 0L
             wasPlayingBeforeLastPause = false
