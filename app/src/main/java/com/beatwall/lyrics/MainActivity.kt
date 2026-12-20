@@ -801,26 +801,34 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnManageDjBrain.setOnClickListener { showDjBrainDialog() }
         btnSensoryExtras.setOnClickListener { showSensoryExtrasDialog() }
         btnCopyDriveLog.setOnClickListener {
-            btnCopyDriveLog.isEnabled = false
-            moodUiScope.launch {
-                val report = withContext(Dispatchers.IO) {
-                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.buildShareableReport(applicationContext)
+            val allChannels = com.beatwall.lyrics.spotify.DiagChannel.values()
+            val labels = allChannels.map { it.label }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Copy Diagnostics Black-Box")
+                .setItems(labels) { _, which ->
+                    val picked = allChannels[which]
+                    btnCopyDriveLog.isEnabled = false
+                    moodUiScope.launch {
+                        val report = withContext(Dispatchers.IO) {
+                            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.buildShareableReport(applicationContext, picked)
+                        }
+                        if (isDestroyed || isFinishing) return@launch
+                        btnCopyDriveLog.isEnabled = true
+                        try {
+                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall ${picked.label}", report))
+                            Toast.makeText(this@MainActivity, "${picked.label} log copied — paste in Gemini", Toast.LENGTH_LONG).show()
+                        } catch (_: Throwable) {
+                            Toast.makeText(this@MainActivity, "Could not copy log", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
-                if (isDestroyed || isFinishing) return@launch
-                btnCopyDriveLog.isEnabled = true
-                try {
-                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall Drive Log", report))
-                    Toast.makeText(this@MainActivity, "Drive Black-Box copied — paste in Gemini", Toast.LENGTH_LONG).show()
-                } catch (_: Throwable) {
-                    Toast.makeText(this@MainActivity, "Could not copy Drive Log", Toast.LENGTH_SHORT).show()
+                .setNeutralButton("Clear All Logs") { _, _ ->
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
+                    Toast.makeText(this, "All 4 diagnostic logs cleared", Toast.LENGTH_SHORT).show()
                 }
-            }
-        }
-        btnCopyDriveLog.setOnLongClickListener {
-            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
-            Toast.makeText(this@MainActivity, "Drive Black-Box log cleared", Toast.LENGTH_SHORT).show()
-            true
+                .setNegativeButton("Cancel", null)
+                .show()
         }
         btnBtAutoPlayDevices.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&

@@ -17,7 +17,9 @@ import android.net.Uri
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -64,8 +66,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     @Volatile private var androidAutoConnected: Boolean = false
     @Volatile private var userPausedAtMs: Long = 0L
     @Volatile private var lastMirroredWasPlaying: Boolean = false
-    @Volatile private var passiveResumeJob: Job? = null
-    @Volatile private var voicePauseCheckJob: Job? = null
+    @Volatile private var wasPlayingBeforeLastPause: Boolean = false
+    @Volatile private var assistantAudioActive: Boolean = false
+    @Volatile private var playbackCallbackRegistered: Boolean = false
+    @Volatile private var assistantResumeJob: Job? = null
     @Volatile private var autoConnectJob: Job? = null
     private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
@@ -133,11 +137,13 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         mainHandler.removeCallbacks(clearTransientStatusRunnable)
         mainHandler.removeCallbacks(playbackWatchdogRunnable)
         DriveDiagnosticsLog.record(applicationContext, "AA_DESTROY", "Service destroyed (wasConnected=$androidAutoConnected)", flushNow = true)
+        unregisterAssistantPlaybackCallback()
         androidAutoConnected = false
         isAndroidAutoConnectedNow = false
         lastMirroredWasPlaying = false
-        passiveResumeJob?.cancel()
-        voicePauseCheckJob?.cancel()
+        wasPlayingBeforeLastPause = false
+        assistantAudioActive = false
+        assistantResumeJob?.cancel()
         autoConnectJob?.cancel()
         tracker.removeListener(this)
         serviceScope.cancel()
@@ -186,24 +192,22 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 )
             }
             if (state.isPlaying) {
+                wasPlayingBeforeLastPause = false
                 val activeSlotName = MoodDialMatrix.detectMicroSlot(applicationContext).name
                 SpotifyPrefsStore.recordLastPlayingSlot(applicationContext, activeSlotName)
                 if (activeSlotName != lastNotifiedDriveSlot) {
                     lastNotifiedDriveSlot = activeSlotName
                     try { notifyChildrenChanged(TAB_DRIVE) } catch (_: Throwable) {}
                 }
-                passiveResumeJob?.cancel()
-                passiveResumeJob = null
-                voicePauseCheckJob?.cancel()
-                voicePauseCheckJob = null
+                assistantResumeJob?.cancel()
+                assistantResumeJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
             } else if (prevWasPlaying &&
                 (androidAutoConnected || isActuallyInCarMode()) &&
-                SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
                 !isRollingCommand &&
-                (nowElapsed - maxOf(userPausedAtMs, externalUserPausedAtMs)) > 4_000L
+                (nowElapsed - externalUserPausedAtMs) > 3_500L
             ) {
-                schedulePassiveCarResumeGuard(pauseStampMs = nowElapsed, reason = "transient_audio_focus")
+                wasPlayingBeforeLastPause = true
             }
             val artistClean = formatCompactArtist(state.artist)
             val displaySubtitle = transientStatusText ?: artistClean
@@ -338,6 +342,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (pkgLower.contains("gearhead") || pkgLower.contains("projection") || pkgLower.contains("car") || pkgLower.contains("auto")) {
             androidAutoConnected = true
             isAndroidAutoConnectedNow = true
+            registerAssistantPlaybackCallback()
             SpotifyPrefsStore.setAudioRouteContext(applicationContext, "CAR")
             DriveDiagnosticsLog.record(applicationContext, "AA_CONNECT", "onGetRoot pkg=$clientPackageName carUi=${isActuallyInCarMode()}", flushNow = true)
             scheduleAutoPlayOnCarConnect()
@@ -376,13 +381,65 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
      * Waits 2.5s for car audio handshake, respects 10-min cooldown & phone calls,
      * resumes paused track first, else rolls Auto-Pilot (Morning Sacred or AI DJ Drive).
      */
-    private fun isVoiceOrMicActive(): Boolean {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        return try {
-            val micActive = am.activeRecordingConfigurations.isNotEmpty()
-            micActive || isPhoneCallActive()
+    /**
+     * BeatWall v31.1.6 — Event-driven, zero-limit Gemini / Voice / Call playback observer (ZERO requestAudioFocus!).
+     * Never interrupts while user is speaking (even 60s+) and never fights manual Pause.
+     * Fires the exact millisecond USAGE_ASSISTANT / USAGE_VOICE_COMMUNICATION audio starts & stops,
+     * then cleanly resumes music 1.5s after Gemini finishes replying (even after a 2+ minute answer).
+     */
+    private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            if (!androidAutoConnected && !isActuallyInCarMode()) return
+            val list = configs ?: emptyList()
+            val assistantNow = list.any { cfg ->
+                val u = cfg.audioAttributes.usage
+                u == AudioAttributes.USAGE_ASSISTANT ||
+                    u == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY ||
+                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION
+            }
+            val prev = assistantAudioActive
+            assistantAudioActive = assistantNow
+            if (assistantNow && !prev) {
+                assistantResumeJob?.cancel()
+                assistantResumeJob = null
+                DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "ASSISTANT_AUDIO",
+                    "Gemini/Voice reply STARTED (wasPlaying=$wasPlayingBeforeLastPause)"
+                )
+            } else if (!assistantNow && prev) {
+                DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "ASSISTANT_AUDIO",
+                    "Gemini/Voice reply ENDED (wasPlaying=$wasPlayingBeforeLastPause)"
+                )
+                if (wasPlayingBeforeLastPause &&
+                    SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
+                    !isRollingCommand
+                ) {
+                    schedulePostAssistantResume()
+                }
+            }
+        }
+    }
+
+    private fun registerAssistantPlaybackCallback() {
+        if (playbackCallbackRegistered) return
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            am.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+            playbackCallbackRegistered = true
         } catch (_: Throwable) {
-            isPhoneCallActive()
+        }
+    }
+
+    private fun unregisterAssistantPlaybackCallback() {
+        if (!playbackCallbackRegistered) return
+        playbackCallbackRegistered = false
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            am.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+        } catch (_: Throwable) {
         }
     }
 
@@ -460,58 +517,30 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
     }
 
-    /**
-     * BeatWall v31.1.4 — Smart Gemini / Voice-Assistant & Car-Reverse Auto-Resume Guard (ZERO requestAudioFocus!).
-     * Waits patiently up to 35s while Gemini is listening (active mic) or speaking (am.isMusicActive while Spotify paused),
-     * then sends a single clean resume once voice/calls clear. Respects deliberate manual pauses.
-     */
-    private fun schedulePassiveCarResumeGuard(pauseStampMs: Long, reason: String = "transient") {
-        if (passiveResumeJob?.isActive == true) return
+    private fun schedulePostAssistantResume() {
+        assistantResumeJob?.cancel()
         val appCtx = applicationContext
-        DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Armed ($reason)")
-        passiveResumeJob = serviceScope.launch {
-            var sawVoiceOrTts = false
-            var quietChecks = 0
-            val deadlineMs = System.currentTimeMillis() + 35_000L
-            delay(1_400L)
-            while (System.currentTimeMillis() < deadlineMs) {
-                if ((!androidAutoConnected && !isActuallyInCarMode()) || isRollingCommand) return@launch
-                if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
-                if (maxOf(userPausedAtMs, externalUserPausedAtMs) >= pauseStampMs - 3_500L) {
-                    DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Aborted: manual user pause detected")
-                    return@launch
-                }
-                val live = tracker.getCurrentState()
-                if (live != null && live.isPlaying) {
-                    DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Already playing again")
-                    return@launch
-                }
-                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                val micOrCall = isVoiceOrMicActive()
-                val ttsSpeaking = (am?.isMusicActive == true) && (live?.isPlaying != true)
-                if (micOrCall || ttsSpeaking) {
-                    sawVoiceOrTts = true
-                    quietChecks = 0
-                } else {
-                    quietChecks++
-                    // If Gemini/voice was active, wait 1 quiet cycle (~1.2s) after it finishes;
-                    // for silent reverse-chime pauses, wait 2 checks (~2.6s) before resuming.
-                    val neededQuiet = if (sawVoiceOrTts) 1 else 2
-                    if (quietChecks >= neededQuiet) {
-                        val ok = tracker.resumePlayback()
-                        val webOk = if (!ok) SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx) else false
-                        DriveDiagnosticsLog.record(
-                            appCtx,
-                            "VOICE_GUARD",
-                            "Auto-resumed (sawVoice=$sawVoiceOrTts localOk=$ok webOk=$webOk)",
-                            flushNow = true
-                        )
-                        return@launch
-                    }
-                }
-                delay(1_200L)
+        assistantResumeJob = serviceScope.launch {
+            delay(1_500L)
+            if ((!androidAutoConnected && !isActuallyInCarMode()) || isRollingCommand) return@launch
+            if (assistantAudioActive || isPhoneCallActive()) return@launch
+            if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
+            val live = tracker.getCurrentState()
+            if (live != null && live.isPlaying) {
+                wasPlayingBeforeLastPause = false
+                return@launch
             }
-            DriveDiagnosticsLog.record(appCtx, "VOICE_GUARD", "Timed out after 35s (sawVoice=$sawVoiceOrTts)")
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am?.isMusicActive == true) return@launch
+            wasPlayingBeforeLastPause = false
+            val ok = tracker.resumePlayback()
+            val webOk = if (!ok) SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx) else false
+            DriveDiagnosticsLog.record(
+                appCtx,
+                "ASSISTANT_AUDIO",
+                "Auto-resumed after Gemini/Voice reply (localOk=$ok webOk=$webOk)",
+                flushNow = true
+            )
         }
     }
 
@@ -654,8 +683,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         override fun onPlay() {
             val prevManualPauseMs = userPausedAtMs
             userPausedAtMs = 0L
-            passiveResumeJob?.cancel()
-            voicePauseCheckJob?.cancel()
+            wasPlayingBeforeLastPause = false
+            assistantResumeJob?.cancel()
             val cur = tracker.getCurrentState()
             if (cur != null && cur.isPlaying) {
                 DriveDiagnosticsLog.record(applicationContext, "ON_PLAY", "Already playing '${cur.title.take(32)}'")
@@ -680,38 +709,18 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
 
         override fun onPause() {
-            val pauseTs = System.currentTimeMillis()
-            userPausedAtMs = pauseTs
-            passiveResumeJob?.cancel()
-            voicePauseCheckJob?.cancel()
+            userPausedAtMs = System.currentTimeMillis()
+            assistantResumeJob?.cancel()
             val wasPlaying = tracker.getCurrentState()?.isPlaying == true || lastMirroredWasPlaying
-            DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "onPause received (wasPlaying=$wasPlaying micNow=${isVoiceOrMicActive()})")
+            wasPlayingBeforeLastPause = wasPlaying
+            DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "onPause received (wasPlaying=$wasPlaying)")
             tracker.pauseIfPlaying()
-            // BeatWall v31.1.4: If Android Auto dispatched onPause() because the user tapped Gemini/Voice mic,
-            // mic recording starts within ~650ms — detect it so we auto-resume cleanly once Gemini finishes!
-            if (wasPlaying && (androidAutoConnected || isActuallyInCarMode()) &&
-                SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext)
-            ) {
-                voicePauseCheckJob = serviceScope.launch {
-                    for (waitMs in longArrayOf(450L, 650L)) {
-                        delay(waitMs)
-                        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        val ttsOrVoice = isVoiceOrMicActive() ||
-                            (am?.isMusicActive == true && tracker.getCurrentState()?.isPlaying != true)
-                        if (ttsOrVoice) {
-                            DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "Gemini/Voice detected -> arming auto-resume")
-                            userPausedAtMs = 0L
-                            schedulePassiveCarResumeGuard(pauseStampMs = pauseTs, reason = "gemini_onPause")
-                            return@launch
-                        }
-                    }
-                }
-            }
         }
 
         override fun onStop() {
             userPausedAtMs = System.currentTimeMillis()
-            passiveResumeJob?.cancel()
+            wasPlayingBeforeLastPause = false
+            assistantResumeJob?.cancel()
             tracker.pauseIfPlaying()
         }
 

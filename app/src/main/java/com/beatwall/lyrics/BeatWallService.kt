@@ -1104,7 +1104,16 @@ class BeatWallService : WallpaperService() {
 
         override fun onVisibilityChanged(visible: Boolean) {
             postRender {
+                val prevVis = this.visible
                 this.visible = visible
+                if (visible != prevVis) {
+                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                        applicationContext,
+                        "WP_VIS",
+                        "vis=$visible mode=${auraConfig.mode.name} playing=${activeState?.isPlaying == true} hot=${deviceSense.isHot} car=${refreshCarAudioModeIfStale()}",
+                        channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                    )
+                }
                 if (visible) {
                     renderHandler.removeCallbacks(trimIdleBackdropsRunnable)
                     val hiddenMs = if (lastHiddenAtMs > 0L) SystemClock.elapsedRealtime() - lastHiddenAtMs else 0L

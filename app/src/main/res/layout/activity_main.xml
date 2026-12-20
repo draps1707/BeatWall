@@ -962,7 +962,7 @@
                             android:layout_marginTop="8dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:text="Copy Drive Black-Box Log"
+                            android:text="Copy Diagnostics Log (4 Modules)"
                             android:textAllCaps="false"
                             android:textColor="#93C5FD"
                             android:textSize="11.5sp"

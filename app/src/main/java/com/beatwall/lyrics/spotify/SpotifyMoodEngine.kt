@@ -412,12 +412,11 @@ object SpotifyMoodEngine {
             } else {
                 triggerSpotifyMood(context, preset)
             }
-            DriveDiagnosticsLog.record(
-                context,
-                "ROLL",
-                "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(40)}' msg='${result.message.take(45)}'",
-                flushNow = true
-            )
+            val rollSummary = "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(40)}' msg='${result.message.take(45)}'"
+            DriveDiagnosticsLog.record(context, "ROLL", rollSummary, flushNow = true, channel = DiagChannel.BRAIN)
+            if (BeatWallAutoMediaService.isAndroidAutoConnectedNow) {
+                DriveDiagnosticsLog.record(context, "ROLL", rollSummary, flushNow = true, channel = DiagChannel.DRIVE)
+            }
             return@withContext result
         } finally {
             activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
@@ -3167,7 +3166,7 @@ object SpotifyMoodEngine {
                 val preset = MoodPreset.fromId(staleId)
                 val plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
                 val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
-                DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} (car=$isCarRoute)")
+                DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} (car=$isCarRoute)", channel = DiagChannel.BRAIN)
                 val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
                     TARGET_TRACKS_SLEEP
                 } else {

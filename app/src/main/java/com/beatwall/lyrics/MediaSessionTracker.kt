@@ -756,6 +756,12 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
                     lastUpdateElapsedMs = syncedElapsed,
                     playbackSpeed = syncedSpeed
                 )
+                com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                    appContext,
+                    "LYRICS_DONE",
+                    "title='${clean.title.take(36)}' artist='${clean.artist.take(26)}' lines=${lyrics.size} synced=${lyrics.any { it.timeMs > 0L }}",
+                    channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
+                )
                 notifyListeners(currentState)
                 // BeatWall v31.1 — Predictively pre-fetch next 2 tracks only on unmetered/Wi-Fi so slow mobile data stays free for Spotify
                 if (isOnUnmeteredWifi()) scope.launch {
