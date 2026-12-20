@@ -107,7 +107,8 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
             try {
                 // Wait 1.8s for Android Auto / Galaxy Buds audio route to settle
                 delay(1800L)
-                // Re-check that user didn't already start music manually during the 1.8s settle
+                // Re-check that user or Android Auto didn't already start music/roll during the 1.8s settle
+                if (SpotifyMoodEngine.isRollInFlightOrRecent()) return@launch
                 val amLater = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 if (amLater?.isMusicActive == true) return@launch
 

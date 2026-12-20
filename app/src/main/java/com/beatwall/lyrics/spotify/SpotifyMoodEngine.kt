@@ -94,7 +94,16 @@ object SpotifyMoodEngine {
     @Volatile private var lastQueuePublishedAtMs: Long = 0L
     @Volatile private var lastAutoRefillMs: Long = 0L
     private val isAutoRefilling = AtomicBoolean(false)
+    private val rollInFlight = AtomicBoolean(false)
+    @Volatile private var lastRollStartedAtMs: Long = 0L
     private val launchGeneration = AtomicLong(0L)
+
+    /** Shared guard preventing BluetoothMoodReceiver and BeatWallAutoMediaService from double-rolling on car start. */
+    fun isRollInFlightOrRecent(windowMs: Long = 15_000L): Boolean {
+        if (rollInFlight.get()) return true
+        val last = lastRollStartedAtMs
+        return last > 0L && (System.currentTimeMillis() - last) < windowMs
+    }
     private val recentShortSkipTimesAndIds = ArrayDeque<Pair<Long, String>>()
     @Volatile private var lastSkipPivotMs: Long = 0L
     private val isPivoting = AtomicBoolean(false)
@@ -312,24 +321,30 @@ object SpotifyMoodEngine {
     }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
-        val pref = SpotifyPrefsStore.getPlayerPref(context)
-        val useYouTubeMusic = when (pref) {
-            MoodPlayerPref.YT_MUSIC -> true
-            MoodPlayerPref.SPOTIFY -> false
-            MoodPlayerPref.AUTO -> {
-                val lastPkg = SpotifyPrefsStore.getLastPlayerPackage(context)
-                if (!SpotifyPrefsStore.isConnected(context)) {
-                    true
-                } else {
-                    lastPkg == PKG_YT_MUSIC
+        rollInFlight.set(true)
+        lastRollStartedAtMs = System.currentTimeMillis()
+        try {
+            val pref = SpotifyPrefsStore.getPlayerPref(context)
+            val useYouTubeMusic = when (pref) {
+                MoodPlayerPref.YT_MUSIC -> true
+                MoodPlayerPref.SPOTIFY -> false
+                MoodPlayerPref.AUTO -> {
+                    val lastPkg = SpotifyPrefsStore.getLastPlayerPackage(context)
+                    if (!SpotifyPrefsStore.isConnected(context)) {
+                        true
+                    } else {
+                        lastPkg == PKG_YT_MUSIC
+                    }
                 }
             }
-        }
 
-        if (useYouTubeMusic) {
-            return@withContext triggerYouTubeMusicMood(context, preset)
+            if (useYouTubeMusic) {
+                return@withContext triggerYouTubeMusicMood(context, preset)
+            }
+            return@withContext triggerSpotifyMood(context, preset)
+        } finally {
+            rollInFlight.set(false)
         }
-        return@withContext triggerSpotifyMood(context, preset)
     }
 
     /**
@@ -654,6 +669,25 @@ object SpotifyMoodEngine {
         val artistCounts = HashMap<String, Int>()
         val defaultMaxPerArtist = if (blueprint.intent == "ALBUM") 8 else 2
 
+        val sacredDeityFilter: Pair<Set<String>, List<Regex>>? = if (plan.isSacredSearch) {
+            val qLow = blueprint.cleanQuery.lowercase(Locale.US)
+            val deityGroups = mapOf(
+                "ram" to setOf("ram", "rama", "raghunandan", "ayodhya", "siya", "hanuman", "bajrang"),
+                "shiv" to setOf("shiv", "shiva", "mahadev", "bholenath", "shankar", "rudra", "mahakal", "tandav"),
+                "ganesh" to setOf("ganesh", "ganesha", "ganpati", "bappa", "gajanana", "vinayak", "vighnaharta"),
+                "krishna" to setOf("krishna", "kanha", "govinda", "madhava", "radha", "radhe", "gopala"),
+                "devi" to setOf("devi", "durga", "kali", "shakti", "mahishasura", "bhavani", "navratri"),
+                "jagannath" to setOf("jagannath", "kalia", "puri", "nilachala")
+            )
+            val requestedDeities = deityGroups.filterValues { kws -> kws.any { qLow.contains(it) } }.keys
+            if (requestedDeities.size == 1) {
+                val req = requestedDeities.first()
+                val allowedKws = deityGroups[req] ?: emptySet()
+                val otherRegexes = deityGroups.filterKeys { it != req }.values.flatten().map { Regex("\\b$it") }
+                allowedKws to otherRegexes
+            } else null
+        } else null
+
         fun collect(enforceVault: Boolean, enforceStrictCore: Boolean, enforceExcludes: Boolean) {
             for (t in scoredCandidates) {
                 if (chosen.size >= targetSize) break
@@ -671,26 +705,12 @@ object SpotifyMoodEngine {
                 if (plan.isSacredSearch && !blueprint.allowRemixesMashups && !MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName)) continue
                 val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
                 if (enforceExcludes && excludeTermsLow.any { ex -> hay.contains(ex) }) continue
-                // BeatWall v30.1 — Strict Deity Lock on sacred custom searches (prevents Ram -> Shiv drift)
-                if (enforceExcludes && plan.isSacredSearch) {
-                    val qLow = blueprint.cleanQuery.lowercase(Locale.US)
-                    val deityGroups = mapOf(
-                        "ram" to setOf("ram", "rama", "raghunandan", "ayodhya", "siya", "hanuman", "bajrang"),
-                        "shiv" to setOf("shiv", "shiva", "mahadev", "bholenath", "shankar", "rudra", "mahakal", "tandav"),
-                        "ganesh" to setOf("ganesh", "ganesha", "ganpati", "bappa", "gajanana", "vinayak", "vighnaharta"),
-                        "krishna" to setOf("krishna", "kanha", "govinda", "madhava", "radha", "radhe", "gopala"),
-                        "devi" to setOf("devi", "durga", "kali", "shakti", "mahishasura", "bhavani", "navratri"),
-                        "jagannath" to setOf("jagannath", "kalia", "puri", "nilachala")
-                    )
-                    val requestedDeities = deityGroups.filterValues { kws -> kws.any { qLow.contains(it) } }.keys
-                    if (requestedDeities.size == 1) {
-                        val req = requestedDeities.first()
-                        val allowedKws = deityGroups[req] ?: emptySet()
-                        val otherKws = deityGroups.filterKeys { it != req }.values.flatten()
-                        val hitsOther = otherKws.any { kw -> Regex("\\b$kw").containsMatchIn(hay) }
-                        val hitsReq = allowedKws.any { kw -> hay.contains(kw) }
-                        if (hitsOther && !hitsReq) continue
-                    }
+                // BeatWall v30.1 — Strict Deity Lock on sacred custom searches (precompiled once above)
+                if (enforceExcludes && sacredDeityFilter != null) {
+                    val (allowedKws, otherRegexes) = sacredDeityFilter
+                    val hitsOther = otherRegexes.any { rx -> rx.containsMatchIn(hay) }
+                    val hitsReq = allowedKws.any { kw -> hay.contains(kw) }
+                    if (hitsOther && !hitsReq) continue
                 }
                 if (enforceStrictCore && plan.coreTokens.isNotEmpty() && !isTargetArtist && !blueprint.seedFromNowPlaying) {
                     val hasCore = plan.coreTokens.any { hay.contains(it) }
@@ -882,10 +902,12 @@ object SpotifyMoodEngine {
                 if (t.id in usedTrackIds) continue
                 if (t.name.trim().lowercase(Locale.US) == curTitleLow) continue
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
+                if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                 if (enforceVault && (t.id in recentIds || t.id in localVaultIds)) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = true, allowRemixes = false)) continue
                 if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName)) continue
+                if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                 if (MoodDialMatrix.detectMicroSlot(context).isSacredLocked && !MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName)) continue
                 val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                 if (root.isNotBlank() && root in usedTitleRoots) continue
@@ -1158,7 +1180,7 @@ object SpotifyMoodEngine {
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
             if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
-                val curWin = MoodDialMatrix.detectMicroSlot(context).window
+                val curWin = MoodDialMatrix.detectLiveWindow(context)
                 val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                     .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
@@ -2893,7 +2915,7 @@ object SpotifyMoodEngine {
                     val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys)
                     val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
                     val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep))
-                    if (preWarmedRolls.size >= 3 && preset.id !in preWarmedRolls) {
+                    if (preWarmedRolls.size >= 3 && !preWarmedRolls.containsKey(preset.id)) {
                         val oldest = preWarmedRolls.entries.minByOrNull { it.value.createdAtMs }?.key
                         if (oldest != null) preWarmedRolls.remove(oldest)
                     }

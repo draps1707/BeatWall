@@ -361,7 +361,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (!SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(appCtx)) return
         val now = System.currentTimeMillis()
         if (now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 10L * 60L * 1000L) return
-        if (isPhoneCallActive() || isRollingCommand) return
+        if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) return
         val curLive = tracker.getCurrentState()
         if (curLive != null && curLive.isPlaying) return
 
@@ -369,7 +369,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         autoConnectJob?.cancel()
         autoConnectJob = serviceScope.launch {
             delay(2_500L)
-            if (isPhoneCallActive() || isRollingCommand) return@launch
+            if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) return@launch
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am?.isMusicActive == true) return@launch
             val liveAfter = tracker.getCurrentState()

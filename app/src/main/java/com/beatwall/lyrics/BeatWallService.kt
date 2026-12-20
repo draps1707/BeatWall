@@ -153,6 +153,7 @@ class BeatWallService : WallpaperService() {
             }
         }
         private val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        private val vibratorService: Vibrator? by lazy { getSystemService(Vibrator::class.java) }
         private var auraConfig: AuraConfig = AuraPreferences.load(applicationContext)
         private var lyricsOffsetMs: Long = GalleryPreferences.getLyricsOffsetMs(applicationContext).toLong()
         private var targetPageOffset = 0f
@@ -848,6 +849,9 @@ class BeatWallService : WallpaperService() {
 
         private val systemReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_BATTERY_CHANGED && !visible && !powerManager.isInteractive) {
+                    return
+                }
                 postRender {
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_OFF -> {
@@ -859,6 +863,7 @@ class BeatWallService : WallpaperService() {
                             return@postRender
                         }
                         Intent.ACTION_SCREEN_ON -> {
+                            updateBatteryFlags(null)
                             if (auraConfig.mode == WallpaperMode.AURA) {
                                 auraEngine.ensureNextPrefetched()
                             }
@@ -892,7 +897,17 @@ class BeatWallService : WallpaperService() {
         }
 
         fun trimMemoryCaches() {
-            artProcessor.releaseCircadian()
+            postRender {
+                artProcessor.releaseCircadian()
+                if (!visible) {
+                    try { backdropCacheBmp0?.recycle() } catch (_: Throwable) {}
+                    try { backdropCacheBmp1?.recycle() } catch (_: Throwable) {}
+                    backdropCacheBmp0 = null
+                    backdropCacheKey0 = null
+                    backdropCacheBmp1 = null
+                    backdropCacheKey1 = null
+                }
+            }
         }
 
         override fun onCreate(surfaceHolder: SurfaceHolder?) {
@@ -1930,7 +1945,7 @@ class BeatWallService : WallpaperService() {
                     if (nowHMs - lastBeatHapticMs >= 280L) {
                         lastBeatHapticMs = nowHMs
                         try {
-                            val vib = getSystemService(Vibrator::class.java)
+                            val vib = vibratorService
                             if (vib != null && vib.hasVibrator()) {
                                 vib.vibrate(VibrationEffect.createOneShot(10L, 28))
                             }
