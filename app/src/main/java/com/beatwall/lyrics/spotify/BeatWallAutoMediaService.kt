@@ -21,7 +21,9 @@ import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.AudioRecordingConfiguration
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.support.v4.media.MediaBrowserCompat
@@ -69,7 +71,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     @Volatile private var lastMirroredWasPlaying: Boolean = false
     @Volatile private var wasPlayingBeforeLastPause: Boolean = false
     @Volatile private var assistantAudioActive: Boolean = false
+    @Volatile private var assistantAudioStartedAtMs: Long = 0L
+    @Volatile private var assistantMicRecording: Boolean = false
     @Volatile private var playbackCallbackRegistered: Boolean = false
+    @Volatile private var recordingCallbackRegistered: Boolean = false
     @Volatile private var assistantResumeJob: Job? = null
     @Volatile private var autoConnectJob: Job? = null
     private val commandSeq = AtomicLong(0L)
@@ -160,18 +165,19 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         lastMirroredWasPlaying = false
         wasPlayingBeforeLastPause = false
         assistantAudioActive = false
+        assistantAudioStartedAtMs = 0L
+        assistantMicRecording = false
         assistantResumeJob?.cancel()
         autoConnectJob?.cancel()
         tracker.removeListener(this)
         serviceScope.cancel()
         mediaSession.isActive = false
         mediaSession.release()
-        cachedAutoArtBmp?.let { try { if (!it.isRecycled) it.recycle() } catch (_: Throwable) {} }
+        // BeatWall v31.2.6: Never call .recycle() on Bitmaps handed to MediaDescriptionCompat /
+        // MediaSessionCompat — Android Auto may still parcel them across Binder IPC.
+        // Clearing references lets Android's NativeAllocationRegistry/GC reclaim them safely.
         cachedAutoArtBmp = null
         cachedAutoArtKey = ""
-        for (bmp in iconCache.values) {
-            try { if (!bmp.isRecycled) bmp.recycle() } catch (_: Throwable) {}
-        }
         iconCache.clear()
         super.onDestroy()
     }
@@ -404,6 +410,65 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
      * Fires the exact millisecond USAGE_ASSISTANT / USAGE_VOICE_COMMUNICATION audio starts & stops,
      * then cleanly resumes music 1.5s after Gemini finishes replying (even after a 2+ minute answer).
      */
+    private fun hasActiveVoiceRecording(configs: List<AudioRecordingConfiguration>?): Boolean {
+        val list = configs ?: return false
+        return list.any { cfg ->
+            try {
+                // Ignore silenced captures and passive always-on hotword detector (source 1999).
+                !cfg.isClientSilenced && cfg.clientAudioSource != 1999
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    private fun isAssistantMicRecordingNow(): Boolean {
+        if (assistantMicRecording) return true
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            hasActiveVoiceRecording(am.activeRecordingConfigurations)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * BeatWall v31.2.6 — Microphone recording observer for steering-wheel Assistant / Gemini.
+     * Prevents BeatWall from resuming Spotify while the user is speaking into the car mic
+     * after the 0.8s "ding / mic open" chime ends.
+     */
+    private val audioRecordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+            if (!androidAutoConnected && !isActuallyInCarMode()) return
+            val micNow = hasActiveVoiceRecording(configs)
+            val prev = assistantMicRecording
+            assistantMicRecording = micNow
+            if (micNow && !prev) {
+                assistantResumeJob?.cancel()
+                assistantResumeJob = null
+                DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "ASSISTANT_MIC",
+                    "Mic listening STARTED (wasPlaying=$wasPlayingBeforeLastPause)"
+                )
+            } else if (!micNow && prev) {
+                DriveDiagnosticsLog.record(
+                    applicationContext,
+                    "ASSISTANT_MIC",
+                    "Mic listening ENDED (wasPlaying=$wasPlayingBeforeLastPause assistantAudio=$assistantAudioActive)"
+                )
+                if (!assistantAudioActive &&
+                    wasPlayingBeforeLastPause &&
+                    SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
+                    !isRollingCommand
+                ) {
+                    // Give Gemini 4.0s to start its spoken TTS reply before assuming silent cancel.
+                    schedulePostAssistantResume(delayMs = 4_000L)
+                }
+            }
+        }
+    }
+
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!androidAutoConnected && !isActuallyInCarMode()) return
@@ -417,46 +482,73 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             val prev = assistantAudioActive
             assistantAudioActive = assistantNow
             if (assistantNow && !prev) {
+                assistantAudioStartedAtMs = SystemClock.elapsedRealtime()
                 assistantResumeJob?.cancel()
                 assistantResumeJob = null
                 DriveDiagnosticsLog.record(
                     applicationContext,
                     "ASSISTANT_AUDIO",
-                    "Gemini/Voice reply STARTED (wasPlaying=$wasPlayingBeforeLastPause)"
+                    "Gemini/Voice reply STARTED (wasPlaying=$wasPlayingBeforeLastPause mic=$assistantMicRecording)"
                 )
             } else if (!assistantNow && prev) {
+                val durMs = if (assistantAudioStartedAtMs > 0L) {
+                    (SystemClock.elapsedRealtime() - assistantAudioStartedAtMs).coerceAtLeast(0L)
+                } else 0L
+                val isShortChime = durMs in 1L..1_299L
+                val micNow = isAssistantMicRecordingNow()
                 DriveDiagnosticsLog.record(
                     applicationContext,
                     "ASSISTANT_AUDIO",
-                    "Gemini/Voice reply ENDED (wasPlaying=$wasPlayingBeforeLastPause)"
+                    "Gemini/Voice reply ENDED (dur=${durMs}ms chime=$isShortChime mic=$micNow wasPlaying=$wasPlayingBeforeLastPause)"
                 )
-                if (wasPlayingBeforeLastPause &&
+                if (!micNow &&
+                    wasPlayingBeforeLastPause &&
                     SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
                     !isRollingCommand
                 ) {
-                    schedulePostAssistantResume()
+                    // BeatWall v31.2.6: Short (<1.3s) USAGE_ASSISTANT burst is almost always the
+                    // steering-wheel "ding / mic open" chime — wait 6.5s so the user can speak
+                    // without Spotify grabbing audio focus and cancelling Gemini.
+                    val resumeDelayMs = if (isShortChime) 6_500L else 1_500L
+                    schedulePostAssistantResume(delayMs = resumeDelayMs)
                 }
             }
         }
     }
 
     private fun registerAssistantPlaybackCallback() {
-        if (playbackCallbackRegistered) return
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
-            am.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
-            playbackCallbackRegistered = true
-        } catch (_: Throwable) {
+        if (!playbackCallbackRegistered) {
+            try {
+                am.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+                playbackCallbackRegistered = true
+            } catch (_: Throwable) {
+            }
+        }
+        if (!recordingCallbackRegistered) {
+            try {
+                am.registerAudioRecordingCallback(audioRecordingCallback, mainHandler)
+                recordingCallbackRegistered = true
+            } catch (_: Throwable) {
+            }
         }
     }
 
     private fun unregisterAssistantPlaybackCallback() {
-        if (!playbackCallbackRegistered) return
-        playbackCallbackRegistered = false
         val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
-            am.unregisterAudioPlaybackCallback(audioPlaybackCallback)
-        } catch (_: Throwable) {
+        if (playbackCallbackRegistered) {
+            playbackCallbackRegistered = false
+            try {
+                am.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+            } catch (_: Throwable) {
+            }
+        }
+        if (recordingCallbackRegistered) {
+            recordingCallbackRegistered = false
+            try {
+                am.unregisterAudioRecordingCallback(audioRecordingCallback)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -544,13 +636,13 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
     }
 
-    private fun schedulePostAssistantResume() {
+    private fun schedulePostAssistantResume(delayMs: Long = 1_500L) {
         assistantResumeJob?.cancel()
         val appCtx = applicationContext
         assistantResumeJob = serviceScope.launch {
-            delay(1_500L)
+            delay(delayMs)
             if ((!androidAutoConnected && !isActuallyInCarMode()) || isRollingCommand) return@launch
-            if (assistantAudioActive || isPhoneCallActive()) return@launch
+            if (assistantAudioActive || isAssistantMicRecordingNow() || isPhoneCallActive()) return@launch
             if (!SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(appCtx)) return@launch
             val live = tracker.getCurrentState()
             if (live != null && live.isPlaying) {
@@ -1458,9 +1550,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         if (iconCache.size >= 48) {
             val staleKey = iconCache.keys.firstOrNull { it != key }
             if (staleKey != null) {
-                iconCache.remove(staleKey)?.let { oldBmp ->
-                    try { if (!oldBmp.isRecycled) oldBmp.recycle() } catch (_: Throwable) {}
-                }
+                // BeatWall v31.2.6: Drop reference only (no .recycle()) so in-flight
+                // Android Auto Binder Parcel writes never crash on a recycled bitmap.
+                iconCache.remove(staleKey)
             }
         }
         iconCache[key] = bmp
