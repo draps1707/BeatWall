@@ -796,7 +796,7 @@ object SpotifyMoodEngine {
             val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
 
             var score = Random.nextFloat() * 0.40f
-            if (bestMatchTrack != null && t.id == bestMatchTrack.id) score += 5.0f
+            if (bestMatchTrack?.id == t.id) score += 5.0f
             if (isTargetArtist) score += 4.2f
             if (t.id in directBestIds) score += 2.3f
             if (t.id in localVaultMatchIds) score += 1.5f
