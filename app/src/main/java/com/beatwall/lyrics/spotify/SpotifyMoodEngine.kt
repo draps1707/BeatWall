@@ -565,7 +565,7 @@ object SpotifyMoodEngine {
                 putExtra(Intent.EXTRA_TEXT, picked)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val launched = try {
+            val launched = if (!canLaunchForegroundActivity(context)) false else try {
                 context.startActivity(playIntent)
                 true
             } catch (_: Throwable) {
@@ -796,7 +796,7 @@ object SpotifyMoodEngine {
             val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
 
             var score = Random.nextFloat() * 0.40f
-            if (bestMatchTrack != null && t.id == bestMatchTrack!!.id) score += 5.0f
+            if (bestMatchTrack != null && t.id == bestMatchTrack.id) score += 5.0f
             if (isTargetArtist) score += 4.2f
             if (t.id in directBestIds) score += 2.3f
             if (t.id in localVaultMatchIds) score += 1.5f
@@ -1011,7 +1011,7 @@ object SpotifyMoodEngine {
                 setPackage(PKG_YT_MUSIC)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            val launched = try {
+            val launched = if (!canLaunchForegroundActivity(context)) false else try {
                 context.startActivity(watchIntent)
                 true
             } catch (_: Throwable) {
@@ -1255,7 +1255,7 @@ object SpotifyMoodEngine {
                 setPackage(PKG_YT_MUSIC)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            val launchedWatch = try {
+            val launchedWatch = if (!canLaunchForegroundActivity(context)) false else try {
                 context.startActivity(watchIntent)
                 true
             } catch (_: Throwable) {
@@ -1314,7 +1314,7 @@ object SpotifyMoodEngine {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        val launched = try {
+        val launched = if (!canLaunchForegroundActivity(context)) false else try {
             context.startActivity(playIntent)
             true
         } catch (_: Throwable) {
@@ -1353,7 +1353,14 @@ object SpotifyMoodEngine {
         }
     }
 
+    private fun canLaunchForegroundActivity(context: Context): Boolean {
+        if (BeatWallAutoMediaService.isAndroidAutoConnectedNow) return false
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return pm == null || pm.isInteractive
+    }
+
     private fun returnToHomeScreen(context: Context) {
+        if (!canLaunchForegroundActivity(context)) return
         try {
             val home = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_HOME)

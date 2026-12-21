@@ -54,15 +54,30 @@ class ArtEffectProcessor {
     private val circHeight = 2340
     // Lazy-allocated pools: BeatWallEngine never allocates the 36 MB blur pool,
     // and MediaSessionTracker never allocates the 20 MB circadian sky bitmap!
-    private val pool by lazy {
-        arrayOf(
+    private val poolLock = Any()
+    private var poolBacking: Array<Bitmap>? = null
+    private var poolIdx = 0
+
+    private fun acquirePoolSlot(): Bitmap = synchronized(poolLock) {
+        val arr = poolBacking ?: arrayOf(
             Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
             Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
             Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
             Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16)
-        )
+        ).also { poolBacking = it }
+        val slot = arr[poolIdx % arr.size]
+        poolIdx = (poolIdx + 1) % arr.size
+        slot
     }
-    private var poolIdx = 0
+
+    /**
+     * Releases strong references to the 36 MB blur scratch pool so ART's native bitmap
+     * cleaner reclaims the memory when idle/trimmed without risking a Canvas recycled-bitmap race.
+     */
+    fun releaseBlurPool() = synchronized(poolLock) {
+        poolBacking = null
+        poolIdx = 0
+    }
     private val lightPlaceholderBackdrop: Bitmap by lazy {
         Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0A0D14.toInt()) }
     }
@@ -326,8 +341,7 @@ class ArtEffectProcessor {
         }
         c.drawPath(emPath, waveP)
 
-        val targetSlot = pool[poolIdx]
-        poolIdx = (poolIdx + 1) % pool.size
+        val targetSlot = acquirePoolSlot()
         val bc = Canvas(targetSlot)
         bc.drawColor(0xFF05070E.toInt())
         val g1 = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
@@ -423,8 +437,7 @@ class ArtEffectProcessor {
         val targetSlot = if (lightOnly) {
             lightPlaceholderBackdrop
         } else {
-            val slot = pool[poolIdx]
-            poolIdx = (poolIdx + 1) % pool.size
+            val slot = acquirePoolSlot()
             renderBlurredBackdrop(rawCover, slot, primaryGlow, secondaryGlow, isBrightWhiteCover)
             slot
         }

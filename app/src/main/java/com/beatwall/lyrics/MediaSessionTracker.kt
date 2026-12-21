@@ -396,6 +396,11 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         currentArtSignature = null
         currentState = null
         notifyListeners(null)
+        artProcessor.releaseBlurPool()
+    }
+
+    fun trimMemoryCaches() {
+        artProcessor.releaseBlurPool()
     }
 
     private val sessionsChangedListener =

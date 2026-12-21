@@ -950,6 +950,7 @@ class BeatWallService : WallpaperService() {
                     channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                 )
                 artProcessor.releaseCircadian()
+                tracker.trimMemoryCaches()
                 if (!visible) {
                     try { backdropCacheBmp0?.recycle() } catch (_: Throwable) {}
                     try { backdropCacheBmp1?.recycle() } catch (_: Throwable) {}
@@ -1002,6 +1003,8 @@ class BeatWallService : WallpaperService() {
                 stopLoop()
                 renderHandler.removeCallbacks(deferredEnvRefreshRunnable)
                 renderHandler.removeCallbacks(deferredSessionRefreshRunnable)
+                renderHandler.removeCallbacks(trimIdleBackdropsRunnable)
+                renderHandler.removeCallbacksAndMessages(null)
                 if (tiltRegistered) {
                     try { sensorManager?.unregisterListener(tiltListener) } catch (_: Exception) {}
                     tiltRegistered = false

@@ -185,18 +185,15 @@ class ProceduralAnimator {
         val qCol = rgb or (qA shl 24)
         val midCol = rgb or (((qA * 0.38f).toInt()) shl 24)
         val sh = when (slot) {
-            0 -> if (cachedColA == qCol && cachedShaderA != null) cachedShaderA!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
-                    .also { cachedColA = qCol; cachedShaderA = it }
-            }
-            1 -> if (cachedColB == qCol && cachedShaderB != null) cachedShaderB!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
-                    .also { cachedColB = qCol; cachedShaderB = it }
-            }
-            else -> if (cachedColC == qCol && cachedShaderC != null) cachedShaderC!! else {
-                RadialGradient(0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
-                    .also { cachedColC = qCol; cachedShaderC = it }
-            }
+            0 -> cachedShaderA?.takeIf { cachedColA == qCol } ?: RadialGradient(
+                0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            ).also { cachedColA = qCol; cachedShaderA = it }
+            1 -> cachedShaderB?.takeIf { cachedColB == qCol } ?: RadialGradient(
+                0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            ).also { cachedColB = qCol; cachedShaderB = it }
+            else -> cachedShaderC?.takeIf { cachedColC == qCol } ?: RadialGradient(
+                0f, 0f, 1f, intArrayOf(qCol, midCol, Color.TRANSPARENT), floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            ).also { cachedColC = qCol; cachedShaderC = it }
         }
         if (rx <= 0.5f || ry <= 0.5f) return
         paint.shader = sh

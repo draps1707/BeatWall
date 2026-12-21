@@ -992,17 +992,18 @@ class LandscapeEngine {
         val rawAlpha = Color.alpha(colWithAlpha)
         val quantizedAlpha = (((rawAlpha + 4) / 8) * 8).coerceAtMost(255)
         val shaderColor = quantizedRgb or (quantizedAlpha shl 24)
-        var cacheIndex = -1
+        var cachedMist: RadialGradient? = null
         for (i in mistShaderCache.indices) {
-            if (mistShaderCache[i] != null && mistShaderColorCache[i] == shaderColor) {
-                cacheIndex = i
+            val candidate = mistShaderCache[i]
+            if (candidate != null && mistShaderColorCache[i] == shaderColor) {
+                cachedMist = candidate
                 break
             }
         }
-        val sh = if (cacheIndex >= 0) {
-            mistShaderCache[cacheIndex]!!
+        val sh = if (cachedMist != null) {
+            cachedMist
         } else {
-            cacheIndex = mistShaderCacheCursor
+            val cacheIndex = mistShaderCacheCursor
             mistShaderCacheCursor = (mistShaderCacheCursor + 1) % mistShaderCache.size
             RadialGradient(
                 0f, 0f, 1f,
@@ -1059,10 +1060,11 @@ class LandscapeEngine {
         val cachedTopCol = quantizeShaderColor(topCol)
         val cachedBotCol = quantizeShaderColor(botCol)
         for (i in gradientShaderCache.indices) {
-            if (gradientShaderCache[i] != null && gradientTopYCache[i] == qTop &&
+            val cached = gradientShaderCache[i]
+            if (cached != null && gradientTopYCache[i] == qTop &&
                 gradientBottomYCache[i] == qBot && gradientTopColorCache[i] == cachedTopCol &&
                 gradientBottomColorCache[i] == cachedBotCol
-            ) return gradientShaderCache[i]!!
+            ) return cached
         }
         val cacheIndex = gradientCacheCursor
         gradientCacheCursor = (gradientCacheCursor + 1) % gradientShaderCache.size
@@ -1089,12 +1091,13 @@ class LandscapeEngine {
         val qx1 = (x1 / 4f).roundToInt() * 4f
         val qy1 = (y1 / 4f).roundToInt() * 4f
         for (i in effectLinearCache.indices) {
-            if (effectLinearCache[i] != null && effectX0Cache[i] == qx0 && effectY0Cache[i] == qy0 &&
+            val cached = effectLinearCache[i]
+            if (cached != null && effectX0Cache[i] == qx0 && effectY0Cache[i] == qy0 &&
                 effectX1Cache[i] == qx1 && effectY1Cache[i] == qy1 &&
                 effectColor0Cache[i] == color0 && effectColor1Cache[i] == color1 &&
                 effectColor2Cache[i] == color2 && effectPosition1Cache[i] == position1 &&
                 effectPosition2Cache[i] == position2
-            ) return effectLinearCache[i]!!
+            ) return cached
         }
         val cacheIndex = effectLinearCacheCursor
         effectLinearCacheCursor = (effectLinearCacheCursor + 1) % effectLinearCache.size

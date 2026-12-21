@@ -94,8 +94,9 @@ class AudioBeatReactor(private val appContext: Context) {
             lastAttachFailMs = nowMs
             return
         }
+        var v: Visualizer? = null
         try {
-            val v = Visualizer(0)
+            v = Visualizer(0)
             val range = Visualizer.getCaptureSizeRange()
             val desiredSize = 512.coerceIn(range[0], range[1])
             v.captureSize = desiredSize
@@ -110,6 +111,8 @@ class AudioBeatReactor(private val appContext: Context) {
             attached = true
         } catch (_: Throwable) {
             lastAttachFailMs = nowMs
+            try { v?.enabled = false } catch (_: Throwable) {}
+            try { v?.release() } catch (_: Throwable) {}
             release()
         }
     }

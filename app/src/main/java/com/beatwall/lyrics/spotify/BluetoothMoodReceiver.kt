@@ -121,11 +121,13 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                 delay(1800L)
                 // Re-check that user or Android Auto didn't already start music/roll during the 1.8s settle
                 if (SpotifyMoodEngine.isRollInFlightOrRecent()) {
+                    perDeviceLastTriggerMs.remove(devLower, now)
                     DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=SKIP_ROLL_ACTIVE", channel = DiagChannel.DRIVE)
                     return@launch
                 }
                 val amLater = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 if (amLater?.isMusicActive == true) {
+                    perDeviceLastTriggerMs.remove(devLower, now)
                     DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=SKIP_MUSIC_ACTIVE_LATER", channel = DiagChannel.DRIVE)
                     return@launch
                 }

@@ -211,8 +211,8 @@ object ReccoBeatsClient {
             DjArcMode.WIND_DOWN -> {
                 // Smoothly step energy and BPM downward song-by-song
                 withPhys.sortedByDescending { t ->
-                    val p = physics[t.id]!!
-                    (p.energy * 0.65f) + ((p.tempo / 180f) * 0.35f)
+                    val p = physics[t.id]
+                    if (p != null) (p.energy * 0.65f) + ((p.tempo / 180f) * 0.35f) else 0.5f
                 }
             }
             DjArcMode.TWO_ACT -> {
