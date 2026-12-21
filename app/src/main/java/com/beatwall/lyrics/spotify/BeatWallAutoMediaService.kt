@@ -501,6 +501,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
     private fun scheduleAutoPlayOnCarConnect() {
         val appCtx = applicationContext
+        if (SpotifyMoodEngine.hasPendingBgWake() && !isPhoneCallActive()) {
+            autoConnectJob?.cancel()
+            autoConnectJob = serviceScope.launch {
+                delay(1_400L)
+                if (!isPhoneCallActive()) {
+                    SpotifyMoodEngine.completePendingBgWakeOnCarConnect(appCtx)
+                }
+            }
+            return
+        }
         if (!SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(appCtx)) return
         val now = System.currentTimeMillis()
         // BeatWall v31.1.4: 90s anti-double-trigger debounce (down from 10m so new drives always roll fresh BeatFlow)

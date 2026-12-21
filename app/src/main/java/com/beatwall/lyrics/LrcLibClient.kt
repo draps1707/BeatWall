@@ -65,6 +65,16 @@ class LrcLibClient(context: Context) {
             com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_CACHE", "hit=mem title='${clean.title.take(32)}' lines=${it.size}", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
             return@withContext it
         }
+        if (isLikelyInstrumentalClassical(clean.title, clean.artist, durationSec)) {
+            memCache.put(memKey, emptyList())
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_SKIP", "title='${clean.title.take(32)}' reason=instrumental_classical dur=${durationSec}s", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
+            return@withContext emptyList()
+        }
+        val cooldownUntil = timeoutCooldownMap[memKey]
+        if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) {
+            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(appContext, "LRC_CACHE", "hit=timeout_cooldown title='${clean.title.take(32)}'", channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS)
+            return@withContext emptyList()
+        }
 
         val cachedFile = File(cacheDir, "$cacheKey.lrc")
         if (cachedFile.exists()) {
@@ -203,8 +213,12 @@ class LrcLibClient(context: Context) {
                 "title='${clean.title.take(32)}' reason=$missReason dur=${durationSec}s",
                 channel = com.beatwall.lyrics.spotify.DiagChannel.LYRICS
             )
-            // Anti-poisoning guard: NEVER cache NO_LYRICS_MARKER if LRCLIB timed out!
-            if (netReachable.get() && !lrclibTimedOut.get() && durationSec > 0) {
+            // Anti-poisoning guard: NEVER cache NO_LYRICS_MARKER if LRCLIB timed out,
+            // but set a short 10-min in-memory cooldown so we don't hammer a slow server on the same track.
+            if (lrclibTimedOut.get()) {
+                if (timeoutCooldownMap.size >= 64) timeoutCooldownMap.clear()
+                timeoutCooldownMap[memKey] = System.currentTimeMillis() + TIMEOUT_COOLDOWN_MS
+            } else if (netReachable.get() && durationSec > 0) {
                 try { cachedFile.writeText(NO_LYRICS_MARKER) } catch (_: Throwable) {}
                 memCache.put(memKey, emptyList())
             }
@@ -744,7 +758,23 @@ class LrcLibClient(context: Context) {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+
+    private fun isLikelyInstrumentalClassical(title: String, artist: String, durationSec: Int): Boolean {
+        val hay = "$title $artist".lowercase(Locale.US)
+        if (durationSec >= 540 && INSTRUMENTAL_CLASSICAL_REGEX.containsMatchIn(hay)) return true
+        if (INSTRUMENTAL_MAESTRO_REGEX.containsMatchIn(artist.lowercase(Locale.US)) &&
+            (durationSec >= 360 || INSTRUMENTAL_CLASSICAL_REGEX.containsMatchIn(title.lowercase(Locale.US)))
+        ) {
+            return true
+        }
+        return false
+    }
+
     companion object {
+        private const val TIMEOUT_COOLDOWN_MS = 10L * 60L * 1000L
+        private val timeoutCooldownMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private val INSTRUMENTAL_CLASSICAL_REGEX = Regex("\\b(raga|raag|rag|alap|gat in|teentaal|jhaptal|ektaal|sitar|sarod|bansuri|santoor|shehnai|tabla solo|sarangi|veena|instrumental)\\b")
+        private val INSTRUMENTAL_MAESTRO_REGEX = Regex("\\b(ravi shankar|hariprasad chaurasia|zakir hussain|shivkumar sharma|amjad ali khan|nikhil banerjee|vilayat khan|bismillah khan|rishab rikhiram)\\b")
         private const val NO_LYRICS_MARKER = "__NO_SYNCED_LYRICS__"
         private const val NO_LYRICS_TTL_MS = 4L * 60L * 60L * 1000L
         private const val MAX_DURATION_DIFF_SEC = 6

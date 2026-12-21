@@ -113,6 +113,36 @@ object SpotifyMoodEngine {
     @Volatile private var lastSkipPivotMs: Long = 0L
     private val isPivoting = AtomicBoolean(false)
     @Volatile private var lastKnownPhoneDeviceId: String? = null
+    @Volatile private var pendingBgWakeContextUri: String = ""
+    @Volatile private var pendingBgWakeAtMs: Long = 0L
+
+    fun hasPendingBgWake(maxAgeMs: Long = 90_000L): Boolean {
+        val uri = pendingBgWakeContextUri
+        val ts = pendingBgWakeAtMs
+        return uri.isNotBlank() && ts > 0L && (System.currentTimeMillis() - ts) in 0L..maxAgeMs
+    }
+
+    suspend fun completePendingBgWakeOnCarConnect(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val uri = pendingBgWakeContextUri
+        val ts = pendingBgWakeAtMs
+        if (uri.isBlank() || ts <= 0L || (System.currentTimeMillis() - ts) > 90_000L) {
+            return@withContext false
+        }
+        pendingBgWakeContextUri = ""
+        pendingBgWakeAtMs = 0L
+        val token = SpotifyAuthManager.getValidAccessToken(context) ?: return@withContext false
+        var ok = false
+        for (attempt in 0 until 4) {
+            if (tryStartPlaybackWithDeviceDiscovery(token, uri, null)) {
+                ok = true
+                break
+            }
+            delay(900L)
+        }
+        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=AA_PENDING_RESUME ok=$ok", flushNow = true, channel = DiagChannel.BRAIN)
+        DriveDiagnosticsLog.record(context, "AA_AUTOPLAY", "Completed pending BT roll handoff ok=$ok", flushNow = true, channel = DiagChannel.DRIVE)
+        ok
+    }
 
     fun getActiveQueueSnapshot(context: Context): Pair<String, List<QueueTrackItem>> {
         if (activeQueueItems.isNotEmpty()) return Pair(activeQueueLabel, activeQueueItems)
@@ -3453,6 +3483,8 @@ object SpotifyMoodEngine {
     ): Boolean {
         // 1. Instant Spotify Connect (cached phone ID -> ~250ms, ZERO UI flash)
         if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+            pendingBgWakeContextUri = ""
+            pendingBgWakeAtMs = 0L
             DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=1_connect_ok", channel = DiagChannel.BRAIN)
             return true
         }
@@ -3503,6 +3535,8 @@ object SpotifyMoodEngine {
             false
         }
         if (BeatWallAutoMediaService.isAndroidAutoConnectedNow || !screenInteractive) {
+            pendingBgWakeContextUri = contextUri
+            pendingBgWakeAtMs = System.currentTimeMillis()
             DriveDiagnosticsLog.record(
                 context,
                 "WAKE_STEP",
