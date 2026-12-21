@@ -140,6 +140,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
         androidAutoConnected = false
         isAndroidAutoConnectedNow = false
+        SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(applicationContext)
         assistantAudioActive = false
         assistantResumeJob?.cancel()
         autoConnectJob?.cancel()
@@ -155,6 +156,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         unregisterAssistantPlaybackCallback()
         androidAutoConnected = false
         isAndroidAutoConnectedNow = false
+        SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(applicationContext)
         lastMirroredWasPlaying = false
         wasPlayingBeforeLastPause = false
         assistantAudioActive = false

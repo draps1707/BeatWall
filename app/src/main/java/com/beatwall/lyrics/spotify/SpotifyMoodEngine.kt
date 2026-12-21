@@ -1827,6 +1827,12 @@ object SpotifyMoodEngine {
         }
 
         if (chosen.isEmpty()) {
+            DriveDiagnosticsLog.record(
+                context,
+                "POOL_EMPTY",
+                "preset=${preset.shortLabel} raw=${rawCandidates.size} netChoked=${isNetworkChoked()} quota429=${isQuotaExceededCooldown()} slot=${plan.window.name}",
+                channel = DiagChannel.BRAIN
+            )
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                 .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window) }
             if (cached.isNotEmpty()) {
@@ -1836,6 +1842,7 @@ object SpotifyMoodEngine {
                     val rotated = if (cachedItems.size > 2) listOf(cachedItems.first()) + cachedItems.drop(1).shuffled() else cachedItems
                     val (repOk, _) = replacePlaylistItems(token, savedPlId, rotated.map { it.uri })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", rotated)
+                    SpotifyPrefsStore.setLastDnaLabel(context, plan.dnaSummary)
                     val ctxUri = "spotify:playlist:$savedPlId"
                     wakeAndPlaySpotifyContext(context, token, ctxUri, savedPlId)
                     val note = if (repOk) "Cached Mix" else "Offline Resume"

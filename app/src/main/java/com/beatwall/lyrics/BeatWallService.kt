@@ -1988,7 +1988,8 @@ class BeatWallService : WallpaperService() {
                     com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
                         applicationContext,
                         "VIS_AUDIO",
-                        "Visualizer(0) -> ${if (wantReactor) "ATTACH" else "RELEASE"} (vis=$visible int=$cachedInteractive play=$musicPlayingNow car=$inCarMode hot=${deviceSense.isHot})"
+                        "Visualizer(0) -> ${if (wantReactor) "ATTACH" else "RELEASE"} (vis=$visible int=$cachedInteractive play=$musicPlayingNow car=$inCarMode hot=${deviceSense.isHot})",
+                        channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                     )
                 }
                 if (wantReactor != lastReactorWanted || wantReactor) {
