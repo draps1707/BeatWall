@@ -3474,6 +3474,18 @@ object SpotifyMoodEngine {
      * Bypasses Background Activity Launch (BAL) restrictions on locked phones / Android Auto by binding
      * directly to Spotify's exported MediaBrowserService & dispatching targeted MEDIA_BUTTON wake events.
      */
+    private fun isSpotifyPlayingRolledQueue(context: Context): Boolean {
+        val ctrl = findActiveControllerForPackage(context, PKG_SPOTIFY) ?: return false
+        val st = ctrl.playbackState?.state
+        if (st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) return false
+        val liveTitle = ctrl.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+            ?.trim()?.lowercase(Locale.US).orEmpty()
+        if (liveTitle.isBlank()) return false
+        val queue = activeQueueItems
+        if (queue.isEmpty()) return false
+        return queue.any { it.title.trim().lowercase(Locale.US) == liveTitle }
+    }
+
     private suspend fun wakeAndPlaySpotifyContext(
         context: Context,
         token: String,
@@ -3489,7 +3501,8 @@ object SpotifyMoodEngine {
             return true
         }
 
-        // 2. Active MediaController background wake (zero UI, single tight 350ms check)
+        // 2. Active MediaController background wake — retry Connect up to 4x (~3.85s) so woken Spotify
+        // registers online and switches strictly onto BeatWall's rolled playlist (never accept a stale track!).
         val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
         if (spCtrl != null) {
             try {
@@ -3498,34 +3511,46 @@ object SpotifyMoodEngine {
                 } else {
                     spCtrl.transportControls.play()
                 }
-                delay(350L)
-                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok", channel = DiagChannel.BRAIN)
-                    return true
-                }
-                val st = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
-                if (offsetIndex == null && (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING)) {
-                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_pb_ok st=$st", channel = DiagChannel.BRAIN)
-                    return true
+                val ctrlDelays = longArrayOf(550L, 900L, 1100L, 1300L)
+                for (attempt in ctrlDelays.indices) {
+                    delay(ctrlDelays[attempt])
+                    if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+                        pendingBgWakeContextUri = ""
+                        pendingBgWakeAtMs = 0L
+                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                        return true
+                    }
+                    if (offsetIndex == null && isSpotifyPlayingRolledQueue(context)) {
+                        pendingBgWakeContextUri = ""
+                        pendingBgWakeAtMs = 0L
+                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_verified_ok try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                        return true
+                    }
                 }
             } catch (_: Throwable) {
             }
         }
 
-        // 3. Fast combined silent background wake (MediaBrowserService + MEDIA_BUTTON, tight ~950ms budget)
+        // 3. Silent background wake (MediaBrowserService + MEDIA_BUTTON) + verified Connect retries
         val wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
         if (!wokeViaBrowser) {
             sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
         }
-        delay(400L)
-        if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser", channel = DiagChannel.BRAIN)
-            return true
-        }
-        val stBg = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
-        if (offsetIndex == null && (stBg == PlaybackState.STATE_PLAYING || stBg == PlaybackState.STATE_BUFFERING)) {
-            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_pb_ok browser=$wokeViaBrowser st=$stBg", channel = DiagChannel.BRAIN)
-            return true
+        val bgDelays = longArrayOf(600L, 1000L, 1200L)
+        for (attempt in bgDelays.indices) {
+            delay(bgDelays[attempt])
+            if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+                pendingBgWakeContextUri = ""
+                pendingBgWakeAtMs = 0L
+                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                return true
+            }
+            if (offsetIndex == null && isSpotifyPlayingRolledQueue(context)) {
+                pendingBgWakeContextUri = ""
+                pendingBgWakeAtMs = 0L
+                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_verified_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                return true
+            }
         }
 
         // 4. Last-resort direct playlist wake — skipped while in Android Auto or screen off (Android 15-17 BAL blocks it)
@@ -3549,18 +3574,20 @@ object SpotifyMoodEngine {
         launchSpotifyPlaylist(context, playlistId)
         var lockedIn = false
         for (attempt in 0 until 5) {
-            delay(250L)
+            delay(350L)
             if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
                 lockedIn = true
                 break
             }
         }
-        val stFinal = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
-        val playingNow = lockedIn || (offsetIndex == null && (stFinal == PlaybackState.STATE_PLAYING || stFinal == PlaybackState.STATE_BUFFERING))
+        val playingNow = lockedIn || (offsetIndex == null && isSpotifyPlayingRolledQueue(context))
         if (playingNow) {
-            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=4_launch_ok locked=$lockedIn st=$stFinal", channel = DiagChannel.BRAIN)
+            pendingBgWakeContextUri = ""
+            pendingBgWakeAtMs = 0L
+            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=4_launch_ok locked=$lockedIn", channel = DiagChannel.BRAIN)
             returnToHomeScreen(context)
         } else {
+            val stFinal = findActiveControllerForPackage(context, PKG_SPOTIFY)?.playbackState?.state
             DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ALL_FAILED ctrl=${spCtrl != null} browser=$wokeViaBrowser stFinal=$stFinal", flushNow = true, channel = DiagChannel.BRAIN)
         }
         return playingNow
