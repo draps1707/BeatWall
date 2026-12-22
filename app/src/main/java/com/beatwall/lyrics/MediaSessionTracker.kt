@@ -468,7 +468,11 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         if (!MediaListenerService.isEnabled(appContext)) return
         try {
             val list = mediaSessionManager.getActiveSessions(MediaListenerService.componentName(appContext))
-            selectController(list)
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                selectController(list)
+            } else {
+                mainHandler.post { selectController(list) }
+            }
         } catch (_: SecurityException) {
         }
     }

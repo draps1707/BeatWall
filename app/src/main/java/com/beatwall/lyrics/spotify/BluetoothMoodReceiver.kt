@@ -132,10 +132,38 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                val targetPreset = when {
+                val tracker = com.beatwall.lyrics.MediaSessionTracker.getInstance(appCtx)
+                val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
+                val recentlyPlaying = (System.currentTimeMillis() - tracker.getLastActivePlayMs()) in 1L..(3L * 60L * 1000L)
+                if (recentlyPlaying) {
+                    val live = tracker.getCurrentState()
+                    val pausedTitle = live?.title?.trim().orEmpty().ifBlank {
+                        SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
+                    }
+                    val pausedArtist = live?.artist?.trim().orEmpty().ifBlank {
+                        SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx).orEmpty()
+                    }
+                    val sacredSafe = !curSlot.isSacredLocked ||
+                        (pausedTitle.isNotBlank() && MoodDialMatrix.isMorningSacredVerified(pausedTitle, pausedArtist, ""))
+                    if (sacredSafe) {
+                        DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=RESUME_RECENT", flushNow = true, channel = DiagChannel.DRIVE)
+                        val resumed = tracker.resumePlayback() || SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
+                        if (resumed) {
+                            MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+                            return@launch
+                        }
+                    }
+                }
+
+                val rawPreset = when {
                     isCarDevice -> MoodPreset.fromId(SpotifyPrefsStore.getCarDefaultMoodId(appCtx))
                     isBudsDevice -> MoodPreset.fromId(SpotifyPrefsStore.getBudsDefaultMoodId(appCtx))
                     else -> MoodPreset.AUTO_PILOT
+                }
+                val targetPreset = if (curSlot.isSacredLocked && rawPreset != MoodPreset.AUTO_PILOT && rawPreset != MoodPreset.SACRED) {
+                    MoodPreset.AUTO_PILOT
+                } else {
+                    rawPreset
                 }
                 DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=TRIGGER preset=${targetPreset.shortLabel}", flushNow = true, channel = DiagChannel.DRIVE)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, targetPreset.id)

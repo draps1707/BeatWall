@@ -151,6 +151,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 }
                 val handled = tracker.togglePlayPause()
                 if (!handled) {
+                    if (!widgetPlayInFlight.compareAndSet(false, true)) return
                     val finishPending = guardPendingResult(receiver.goAsync(), mainHandler)
                     SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                     refreshAllWidgets(appCtx, statusOverride = "Resuming playback…")
@@ -175,6 +176,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                             }
                             refreshAllWidgets(appCtx)
                         } finally {
+                            widgetPlayInFlight.set(false)
                             finishPending()
                         }
                     }
@@ -199,6 +201,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
 
     companion object {
         @Volatile private var activeMoodTapJob: kotlinx.coroutines.Job? = null
+        private val widgetPlayInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
         const val ACTION_MOOD_TAP = "com.beatwall.lyrics.ACTION_MOOD_DIAL_TAP"
         const val ACTION_PLAYER_TOGGLE = "com.beatwall.lyrics.ACTION_MOOD_PLAYER_TOGGLE"
         const val ACTION_PLAY_PAUSE = "com.beatwall.lyrics.ACTION_MOOD_PLAY_PAUSE"
