@@ -714,11 +714,17 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     // BeatWall v30.7 — ZERO-SCROLL 80–100 km/h Cockpit: Strictly 3 giant tiles, 1 row, 0 scrolling.
                     val slot = MoodDialMatrix.detectMicroSlot(applicationContext)
                     lastNotifiedDriveSlot = slot.name
+                    val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
+                    val playerBadge = when {
+                        SpotifyMoodEngine.isQuotaExceededCooldown(applicationContext) -> "● Offline Mix"
+                        curPref == MoodPlayerPref.YT_MUSIC -> "● YTM"
+                        else -> "● Spotify"
+                    }
                     items.add(
                         buildPlayableItem(
                             mediaId = "$PREFIX_MOOD${MoodPreset.AUTO_PILOT.id}",
                             title = "BeatFlow",
-                            subtitle = slot.shortLabel,
+                            subtitle = "$playerBadge · ${slot.shortLabel}",
                             monogram = "▶",
                             accentColor = 0xFF059669.toInt(),
                             secondaryColor = 0xFF0D9488.toInt()
@@ -804,6 +810,16 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             monogram = "🌙",
                             accentColor = 0xFF0D9488.toInt(),
                             secondaryColor = 0xFF0F766E.toInt()
+                        )
+                    )
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = ACTION_RADIO,
+                            title = "📻 More Like This",
+                            subtitle = "Start radio from current track",
+                            monogram = "◎",
+                            accentColor = 0xFF7C3AED.toInt(),
+                            secondaryColor = 0xFF5B21B6.toInt()
                         )
                     )
                     val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
@@ -1274,8 +1290,22 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     R.drawable.ic_auto_tab_drive
                 ).build()
             )
+            .addCustomAction(
+                PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_ACTION_SWITCH_PLAYER,
+                    "Switch Player",
+                    R.drawable.ic_auto_tab_ai
+                ).build()
+            )
         if (!errorMessage.isNullOrBlank()) {
-            builder.setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, errorMessage)
+            val friendlyError = when {
+                errorMessage.contains("502") || errorMessage.contains("503") || errorMessage.contains("504") ->
+                    "Spotify is busy — tap again in a moment"
+                errorMessage.contains("429") ->
+                    "Spotify cooling down — offline mix ready"
+                else -> errorMessage
+            }
+            builder.setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, friendlyError)
         }
         return builder.build()
     }
