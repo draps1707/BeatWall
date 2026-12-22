@@ -565,27 +565,47 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             val st = MediaSessionTracker.getInstance(applicationContext).getCurrentState()
             val offsetMs = GalleryPreferences.getLyricsOffsetMs(this).toLong()
             val liveLine = st?.currentLyricLineText(offsetMs)?.takeIf { it.isNotBlank() }
-            val saved = ListeningPulseStore.getSavedLyrics(this).firstOrNull()
-            val cardLine = liveLine ?: saved?.line
-            val cardTitle = if (liveLine != null) (st?.title ?: "") else (saved?.title ?: "")
-            val cardArtist = if (liveLine != null) (st?.artist ?: "") else (saved?.artist ?: "")
-            val cardAccent = if (liveLine != null) (st?.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()) else (saved?.accentColor ?: 0xFF7DD3FC.toInt())
-            if (cardLine.isNullOrBlank()) {
-                Toast.makeText(this, "Play a song with lyrics or save a line first", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            try {
-                val png = ListeningPulseStore.renderLyricCardPng(this, cardLine, cardTitle, cardArtist, cardAccent)
-                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", png)
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/png"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_TEXT, "“$cardLine” — $cardTitle")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val appCtx = applicationContext
+            btnShareLyricCard.isEnabled = false
+            moodUiScope.launch {
+                try {
+                    val prepared = withContext(Dispatchers.Default) {
+                        val saved = if (liveLine == null) ListeningPulseStore.getSavedLyrics(appCtx).firstOrNull() else null
+                        val cardLine = liveLine ?: saved?.line
+                        val cardTitle = if (liveLine != null) (st?.title ?: "") else (saved?.title ?: "")
+                        val cardArtist = if (liveLine != null) (st?.artist ?: "") else (saved?.artist ?: "")
+                        val cardAccent = if (liveLine != null) {
+                            st?.processedArt?.lyricAccentColor ?: 0xFF7DD3FC.toInt()
+                        } else {
+                            saved?.accentColor ?: 0xFF7DD3FC.toInt()
+                        }
+                        if (cardLine.isNullOrBlank()) return@withContext null
+                        val png = ListeningPulseStore.renderLyricCardPng(appCtx, cardLine, cardTitle, cardArtist, cardAccent)
+                        val uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.fileprovider", png)
+                        Triple(cardLine, cardTitle, uri)
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (prepared == null) {
+                        Toast.makeText(this@MainActivity, "Play a song with lyrics or save a line first", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val (cardLine, cardTitle, uri) = prepared
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, "“$cardLine” — $cardTitle")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(share, "Share BeatWall Lyric Card"))
+                } catch (_: Throwable) {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this@MainActivity, "Could not share lyric card", Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    if (!isFinishing && !isDestroyed) {
+                        btnShareLyricCard.isEnabled = true
+                    }
                 }
-                startActivity(Intent.createChooser(share, "Share BeatWall Lyric Card"))
-            } catch (_: Throwable) {
-                Toast.makeText(this, "Could not share lyric card", Toast.LENGTH_SHORT).show()
             }
         }
         updateSmartSenseUi()

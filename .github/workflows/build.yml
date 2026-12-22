@@ -1,8 +1,8 @@
-name: Build BeatWall v31.2.1 APK
+name: Build BeatWall Release APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "perf-*" ]
   workflow_dispatch:
 
 permissions:
@@ -26,25 +26,40 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Signed Release APK (v31.2.1)
+      - name: Read versionName from app/build.gradle.kts
+        id: meta
         run: |
+          PROJECT_DIR="."
           if [ -f BeatWall/settings.gradle.kts ]; then
-            cd BeatWall
+            PROJECT_DIR="BeatWall"
           fi
-          gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BeatWall-v31.2.1.apk
+          VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' "$PROJECT_DIR/app/build.gradle.kts" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read versionName from $PROJECT_DIR/app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected BeatWall version: v$VERSION"
 
-      - name: Upload BeatWall v31.2.1 Release APK Artifact
+      - name: Build Signed Release APK (v${{ steps.meta.outputs.version }})
+        run: |
+          cd "${{ steps.meta.outputs.project_dir }}"
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
+
+      - name: Upload BeatWall Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v31.2.1-release-apk
-          path: "**/app/build/outputs/apk/release/BeatWall-v31.2.1.apk"
+          name: BeatWall-v${{ steps.meta.outputs.version }}-release-apk
+          path: "${{ steps.meta.outputs.project_dir }}/app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
 
-      - name: Publish GitHub Release v31.2.1
+      - name: Publish GitHub Release v${{ steps.meta.outputs.version }}
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v31.2.1
-          name: BeatWall v31.2.1
-          body: "BeatWall v31.2.1 — Full-Codebase Audit Release: Android Auto onUnbind() cleanup, zero background ACTION_BATTERY_CHANGED render wakeups, per-device Car/Buds Bluetooth cooldown, car-safe Spotify wake BAL guard, bounded AA iconCache, plus 5-Channel Black-Box Diagnostics & Event-Driven Gemini Auto-Resume."
-          files: "**/app/build/outputs/apk/release/BeatWall-v31.2.1.apk"
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: BeatWall v${{ steps.meta.outputs.version }}
+          body: "BeatWall v${{ steps.meta.outputs.version }} automated signed release build."
+          files: "${{ steps.meta.outputs.project_dir }}/app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
           fail_on_unmatched_files: false

@@ -71,7 +71,7 @@ object SpotifyAuthManager {
             SpotifyPrefsStore.clearPkceTransient(context)
             return@withContext Result.failure(IllegalStateException("Spotify login cancelled ($error)"))
         }
-        if (expectedState.isNotBlank() && returnedState != expectedState) {
+        if (expectedState.isBlank() || returnedState != expectedState) {
             SpotifyPrefsStore.clearPkceTransient(context)
             return@withContext Result.failure(IllegalStateException("OAuth state mismatch — please try connecting again"))
         }
@@ -117,10 +117,58 @@ object SpotifyAuthManager {
         if (current.isNotBlank() && System.currentTimeMillis() < expiresAt - 300_000L) {
             return@withContext current
         }
-        refreshMutex.withLock {
+        refreshAccessTokenLocked(context, forceRefresh = false, rejectedToken = null)
+    }
+
+    private val syncRefreshLock = Any()
+
+    suspend fun forceRefreshAccessToken(context: Context, rejectedToken: String): String? = withContext(Dispatchers.IO) {
+        refreshAccessTokenLocked(context, forceRefresh = true, rejectedToken = rejectedToken)
+    }
+
+    /** Non-blocking-safe (for IO threads) synchronous single 401 refresh without runBlocking. */
+    fun forceRefreshAccessTokenSync(context: Context, rejectedToken: String): String? = synchronized(syncRefreshLock) {
+        val recheck = SpotifyPrefsStore.getAccessToken(context)
+        val recheckExp = SpotifyPrefsStore.getExpiresAtMs(context)
+        if (recheck.isNotBlank() && recheck != rejectedToken && System.currentTimeMillis() < recheckExp - 60_000L) {
+            return@synchronized recheck
+        }
+        val refresh = SpotifyPrefsStore.getRefreshToken(context)
+        val clientId = SpotifyPrefsStore.getClientId(context)
+        if (refresh.isBlank() || clientId.isBlank()) return@synchronized null
+        val form = "grant_type=refresh_token" +
+            "&refresh_token=${enc(refresh)}" +
+            "&client_id=${enc(clientId)}"
+        val (httpCode, body) = postForm(TOKEN_URL, form)
+        if (httpCode != 200 || body.isNullOrBlank()) {
+            lastTokenFailureWasNetwork = (httpCode == -1 || httpCode >= 500)
+            DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=false http=$httpCode net=$lastTokenFailureWasNetwork force=true", flushNow = true, channel = DiagChannel.BRAIN)
+            return@synchronized null
+        }
+        lastTokenFailureWasNetwork = false
+        val json = try { JSONObject(body) } catch (_: Throwable) { return@synchronized null }
+        val newAccess = json.optString("access_token", "")
+        val newRefresh = json.optString("refresh_token", "")
+        val expiresIn = json.optLong("expires_in", 3600L)
+        if (newAccess.isBlank()) return@synchronized null
+        SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
+        DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=true expiresIn=${expiresIn}s force=true", channel = DiagChannel.BRAIN)
+        newAccess
+    }
+
+    private suspend fun refreshAccessTokenLocked(
+        context: Context,
+        forceRefresh: Boolean,
+        rejectedToken: String?
+    ): String? {
+        return refreshMutex.withLock {
             val recheck = SpotifyPrefsStore.getAccessToken(context)
             val recheckExp = SpotifyPrefsStore.getExpiresAtMs(context)
-            if (recheck.isNotBlank() && System.currentTimeMillis() < recheckExp - 300_000L) {
+            if (forceRefresh) {
+                if (recheck.isNotBlank() && recheck != rejectedToken && System.currentTimeMillis() < recheckExp - 60_000L) {
+                    return@withLock recheck
+                }
+            } else if (recheck.isNotBlank() && System.currentTimeMillis() < recheckExp - 300_000L) {
                 return@withLock recheck
             }
             val refresh = SpotifyPrefsStore.getRefreshToken(context)
@@ -151,7 +199,7 @@ object SpotifyAuthManager {
             if (newAccess.isBlank()) return@withLock null
 
             SpotifyPrefsStore.saveTokens(context, newAccess, newRefresh.ifBlank { refresh }, expiresIn)
-            DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=true expiresIn=${expiresIn}s", channel = DiagChannel.BRAIN)
+            DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=true expiresIn=${expiresIn}s force=$forceRefresh", channel = DiagChannel.BRAIN)
             newAccess
         }
     }

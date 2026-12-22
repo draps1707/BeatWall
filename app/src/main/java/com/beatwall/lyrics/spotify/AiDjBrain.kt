@@ -538,7 +538,7 @@ Return ONLY valid JSON:
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GEMINI_MODEL }
         val healthKey = "gemini:$cleanModel"
         if (isModelCooledDown(healthKey)) return null
-        val urlStr = "$GEMINI_BASE/${URLEncoder.encode(cleanModel, "UTF-8")}:generateContent?key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
+        val urlStr = "$GEMINI_BASE/${URLEncoder.encode(cleanModel, "UTF-8")}:generateContent"
         return try {
             val payload = JSONObject().apply {
                 put("contents", JSONArray().put(
@@ -559,6 +559,7 @@ Return ONLY valid JSON:
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("x-goog-api-key", apiKey.trim())
             }
             try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }

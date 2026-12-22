@@ -2,9 +2,13 @@ package com.beatwall.lyrics
 
 import android.content.Context
 import android.util.LruCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -107,98 +111,136 @@ class LrcLibClient(context: Context) {
         val secondaryArtist = clean.allArtists.getOrNull(1).orEmpty()
         val tertiaryArtist = clean.allArtists.getOrNull(2).orEmpty()
 
-        // BeatWall v28.7 — Parallel Racing Engine (LyricsPlus + Unison + NetEase YRC + LRCLIB, up to 3 credited artists)
+        // BeatWall v31.6.0 — True Fast-Cancel Parallel Racing Engine
+        // Returns immediately on the first verified word-synced match and cancels all slower providers!
         var syncedLrc: String? = coroutineScope {
-            val lyricsPlusDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(3600L) {
-                    var res = queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
-                    if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                        res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+            val ch = Channel<Pair<String, String?>>(capacity = 4)
+            val jobs = listOf(
+                launch(Dispatchers.IO) {
+                    val r = withTimeoutOrNull(3600L) {
+                        var res = queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                        if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                            res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                        }
+                        if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                            res = queryLyricsPlusApi(searchTitle, tertiaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                        }
+                        res
                     }
-                    if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
-                        res = queryLyricsPlusApi(searchTitle, tertiaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    ch.trySend("lp" to r)
+                },
+                launch(Dispatchers.IO) {
+                    val r = withTimeoutOrNull(3000L) {
+                        var res = queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                        if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                            res = queryUnisonWordSync(searchTitle, secondaryArtist, cleanAlbum, durationSec, netReachable)
+                        }
+                        res
                     }
-                    res
-                }
-            }
-            val unisonDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(3000L) {
-                    var res = queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
-                    if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                        res = queryUnisonWordSync(searchTitle, secondaryArtist, cleanAlbum, durationSec, netReachable)
+                    ch.trySend("uni" to r)
+                },
+                launch(Dispatchers.IO) {
+                    val r = withTimeoutOrNull(3000L) {
+                        queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
                     }
-                    res
+                    ch.trySend("neyrc" to r)
+                },
+                launch(Dispatchers.IO) {
+                    val out = withTimeoutOrNull(5500L) {
+                        queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    }
+                    if (out == null) lrclibTimedOut.set(true)
+                    ch.trySend("lrc" to out)
                 }
-            }
-            val netEaseYrcDeferred = async(Dispatchers.IO) {
-                withTimeoutOrNull(3000L) {
-                    queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+            )
+
+            var bestLp: String? = null
+            var bestUni: String? = null
+            var bestLrc: String? = null
+            var wordWinner: String? = null
+
+            for (i in jobs.indices) {
+                val (tag, res) = ch.receive()
+                val valid = isValidCandidate(res, durationMs, scriptPref)
+                if (!valid || res.isNullOrBlank()) continue
+                when (tag) {
+                    "lp" -> {
+                        if (WordSyncConverter.hasWordTimestamps(res)) {
+                            wordWinner = res
+                            break
+                        }
+                        bestLp = res
+                    }
+                    "uni" -> {
+                        if (WordSyncConverter.hasWordTimestamps(res)) {
+                            wordWinner = res
+                            break
+                        }
+                        bestUni = res
+                    }
+                    "neyrc" -> {
+                        if (WordSyncConverter.hasWordTimestamps(res)) {
+                            wordWinner = res
+                            break
+                        }
+                    }
+                    "lrc" -> bestLrc = res
                 }
-            }
-            val lrclibDeferred = async(Dispatchers.IO) {
-                val out = withTimeoutOrNull(5500L) {
-                    queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
-                }
-                if (out == null) lrclibTimedOut.set(true)
-                out
             }
 
-            val lpRes = lyricsPlusDeferred.await()
-            val uniRes = unisonDeferred.await()
-            val neYrcRes = netEaseYrcDeferred.await()
-            val lrcRes = lrclibDeferred.await()
-
-            val lpValid = isValidCandidate(lpRes, durationMs, scriptPref)
-            val uniValid = isValidCandidate(uniRes, durationMs, scriptPref)
-            val neYrcValid = isValidCandidate(neYrcRes, durationMs, scriptPref)
-            val lrcValid = isValidCandidate(lrcRes, durationMs, scriptPref)
-
-            // Priority 1: Verified Word/Syllable-Synced winners
-            when {
-                lpValid && WordSyncConverter.hasWordTimestamps(lpRes) -> lpRes
-                uniValid && WordSyncConverter.hasWordTimestamps(uniRes) -> uniRes
-                neYrcValid && WordSyncConverter.hasWordTimestamps(neYrcRes) -> neYrcRes
+            if (wordWinner != null) {
+                jobs.forEach { it.cancel() }
+                wordWinner
+            } else {
                 // Priority 2: Verified Line-Synced winners (LRCLIB preferred for strict metadata/duration scoring)
-                lrcValid -> lrcRes
-                lpValid -> lpRes
-                uniValid -> uniRes
-                else -> null
+                bestLrc ?: bestLp ?: bestUni
             }
         }
 
-        // BeatWall v28.7 — Parallel Fallback Racing (SimpMusic + NetEase Line-LRC simultaneously, up to 3 credited artists)
+        // BeatWall v31.6.0 — Fast-Cancel Fallback Racing (SimpMusic + NetEase Line-LRC)
         if (syncedLrc.isNullOrBlank()) {
             syncedLrc = coroutineScope {
-                val simpDef = async(Dispatchers.IO) {
-                    withTimeoutOrNull(3500L) {
-                        var r = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
-                        if (r.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                            r = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+                val ch = Channel<String?>(capacity = 2)
+                val jobs = listOf(
+                    launch(Dispatchers.IO) {
+                        val r = withTimeoutOrNull(3500L) {
+                            var res = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                res = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+                            }
+                            if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                                res = querySimpMusicApi(searchTitle, tertiaryArtist, durationSec, clean, scriptPref, netReachable)
+                            }
+                            res
                         }
-                        if (r.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
-                            r = querySimpMusicApi(searchTitle, tertiaryArtist, durationSec, clean, scriptPref, netReachable)
+                        ch.trySend(r)
+                    },
+                    launch(Dispatchers.IO) {
+                        val r = withTimeoutOrNull(3500L) {
+                            var res = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                res = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                            }
+                            res
                         }
-                        r
+                        ch.trySend(r)
+                    }
+                )
+                var winner: String? = null
+                for (i in jobs.indices) {
+                    val res = ch.receive()
+                    if (isValidCandidate(res, durationMs, scriptPref)) {
+                        winner = res
+                        break
                     }
                 }
-                val neLineDef = async(Dispatchers.IO) {
-                    withTimeoutOrNull(3500L) {
-                        var r = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
-                        if (r.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                            r = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
-                        }
-                        r
-                    }
-                }
-                val simpRes = simpDef.await()
-                if (isValidCandidate(simpRes, durationMs, scriptPref)) simpRes else neLineDef.await()
+                if (winner != null) jobs.forEach { it.cancel() }
+                winner
             }
         }
 
         // Tier 4 fake plain-text timestamp synthesis intentionally REMOVED:
         // Only genuine, verified time-synced LRCs are shown (no more 10-40s out-of-sync guessed words!).
-        trimCacheIfNeeded()
-
         val parsed = if (!syncedLrc.isNullOrBlank()) LrcParser.parse(syncedLrc, durationMs, scriptPref) else emptyList()
         if (syncedLrc.isNullOrBlank() || !isSanityValid(parsed, durationMs)) {
             val missReason = when {
@@ -216,16 +258,22 @@ class LrcLibClient(context: Context) {
             // Anti-poisoning guard: NEVER cache NO_LYRICS_MARKER if LRCLIB timed out,
             // but set a short 10-min in-memory cooldown so we don't hammer a slow server on the same track.
             if (lrclibTimedOut.get()) {
-                if (timeoutCooldownMap.size >= 64) timeoutCooldownMap.clear()
+                if (timeoutCooldownMap.size >= 64) {
+                    val now = System.currentTimeMillis()
+                    timeoutCooldownMap.entries.removeAll { it.value <= now }
+                    if (timeoutCooldownMap.size >= 64) timeoutCooldownMap.clear()
+                }
                 timeoutCooldownMap[memKey] = System.currentTimeMillis() + TIMEOUT_COOLDOWN_MS
             } else if (netReachable.get() && durationSec > 0) {
-                try { cachedFile.writeText(NO_LYRICS_MARKER) } catch (_: Throwable) {}
+                writeTextAtomic(cachedFile, NO_LYRICS_MARKER)
+                trimCacheIfNeeded()
                 memCache.put(memKey, emptyList())
             }
             emptyList()
         } else {
             if (durationSec > 0) {
-                try { cachedFile.writeText(syncedLrc) } catch (_: Throwable) {}
+                writeTextAtomic(cachedFile, syncedLrc)
+                trimCacheIfNeeded()
             }
             memCache.put(memKey, parsed)
             parsed
@@ -425,7 +473,7 @@ class LrcLibClient(context: Context) {
         return (tScore * 50f) + (aScore * 30f) + durScore + versionBonus
     }
 
-    private fun queryLyricsPlusApi(
+    private suspend fun queryLyricsPlusApi(
         title: String,
         artist: String,
         album: String,
@@ -455,6 +503,8 @@ class LrcLibClient(context: Context) {
                     // Clean not-found from KPOE; don't waste time polling other mirrors
                     return null
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Timeout or network error on this mirror -> fall through to next mirror
             }
@@ -462,7 +512,7 @@ class LrcLibClient(context: Context) {
         return null
     }
 
-    private fun queryGetEndpoint(
+    private suspend fun queryGetEndpoint(
         title: String,
         artist: String,
         album: String,
@@ -487,6 +537,8 @@ class LrcLibClient(context: Context) {
             val candArtist = json.optString("artistName", artist)
             if (scoreCandidate(candTitle, candArtist, candDur, durationSec, clean) < 0f) return null
             synced
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -527,7 +579,7 @@ class LrcLibClient(context: Context) {
         }
     }
 
-    private fun querySearchEndpoint(
+    private suspend fun querySearchEndpoint(
         title: String,
         artist: String,
         durationSec: Int,
@@ -557,12 +609,14 @@ class LrcLibClient(context: Context) {
                 }
             }
             bestSynced
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun querySimpMusicApi(
+    private suspend fun querySimpMusicApi(
         title: String,
         artist: String,
         durationSec: Int,
@@ -595,12 +649,14 @@ class LrcLibClient(context: Context) {
                 }
             }
             bestSynced
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun queryUnisonWordSync(
+    private suspend fun queryUnisonWordSync(
         title: String,
         artist: String,
         album: String,
@@ -633,12 +689,14 @@ class LrcLibClient(context: Context) {
                 rawPayload
             }
             if (!converted.isNullOrBlank() && LrcParser.parse(converted).isNotEmpty()) converted else null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun queryNetEaseApi(
+    private suspend fun queryNetEaseApi(
         title: String,
         artist: String,
         durationSec: Int,
@@ -701,30 +759,32 @@ class LrcLibClient(context: Context) {
                 ?.optString("lyric")
                 ?.takeIf { it.isNotBlank() && it != "null" }
             if (lrc != null && LrcParser.parse(lrc).isNotEmpty()) lrc else null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun httpGet(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): String? {
+    private suspend fun httpGet(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): String? {
         val (code, body) = httpGetWithCode(url, netReachable, timeoutMs)
         return if (code == 200) body else null
     }
 
-    private fun httpGetWithCode(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): Pair<Int, String?> {
-        var lastEx: Throwable? = null
+    private suspend fun httpGetWithCode(url: URL, netReachable: AtomicBoolean? = null, timeoutMs: Int = 1800): Pair<Int, String?> {
+        var lastEx: Exception? = null
         for (attempt in 0..1) {
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
-                setRequestProperty("User-Agent", "BeatWall/31.2.1 (https://github.com/beatwall)")
+                setRequestProperty("User-Agent", "BeatWall/31.6.0 (https://github.com/beatwall)")
             }
             try {
                 val code = conn.responseCode
                 if (code in 200..499) netReachable?.set(true)
                 if (code in 500..599 && attempt == 0) {
-                    try { Thread.sleep(450L) } catch (_: InterruptedException) {}
+                    delay(450L)
                     continue
                 }
                 val body = if (code == 200) {
@@ -733,16 +793,31 @@ class LrcLibClient(context: Context) {
                     null
                 }
                 return Pair(code, body)
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 lastEx = e
                 if (attempt == 0) {
-                    try { Thread.sleep(450L) } catch (_: InterruptedException) {}
+                    delay(450L)
                 }
             } finally {
                 conn.disconnect()
             }
         }
         throw lastEx ?: java.io.IOException("HTTP request failed")
+    }
+
+    private fun writeTextAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+            try { tmp.delete() } catch (_: Throwable) {}
+        }
     }
 
     private fun trimCacheIfNeeded() {

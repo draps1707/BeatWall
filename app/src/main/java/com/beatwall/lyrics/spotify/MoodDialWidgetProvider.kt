@@ -49,13 +49,17 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val appCtx = context.applicationContext
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            SleepFadeController.ensureResumedIfActive(appCtx)
+            refreshAllWidgets(appCtx)
+        }
+    }
+
+    internal fun dispatchWidgetAction(receiver: android.content.BroadcastReceiver, context: Context, intent: Intent) {
+        val appCtx = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
 
         when (intent.action) {
-            Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                SleepFadeController.ensureResumedIfActive(appCtx)
-                refreshAllWidgets(appCtx)
-            }
             ACTION_PLAYER_TOGGLE -> {
                 val target = if (intent.hasExtra(EXTRA_PLAYER_ID)) {
                     MoodPlayerPref.fromId(intent.getIntExtra(EXTRA_PLAYER_ID, MoodPlayerPref.SPOTIFY.id))
@@ -72,7 +76,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             ACTION_MOOD_TAP -> {
                 val preset = MoodPreset.fromId(intent.getStringExtra(EXTRA_MOOD_ID))
                 DriveDiagnosticsLog.record(appCtx, "WIDGET_TAP", "src=widget preset=${preset.shortLabel}", channel = DiagChannel.BRAIN)
-                val finishPending = guardPendingResult(goAsync(), mainHandler)
+                val finishPending = guardPendingResult(receiver.goAsync(), mainHandler)
                 SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
                 refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}…")
@@ -100,7 +104,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_LOVE_TRACK -> {
-                val finishPending = guardPendingResult(goAsync(), mainHandler)
+                val finishPending = guardPendingResult(receiver.goAsync(), mainHandler)
                 SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.loveCurrentTrack(appCtx)
@@ -116,7 +120,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_MORE_LIKE_THIS -> {
-                val finishPending = guardPendingResult(goAsync(), mainHandler)
+                val finishPending = guardPendingResult(receiver.goAsync(), mainHandler)
                 SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞…")
                 SpotifyMoodEngine.appIoScope.launch {
@@ -147,7 +151,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 }
                 val handled = tracker.togglePlayPause()
                 if (!handled) {
-                    val finishPending = guardPendingResult(goAsync(), mainHandler)
+                    val finishPending = guardPendingResult(receiver.goAsync(), mainHandler)
                     SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                     refreshAllWidgets(appCtx, statusOverride = "Resuming playback…")
                     SpotifyMoodEngine.appIoScope.launch {
@@ -392,7 +396,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         }
 
         private fun bindSimpleAction(context: Context, views: RemoteViews, viewId: Int, actionStr: String, reqCode: Int) {
-            val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
+            val intent = Intent(context, MoodDialActionReceiver::class.java).apply {
                 action = actionStr
             }
             val pi = PendingIntent.getBroadcast(
@@ -424,7 +428,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             } else {
-                val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
+                val intent = Intent(context, MoodDialActionReceiver::class.java).apply {
                     action = ACTION_MOOD_TAP
                     putExtra(EXTRA_MOOD_ID, preset.id)
                 }
@@ -437,5 +441,12 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
             views.setOnClickPendingIntent(viewId, pi)
         }
+    }
+}
+
+/** Non-exported receiver handling internal widget PendingIntent actions so external apps cannot trigger them. */
+class MoodDialActionReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        MoodDialWidgetProvider().dispatchWidgetAction(this, context, intent)
     }
 }

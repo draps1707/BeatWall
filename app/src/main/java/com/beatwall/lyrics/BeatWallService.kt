@@ -259,15 +259,10 @@ class BeatWallService : WallpaperService() {
         private val mainHandler = Handler(Looper.getMainLooper())
         private val renderThread = HandlerThread("BeatWallRender", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         private val renderHandler = Handler(renderThread.looper)
-        private val choreographer: Choreographer = run {
-            var ch: Choreographer? = null
-            val latch = CountDownLatch(1)
-            renderHandler.post {
-                ch = Choreographer.getInstance()
-                latch.countDown()
-            }
-            try { latch.await(500L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
-            ch ?: Choreographer.getInstance()
+        private var renderChoreographer: Choreographer? = null
+        private fun getRenderChoreographer(): Choreographer? {
+            if (Looper.myLooper() != renderThread.looper) return null
+            return renderChoreographer ?: Choreographer.getInstance().also { renderChoreographer = it }
         }
 
         private fun postRender(block: () -> Unit) {
@@ -717,7 +712,7 @@ class BeatWallService : WallpaperService() {
             lowRateCallbackPending = false
             refreshSystemStatesIfNeeded(true)
             if (frameScheduled && visible && surfaceReady && cachedInteractive) {
-                choreographer.postFrameCallback(this)
+                getRenderChoreographer()?.postFrameCallback(this)
             } else {
                 frameScheduled = false
             }
@@ -1825,6 +1820,10 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun scheduleNextFrame() {
+            if (Looper.myLooper() != renderThread.looper) {
+                postRender { scheduleNextFrame() }
+                return
+            }
             if (!visible || !surfaceReady || !powerManager.isInteractive) return
             // If a low-rate timer is waiting and the workload becomes active,
             // cancel the timer and resume on the next display vsync immediately.
@@ -1837,7 +1836,7 @@ class BeatWallService : WallpaperService() {
                 frameScheduled = true
                 BeatWallHealthSnapshot.isLoopRunning = true
                 lastFrameNanos = 0L
-                choreographer.postFrameCallback(this)
+                getRenderChoreographer()?.postFrameCallback(this)
             }
         }
 
@@ -1864,6 +1863,10 @@ class BeatWallService : WallpaperService() {
         }
 
         private fun stopLoop() {
+            if (Looper.myLooper() != renderThread.looper) {
+                postRender { stopLoop() }
+                return
+            }
             if (lastReactorWanted) {
                 lastReactorWanted = false
                 BeatWallHealthSnapshot.isVisualizerActive = false
@@ -1872,7 +1875,7 @@ class BeatWallService : WallpaperService() {
             frameScheduled = false
             BeatWallHealthSnapshot.isLoopRunning = false
             lowRateCallbackPending = false
-            choreographer.removeFrameCallback(this)
+            getRenderChoreographer()?.removeFrameCallback(this)
             renderHandler.removeCallbacks(lowRateFrameRunnable)
             if (pauseMeltWakeScheduled) {
                 pauseMeltWakeScheduled = false
@@ -2004,7 +2007,7 @@ class BeatWallService : WallpaperService() {
                         channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                     )
                 }
-                if (wantReactor != lastReactorWanted || wantReactor) {
+                if (wantReactor != lastReactorWanted || (wantReactor && beatReactor.canRetryAttach())) {
                     lastReactorWanted = wantReactor
                     BeatWallHealthSnapshot.isVisualizerActive = wantReactor
                     beatReactor.setActive(wantReactor)
@@ -2129,7 +2132,7 @@ class BeatWallService : WallpaperService() {
                     frameScheduled = true
                     if (highRate || isLyricActiveVsync) {
                         // BeatWall v26.7: Vsync-locked Choreographer for silky 120 Hz scroll glide & exact 60 Hz lyric sweep (zero judder!)
-                        choreographer.postFrameCallback(this)
+                        getRenderChoreographer()?.postFrameCallback(this)
                     } else {
                         // BeatWall v26.2 True Cool-Run: sleep render thread between paced frames (30/24/20 Hz) when idle or warm
                         val delayMs = if (isMusicPlaying) {

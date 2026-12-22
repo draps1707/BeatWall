@@ -1090,26 +1090,29 @@ class LandscapeEngine {
         val qy0 = (y0 / 4f).roundToInt() * 4f
         val qx1 = (x1 / 4f).roundToInt() * 4f
         val qy1 = (y1 / 4f).roundToInt() * 4f
+        val qc0 = quantizeShaderColor(color0)
+        val qc1 = quantizeShaderColor(color1)
+        val qc2 = quantizeShaderColor(color2)
         for (i in effectLinearCache.indices) {
             val cached = effectLinearCache[i]
             if (cached != null && effectX0Cache[i] == qx0 && effectY0Cache[i] == qy0 &&
                 effectX1Cache[i] == qx1 && effectY1Cache[i] == qy1 &&
-                effectColor0Cache[i] == color0 && effectColor1Cache[i] == color1 &&
-                effectColor2Cache[i] == color2 && effectPosition1Cache[i] == position1 &&
+                effectColor0Cache[i] == qc0 && effectColor1Cache[i] == qc1 &&
+                effectColor2Cache[i] == qc2 && effectPosition1Cache[i] == position1 &&
                 effectPosition2Cache[i] == position2
             ) return cached
         }
         val cacheIndex = effectLinearCacheCursor
         effectLinearCacheCursor = (effectLinearCacheCursor + 1) % effectLinearCache.size
         return LinearGradient(
-            qx0, qy0, qx1, qy1, intArrayOf(color0, color1, color2),
+            qx0, qy0, qx1, qy1, intArrayOf(qc0, qc1, qc2),
             floatArrayOf(0f, position1, position2), Shader.TileMode.CLAMP
         ).also {
             effectLinearCache[cacheIndex] = it
             effectX0Cache[cacheIndex] = qx0; effectY0Cache[cacheIndex] = qy0
             effectX1Cache[cacheIndex] = qx1; effectY1Cache[cacheIndex] = qy1
-            effectColor0Cache[cacheIndex] = color0; effectColor1Cache[cacheIndex] = color1
-            effectColor2Cache[cacheIndex] = color2
+            effectColor0Cache[cacheIndex] = qc0; effectColor1Cache[cacheIndex] = qc1
+            effectColor2Cache[cacheIndex] = qc2
             effectPosition1Cache[cacheIndex] = position1; effectPosition2Cache[cacheIndex] = position2
         }
     }

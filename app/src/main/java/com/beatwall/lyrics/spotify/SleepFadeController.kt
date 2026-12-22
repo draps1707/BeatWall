@@ -20,12 +20,70 @@ object SleepFadeController {
     private const val DURATION_MS = 30L * 60L * 1000L
     private const val FADE_WINDOW_MS = 30_000L
     private const val FADE_STEP_MS = 1_500L
+    private const val IDLE_WIDGET_TICK_MS = 60_000L
+    private const val ACTION_SLEEP_FADE_ALARM = "com.beatwall.lyrics.ACTION_SLEEP_FADE_ALARM"
 
     private val handler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
     private var savedOriginalVolume: Int = -1
     private var isFading: Boolean = false
     private var lastDisplayedMin: Int = -1
+    private var alarmRegistered: Boolean = false
+
+    private val alarmReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent?) {
+            if (intent?.action != ACTION_SLEEP_FADE_ALARM) return
+            val ctx = context.applicationContext
+            appContext = ctx
+            handler.removeCallbacks(tickRunnable)
+            handler.post(tickRunnable)
+        }
+    }
+
+    private fun ensureAlarmReceiver(ctx: Context) {
+        if (alarmRegistered) return
+        try {
+            val filter = android.content.IntentFilter(ACTION_SLEEP_FADE_ALARM)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(alarmReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                ctx.registerReceiver(alarmReceiver, filter)
+            }
+            alarmRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun alarmPendingIntent(ctx: Context): android.app.PendingIntent {
+        val intent = android.content.Intent(ACTION_SLEEP_FADE_ALARM).setPackage(ctx.packageName)
+        return android.app.PendingIntent.getBroadcast(
+            ctx,
+            4091,
+            intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun scheduleWakeAlarm(ctx: Context, triggerAtMs: Long) {
+        try {
+            ensureAlarmReceiver(ctx)
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            am.setAndAllowWhileIdle(
+                android.app.AlarmManager.RTC_WAKEUP,
+                triggerAtMs,
+                alarmPendingIntent(ctx)
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun cancelWakeAlarm(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            am.cancel(alarmPendingIntent(ctx))
+        } catch (_: Throwable) {
+        }
+    }
 
     private val tickRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -42,20 +100,27 @@ object SleepFadeController {
                 return
             }
 
-            val minsLeft = ceil(remaining / 60_000.0).toInt().coerceAtLeast(1)
-            if (minsLeft != lastDisplayedMin) {
-                lastDisplayedMin = minsLeft
-                try {
-                    MoodDialWidgetProvider.refreshAllWidgets(ctx)
-                } catch (_: Throwable) {
+            val pm = try { ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager } catch (_: Throwable) { null }
+            val interactive = pm?.isInteractive ?: true
+            if (interactive) {
+                val minsLeft = ceil(remaining / 60_000.0).toInt().coerceAtLeast(1)
+                if (minsLeft != lastDisplayedMin) {
+                    lastDisplayedMin = minsLeft
+                    try {
+                        MoodDialWidgetProvider.refreshAllWidgets(ctx)
+                    } catch (_: Throwable) {
+                    }
                 }
             }
 
             if (remaining <= FADE_WINDOW_MS) {
+                cancelWakeAlarm(ctx)
                 applyFadeStep(ctx, remaining)
                 handler.postDelayed(this, FADE_STEP_MS)
-            } else {
-                val nextDelay = minOf(15_000L, (remaining - FADE_WINDOW_MS).coerceAtLeast(1_000L))
+            } else if (interactive) {
+                // Refresh widget countdown once per minute only while screen is on.
+                val msUntilNextMin = (remaining % 60_000L).let { if (it in 500L..59_500L) it else IDLE_WIDGET_TICK_MS }
+                val nextDelay = minOf(msUntilNextMin, (remaining - FADE_WINDOW_MS).coerceAtLeast(1_000L))
                 handler.postDelayed(this, nextDelay)
             }
         }
@@ -72,7 +137,9 @@ object SleepFadeController {
         isFading = false
         lastDisplayedMin = mins
         handler.removeCallbacks(tickRunnable)
-        handler.postDelayed(tickRunnable, 15_000L)
+        val fadeStartMs = targetEnd - FADE_WINDOW_MS
+        scheduleWakeAlarm(ctx, fadeStartMs)
+        handler.postDelayed(tickRunnable, minOf(IDLE_WIDGET_TICK_MS, (fadeStartMs - System.currentTimeMillis()).coerceAtLeast(1_000L)))
         MoodDialWidgetProvider.refreshAllWidgets(ctx)
         handler.post {
             Toast.makeText(ctx, "☾ Sleep Fade set · $mins min", Toast.LENGTH_SHORT).show()
@@ -95,6 +162,7 @@ object SleepFadeController {
     fun cancel(context: Context, showToast: Boolean = false) {
         val ctx = context.applicationContext
         handler.removeCallbacks(tickRunnable)
+        cancelWakeAlarm(ctx)
         if (isFading && savedOriginalVolume >= 0) {
             restoreVolumeSilently(ctx, savedOriginalVolume)
         }
@@ -116,6 +184,7 @@ object SleepFadeController {
             handler.removeCallbacks(tickRunnable)
             handler.post(tickRunnable)
         } else if (endMs > 0L) {
+            cancelWakeAlarm(ctx)
             SpotifyPrefsStore.setSleepTimerEndMs(ctx, 0L)
         }
     }
