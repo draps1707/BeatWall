@@ -1223,8 +1223,8 @@ object SpotifyMoodEngine {
     }
 
     private suspend fun triggerYouTubeMusicMood(context: Context, preset: MoodPreset): MoodLaunchResult {
-        val autoPilotAiDirective = if (preset == MoodPreset.AUTO_PILOT) {
-            AiDjBrain.planAutoPilotDirective(context)
+        val autoPilotAiDirective = if (!isNetworkChoked()) {
+            AiDjBrain.planMoodDirective(context, preset)
         } else null
         val rawPlan = MoodDialMatrix.buildRollPlan(context, preset)
         val plan = if (autoPilotAiDirective != null && autoPilotAiDirective.extraQueries.isNotEmpty()) {
@@ -1242,7 +1242,7 @@ object SpotifyMoodEngine {
             rawPlan.copy(
                 queries = (aiSpecs + rawPlan.queries).take(6),
                 playlistQueries = (autoPilotAiDirective.extraQueries + rawPlan.playlistQueries).distinct().take(4),
-                dnaSummary = autoPilotAiDirective.djBadge
+                dnaSummary = if (preset == MoodPreset.AUTO_PILOT) autoPilotAiDirective.djBadge else rawPlan.dnaSummary
             )
         } else rawPlan
         val dna = "YT Music · ${plan.dnaSummary}"
@@ -1663,7 +1663,8 @@ object SpotifyMoodEngine {
             if (t.id in usedTrackIds) return false
             if ((artistUseCounts[t.primaryArtistId] ?: 0) >= maxPerArtist) return false
             val albKey = t.albumName.trim().lowercase(Locale.US)
-            if (albKey.length >= 4 && (albumUseCounts[albKey] ?: 0) >= 2) return false
+            val albumCap = if (enforceBucketCap) 1 else 2
+            if (albKey.length >= 4 && (albumUseCounts[albKey] ?: 0) >= albumCap) return false
             if (enforceBucketCap && (bucketUseCounts[bucketOf(t)] ?: 0) >= maxPerBucket) return false
             if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) return false
             if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) return false
@@ -1697,9 +1698,10 @@ object SpotifyMoodEngine {
         val gemsPool = ArrayList<SpotifyTrackCandidate>()
         val favPool = ArrayList<SpotifyTrackCandidate>()
 
-        val targetJewels = maxOf(4, (targetCount * 40) / 100)
-        val targetFresh = maxOf(4, (targetCount * 35) / 100)
-        val targetGems = maxOf(3, targetCount - targetJewels - targetFresh)
+        val aiHeadroomTarget = if (SpotifyPrefsStore.isAiDjEnabled(context) && !isNetworkChoked()) minOf(32, targetCount + 12) else targetCount
+        val targetJewels = maxOf(4, (aiHeadroomTarget * 40) / 100)
+        val targetFresh = maxOf(4, (aiHeadroomTarget * 35) / 100)
+        val targetGems = maxOf(3, aiHeadroomTarget - targetJewels - targetFresh)
 
         // 2a. Genre-matched personal favorites from Liked Songs + Top Tracks + Saved Albums + User Playlists
         if (!pureExplorer && combinedPersonalLibrary.isNotEmpty()) {
@@ -1739,7 +1741,7 @@ object SpotifyMoodEngine {
         val rankedAll = rankCandidates(validCandidates)
         fun fillTiers(enforceLocalVault: Boolean, enforceBucketCap: Boolean) {
             for (t in rankedAll) {
-                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= targetCount) break
+                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= aiHeadroomTarget) break
                 if (!isEligible(t, enforceLocalVault, enforceBucketCap)) continue
                 when {
                     t.popularity >= jewelFloor && jewelsPool.size < targetJewels -> {
@@ -1758,7 +1760,7 @@ object SpotifyMoodEngine {
             }
             // Top-up any remaining slots from eligible candidates regardless of popularity bucket
             for (t in rankedAll) {
-                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= targetCount) break
+                if (jewelsPool.size + freshPool.size + gemsPool.size + favPool.size >= aiHeadroomTarget) break
                 if (!isEligible(t, enforceLocalVault, enforceBucketCap)) continue
                 when {
                     jewelsPool.size < targetJewels -> jewelsPool.add(t)
@@ -1788,12 +1790,12 @@ object SpotifyMoodEngine {
         if (qJewels.isNotEmpty()) preWeave.add(qJewels.removeFirst())
         else if (qFavs.isNotEmpty()) preWeave.add(qFavs.removeFirst())
 
-        while (preWeave.size < targetCount && (qJewels.isNotEmpty() || qFresh.isNotEmpty() || qGems.isNotEmpty() || qFavs.isNotEmpty())) {
-            if (qFresh.isNotEmpty() && preWeave.size < targetCount) preWeave.add(qFresh.removeFirst())
-            if (qJewels.isNotEmpty() && preWeave.size < targetCount) preWeave.add(qJewels.removeFirst())
-            if (qGems.isNotEmpty() && preWeave.size < targetCount) preWeave.add(qGems.removeFirst())
-            if (qFavs.isNotEmpty() && preWeave.size < targetCount) preWeave.add(qFavs.removeFirst())
-            if (qFresh.isNotEmpty() && preWeave.size < targetCount) preWeave.add(qFresh.removeFirst())
+        while (preWeave.size < aiHeadroomTarget && (qJewels.isNotEmpty() || qFresh.isNotEmpty() || qGems.isNotEmpty() || qFavs.isNotEmpty())) {
+            if (qFresh.isNotEmpty() && preWeave.size < aiHeadroomTarget) preWeave.add(qFresh.removeFirst())
+            if (qJewels.isNotEmpty() && preWeave.size < aiHeadroomTarget) preWeave.add(qJewels.removeFirst())
+            if (qGems.isNotEmpty() && preWeave.size < aiHeadroomTarget) preWeave.add(qGems.removeFirst())
+            if (qFavs.isNotEmpty() && preWeave.size < aiHeadroomTarget) preWeave.add(qFavs.removeFirst())
+            if (qFresh.isNotEmpty() && preWeave.size < aiHeadroomTarget) preWeave.add(qFresh.removeFirst())
         }
 
         val chosen = ArrayList<SpotifyTrackCandidate>(targetCount)
@@ -1850,13 +1852,14 @@ object SpotifyMoodEngine {
                     needsGroqPass2 = true,
                     sourceTier = if (autoPilotAiDirective != null) "AI-DJ" else "MoodDial"
                 )
-                val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, chosen, moodPhys)
+                val isMorningSacredSlot = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)
+                val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, chosen, moodPhys, isMorningSacred = isMorningSacredSlot)
                 val arced = ReccoBeatsClient.sequenceDjArc(curated, moodPhys, arcForPreset, isSleepActive)
-                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(arced), curIsCarRoute)
+                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(arced), curIsCarRoute).take(targetCount)
                 chosen.clear()
                 chosen.addAll(spaced)
             } else if (chosen.size >= 3) {
-                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(chosen), curIsCarRoute)
+                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(chosen), curIsCarRoute).take(targetCount)
                 chosen.clear()
                 chosen.addAll(spaced)
             }
@@ -3272,8 +3275,9 @@ object SpotifyMoodEngine {
                     cand to (Random.nextFloat() + (maxOf(0, tCo - 1) * 0.35f) + (if (aCo >= 2) 0.14f else 0f))
                 }.sortedByDescending { it.second }.map { it.first }
 
+                val pwHeadroomTarget = if (SpotifyPrefsStore.isAiDjEnabled(appCtx)) minOf(30, targetCount + 10) else targetCount
                 for (t in ranked) {
-                    if (picked.size >= targetCount) break
+                    if (picked.size >= pwHeadroomTarget) break
                     if (t.id in usedIds || t.id in recentIds || t.id in localVaultIds) continue
                     if (pureExplorer && t.id in likedIds) continue
                     if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
@@ -3286,7 +3290,7 @@ object SpotifyMoodEngine {
                     if (root.isNotBlank() && root in usedRoots) continue
                     if ((artistCounts[t.primaryArtistId] ?: 0) >= 2) continue
                     val albKey = t.albumName.trim().lowercase(Locale.US)
-                    if (albKey.length >= 4 && (albumCounts[albKey] ?: 0) >= 2) continue
+                    if (albKey.length >= 4 && (albumCounts[albKey] ?: 0) >= 1) continue
                     picked.add(t)
                     usedIds.add(t.id)
                     if (root.isNotBlank()) usedRoots.add(root)
@@ -3316,9 +3320,10 @@ object SpotifyMoodEngine {
                         needsGroqPass2 = true,
                         sourceTier = "PreWarm"
                     )
-                    val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys)
+                    val pwIsMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)
+                    val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys, isMorningSacred = pwIsMorningSacred)
                     val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
-                    val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep))
+                    val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)).take(targetCount)
                     if (preWarmedRolls.size >= 3 && !preWarmedRolls.containsKey(preset.id)) {
                         val oldest = preWarmedRolls.entries.minByOrNull { it.value.createdAtMs }?.key
                         if (oldest != null) preWarmedRolls.remove(oldest)

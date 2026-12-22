@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class AutoPilotAiDirective(
     val djBadge: String,
@@ -32,6 +33,10 @@ object AiDjBrain {
     private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
     @Volatile private var geminiRateLimitedUntilMs: Long = 0L
     @Volatile private var groqRateLimitedUntilMs: Long = 0L
+
+    private const val MOOD_DIRECTIVE_CACHE_TTL_MS = 45L * 60L * 1000L
+    private data class CachedMoodDirective(val directive: AutoPilotAiDirective, val createdAtMs: Long)
+    private val moodDirectiveCache = ConcurrentHashMap<String, CachedMoodDirective>()
 
     fun planSearch(
         context: Context,
@@ -83,50 +88,96 @@ object AiDjBrain {
         return mergeCloudBlueprint(local, jsonText, usedTier)
     }
 
+    /** BeatWall v31.4 — Mood-specific purity & era-balance charter injected into Universal AI Curator. */
+    private fun moodPurityRuleFor(preset: MoodPreset?, isMorningSacred: Boolean): String {
+        if (isMorningSacred && (preset == null || preset == MoodPreset.AUTO_PILOT || preset == MoodPreset.SACRED)) {
+            return "STRICT MORNING SACRED LOCK: Keep ONLY genuine Hindu/Sanatan devotional bhajans, aartis, stotrams, mantras, or morning classical ragas (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhakti). DROP EVERY romantic, movie, or Odia/Hindi pop album song EVEN IF sung by Namita Agrawal, Udit Narayan, Kumar Bapi, Humane Sagar, Anuradha Paudwal, or Jubin Nautiyal. DROP Christmas/Gospel/Sufi/Ghazal."
+        }
+        return when (preset) {
+            MoodPreset.SACRED -> "TEMPLE BHAKTI PURITY: Keep ONLY serene, soulful devotional bhajans, aartis, stotrams, and chants (45% classics + 55% new-gen 2018-2026 Odia & pan-India). DROP all romantic/movie album songs (even by dual-genre singers) and DROP aggressive rock/rap."
+            MoodPreset.SHAKTI_TANDAV -> "SHAKTI TANDAV PURITY: Keep ONLY fierce, goosebump, orchestral/rock/percussive Hindu power devotional stotrams & anthems (Shiv, Hanuman, Ganesh, Devi, Narasimha, Ram). DROP slow sleepy chants, romantic/movie songs, and non-devotional rock."
+            MoodPreset.ODIA -> "ODIA ALBUMS PURITY: Keep ONLY pure Odia romantic/melody/cinema songs (45% 90s-2000s classics + 55% new-gen Humane Sagar, Swayam Padhi, Aseema Panda, Kuldeep Pattanaik, Satyajeet Pradhan, Diptirekha). DROP bhajans/devotional, Hindi/Bollywood, and loud DJ remixes."
+            MoodPreset.SAMBALPURI -> "SAMBALPURI PURITY: Keep ONLY authentic Western Odisha Sambalpuri folk & modern dance hits (classic + new-gen). DROP Hindi/Bollywood leaks, slow Coastal Odia ballads, and bhajans."
+            MoodPreset.HINDI -> "HINDI SOUL PURITY: Keep ONLY rich modern (55%) & evergreen (45%) Hindi melodies. DROP pure instrumentals, club remixes, Sufi/Ghazal, and non-Hindi leaks."
+            MoodPreset.GOLD_2000S -> "2000S GOLD PURITY: Keep ONLY authentic 2000-2014 Bollywood nostalgia hits (KK, Emraan Hashmi era, Pritam, Mohit Chauhan, Sonu, Atif, Shaan, Himesh). DROP 2020s Reels pop, foreign pop, and remixes."
+            MoodPreset.SOUTH_FOLK -> "SOUTH CINEMA PURITY: Keep ONLY authentic Telugu/Tamil/Kannada/Malayalam mass bangers & melodies (classic + 2020-2026). DROP unrelated Bollywood tracks."
+            MoodPreset.MONSOON_DRIVE -> "LONG DRIVE PURITY: Keep smooth highway/rain cruising tracks across Hindi, Odia, and soft Indie. DROP jarring EDM drops, sleepy meditation, and sad dirges."
+            MoodPreset.ENGLISH -> "ENGLISH POP/ROCK PURITY: Keep ONLY English pop/rock/indie classics & modern hits (plus occasional iconic Spanish/Latin). DROP Hindi/Desi/K-Pop/Turkish/Arabic leaks."
+            MoodPreset.ENERGETIC -> "POWER MIX PURITY: Keep ONLY high-energy adrenaline anthems across Indian, South mass, and English rock/pop. DROP slow acoustic, sad ballads, classical, and bhajans."
+            MoodPreset.DJ_EDM -> "DJ & BASS PURITY: Keep ONLY real club remixes, EDM festival drops, and high-bass dance tracks. DROP slow un-remixed originals, classical, and slowed+reverb junk."
+            MoodPreset.MASHUPS -> "MASHUPS PURITY: Keep ONLY real Bollywood/Indian DJ mashups, medleys, and non-stop megamixes. DROP single un-remixed slow songs and karaoke."
+            MoodPreset.UNPLUGGED -> "UNPLUGGED PURITY: Keep ONLY genuine acoustic, Coke Studio, MTV Unplugged, and live stripped sessions. DROP heavy studio club tracks and devotional chants."
+            MoodPreset.CLASSICAL -> "CLASSICAL PURITY: Keep ONLY pure Hindustani/Carnatic ragas, flute/sitar/santoor, Odissi classical, or Western orchestral masterpieces. DROP church choirs/hymns and movie item songs."
+            MoodPreset.SOOTHING -> "NIGHT CALM PURITY: Keep ONLY genuinely sleep-safe ambient, soft piano, rain, and gentle instrumental calm. DROP jolting vocals, heavy beats, and breakup pop."
+            MoodPreset.AUTO_PILOT -> "BEATFLOW ADAPTIVE: Match the exact time-slot DNA and route; blend ~45% classics + ~55% fresh 2018-2026 voices; drop off-vibe leaks, karaoke, and Sufi/Ghazal/Christmas."
+            null -> "Match the user's exact request strictly; drop karaoke/covers, wrong language, and off-vibe tracks."
+        }
+    }
+
     /**
-     * Pass 2 — Ultra-Fast Groq Tracklist Curator (~150–300 ms, 800 ms hard timeout).
-     * Scans fetched Spotify candidates + ReccoBeats BPM/energy, drops off-vibe tracks,
-     * and orders the strongest Track #1 opener first.
+     * Pass 2 — BeatWall v31.4 Universal Mood-Aware Groq Tracklist Curator (~250–450 ms, 850 ms hard timeout).
+     * Runs on ALL 16 moods, BeatFlow, Prewarm, Search & Pivot.
+     * Sends Title + Artist + Album + BPM/Energy + Closed-Loop Taste Fingerprint, drops off-vibe leaks
+     * WITHOUT ever re-injecting rejected tracks, maximizes artist/album diversity, and logs Black-Box telemetry.
      */
     fun curateTracklistWithGroq(
         context: Context,
         blueprint: DjSearchBlueprint,
         candidates: List<SpotifyTrackCandidate>,
-        physics: Map<String, TrackAudioPhysics>
+        physics: Map<String, TrackAudioPhysics>,
+        isMorningSacred: Boolean = false
     ): List<SpotifyTrackCandidate> {
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return candidates
-        if (!blueprint.needsGroqPass2 || candidates.size < 8) return candidates
+        if (!blueprint.needsGroqPass2 || candidates.size < 6) return candidates
 
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
         val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
         if (groqKey.isBlank() && geminiKey.isBlank()) return candidates
 
-        val slice = candidates.take(28)
+        val t0 = System.currentTimeMillis()
+        val slice = candidates.take(34)
         val listText = buildString {
             for ((idx, t) in slice.withIndex()) {
                 val p = physics[t.id]
-                val physTag = if (p != null) " | ${p.tempo.toInt()}bpm E=${String.format(Locale.US, "%.2f", p.energy)}" else ""
-                append(idx).append("|").append(t.name.take(36)).append(" - ").append(t.primaryArtistName.take(24)).append(physTag).append("\n")
+                val physTag = if (p != null) "|${p.tempo.toInt()}bpm E=${String.format(Locale.US, "%.2f", p.energy)}" else ""
+                val alb = t.albumName.take(28).ifBlank { "-" }
+                append(idx).append("|").append(t.name.take(34)).append("|").append(t.primaryArtistName.take(22)).append("|").append(alb).append(physTag).append("\n")
             }
         }
 
+        val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "none" }
+        val avoided = (SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context))
+            .distinct().take(4).joinToString(", ").ifBlank { "none" }
+        val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred)
+
         val prompt = """
-You are a sharp Indian & global music DJ curating a Spotify queue.
-User request: "${blueprint.rawQuery}" (intent=${blueprint.intent}, allowRemixes=${blueprint.allowRemixesMashups}, exclude=${blueprint.excludeTerms.joinToString(",")}).
-Below are candidate tracks formatted as index|Title - Artist|BPM Energy.
-Drop off-vibe tracks (wrong mood/energy, slow temple chants for energetic requests, karaoke/covers, wrong language) and pick up to 20 best indices in ideal DJ opener-first order.
-OPENER RULE: Put an instant-hook, universally loved 3–5 min masterpiece as Track #1 (no slow 10-min intros), then widen Tracks #3–#20 into a rich long-drive flow.
-Return ONLY valid JSON: {"keep":[0,3,5,...]}
-Tracks:
+You are a sharp Indian & global music DJ curating a Spotify queue for a listener in Odisha, India.
+Target: "${blueprint.rawQuery}" (intent=${blueprint.intent}, allowRemixes=${blueprint.allowRemixesMashups}, exclude=${blueprint.excludeTerms.joinToString(",")}).
+MOOD CHARTER: $moodRule
+LISTENER TASTE: recentLoved=[$loved] | recentSkips/avoid=[$avoided].
+Candidates (index|Title|Artist|Album|BPM Energy):
 $listText
+TASK:
+1. Ruthlessly DROP every off-vibe, wrong-genre, karaoke/cover, or rule-violating track (inspect Album carefully!).
+2. Maximize artist & album variety (prefer <=1 track per compilation album) and balance classics + fresh new-gen voices.
+3. Return up to 20 best indices in ideal DJ opener-first order (Track #1 = instant-hook 3-5 min favorite, no slow 10-min intro).
+Return ONLY valid JSON: {"keep":[0,3,5,...]}
 """.trimIndent()
 
-        val rawJson = if (groqKey.isNotBlank()) {
+        var usedTier = "Groq"
+        var rawJson = if (groqKey.isNotBlank()) {
             callGroqJson(groqKey, SpotifyPrefsStore.getGroqModelId(context), prompt, timeoutMs = 850)
-        } else {
-            callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 900)
+        } else null
+        if (rawJson.isNullOrBlank() && geminiKey.isNotBlank()) {
+            usedTier = "Gemini"
+            rawJson = callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 900)
         }
-        if (rawJson.isNullOrBlank()) return candidates
+        val dt = System.currentTimeMillis() - t0
+        val presetTag = blueprint.wallpaperMood?.shortLabel ?: "Search"
+        if (rawJson.isNullOrBlank()) {
+            DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=Skip preset=$presetTag in=${slice.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
+            return candidates
+        }
 
         return try {
             val obj = parseSafeJsonObject(rawJson) ?: return candidates
@@ -139,17 +190,87 @@ $listText
                     picked.add(slice[idx])
                 }
             }
-            if (picked.size < 6) return candidates
-            // Append remaining non-dropped candidates only if needed for cushion
-            if (picked.size < 14) {
-                for ((idx, t) in slice.withIndex()) {
-                    if (picked.size >= 16) break
-                    if (idx !in seen) picked.add(t)
-                }
+            if (picked.size < 4) {
+                DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=${usedTier}_tooFew preset=$presetTag in=${slice.size} kept=${picked.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
+                return candidates
             }
+            // BeatWall v31.4: NEVER re-inject tracks that Groq intentionally rejected!
+            val dropped = (slice.size - picked.size).coerceAtLeast(0)
+            DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=$usedTier preset=$presetTag in=${slice.size} kept=${picked.size} dropped=$dropped dt=${dt}ms", channel = DiagChannel.BRAIN)
             picked
         } catch (_: Throwable) {
             candidates
+        }
+    }
+
+    /**
+     * BeatWall v31.4 — Universal Mood Discovery Planner (Pass 1) for ALL 16 moods.
+     * - AUTO_PILOT runs live every roll via planAutoPilotDirective.
+     * - All 15 Mood Orbs cache Gemini's fresh new-gen artist/theme queries for 45 minutes per (preset, microSlot)
+     *   to protect free-tier quota and give instant repeat taps.
+     */
+    fun planMoodDirective(context: Context, preset: MoodPreset): AutoPilotAiDirective? {
+        if (preset == MoodPreset.AUTO_PILOT) return planAutoPilotDirective(context)
+        if (!SpotifyPrefsStore.isAiDjEnabled(context)) return null
+        val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
+        val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
+        if (geminiKey.isBlank() && groqKey.isBlank()) return null
+
+        val microSlot = MoodDialMatrix.detectMicroSlot(context)
+        val cacheKey = "${preset.id}:${microSlot.name}"
+        val nowMs = System.currentTimeMillis()
+        val cached = moodDirectiveCache[cacheKey]
+        if (cached != null && nowMs - cached.createdAtMs < MOOD_DIRECTIVE_CACHE_TTL_MS) {
+            return cached.directive
+        }
+
+        val t0 = System.currentTimeMillis()
+        val route = SpotifyPrefsStore.getRecentAudioRouteContext(context).ifBlank { "PHONE" }
+        val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "Hindi, Odia, English" }
+        val avoided = (SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context))
+            .distinct().take(4).joinToString(", ").ifBlank { "none" }
+        val moodRule = moodPurityRuleFor(preset, isMorningSacred = (preset == MoodPreset.SACRED))
+
+        val prompt = """
+You are a personal Indian & global Spotify DJ for a listener in Odisha, India.
+Mood Orb tapped: "${preset.label}" (${preset.name}) | Route: $route | Time: ${microSlot.shortLabel}.
+MOOD CHARTER: $moodRule
+LISTENER TASTE: recentLoved=[$loved] | avoid=[$avoided].
+Generate 2 fresh, non-repetitive Spotify search queries for this mood emphasizing ~55% new-gen (2018-2026) & emerging artists + ~45% timeless classics (for GOLD_2000S stay strictly 2000-2014). Never suggest Sufi/Ghazal/Christmas/Gospel.
+Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
+""".trimIndent()
+
+        var usedTier = "Gemini"
+        var rawJson = if (geminiKey.isNotBlank()) {
+            callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 950)
+        } else null
+        if (rawJson.isNullOrBlank() && groqKey.isNotBlank()) {
+            usedTier = "Groq"
+            rawJson = callGroqJson(groqKey, SpotifyPrefsStore.getGroqModelId(context), prompt, timeoutMs = 850)
+        }
+        val dt = System.currentTimeMillis() - t0
+        if (rawJson.isNullOrBlank()) return null
+
+        return try {
+            val o = parseSafeJsonObject(rawJson) ?: return null
+            val badge = o.optString("dj_badge", "").trim().take(28)
+            val queries = jsonStringList(o.optJSONArray("extra_queries")).take(2)
+            if (queries.isEmpty()) return null
+            val tE = if (o.has("target_energy") && !o.isNull("target_energy")) o.optDouble("target_energy", 0.6).toFloat().coerceIn(0.1f, 0.98f) else null
+            val tBpm = if (o.has("target_bpm") && !o.isNull("target_bpm")) o.optDouble("target_bpm", 108.0).toFloat().coerceIn(60f, 170f) else null
+            val ex = jsonStringList(o.optJSONArray("exclude")).take(4)
+            val dir = AutoPilotAiDirective(
+                djBadge = if (badge.isNotBlank()) badge else preset.shortLabel,
+                extraQueries = queries,
+                targetEnergy = tE,
+                targetBpm = tBpm,
+                excludeTerms = ex
+            )
+            moodDirectiveCache[cacheKey] = CachedMoodDirective(dir, nowMs)
+            DriveDiagnosticsLog.record(context, "AI_MOOD_PLAN", "tier=$usedTier preset=${preset.shortLabel} q=${queries.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
+            dir
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -175,7 +296,7 @@ $listText
         val prompt = """
 You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves Hindi, Odia, Sambalpuri, South Indian, English, Instrumental, Devotional; NO Sufi/Ghazal/Urdu).
 Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, recentLoved=[$loved], avoid=[$skipped].
-CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% family/elder-safe Hindu Sanatan Devotional songs (Bhakti, Stotram, Shakti Tandav, Jagannath/Shiv/Ram/Ganesh/Hanuman/Devi bhajans) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick Bollywood/pop/party songs and NEVER pick Christian, Christmas, Carol, Gospel, Church, or Yeshu/Masih songs!
+CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% genuine Hindu Sanatan Devotional songs (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhajans, Stotram, Shakti Tandav) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick romantic Odia/Hindi album songs, Bollywood/pop/party songs, or Christian/Christmas/Gospel/Sufi/Ghazal songs!
 DAILY COMMUTE ANCHORS: ~1 PM = warm 2000s Gold/Odia/Hindi; ~5 PM = Sambalpuri & Odisha groove; ~8 PM = Long Drive/2000s/Modern Hindi; Late Night in CAR = alert smooth highway cruise (never sleepy lullabies).
 Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}

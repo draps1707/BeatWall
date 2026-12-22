@@ -116,10 +116,17 @@ object MoodDialMatrix {
     )
     private val DECADES_MODERN = listOf("2012-2017", "2018-2021", "2022-2026")
 
-    // BeatWall v28.0 — Balanced Multi-Deity Prabhati & Temple Bhakti Buckets
+    // BeatWall v31.4 — Balanced Multi-Deity Classic (45%) + New-Gen 2018–2026 (55%) Prabhati & Temple Bhakti Buckets
     private val SACRED_ODIA_JAGANNATH = listOf(
-        "artist:\"Bhikari Bal\"", "artist:\"Arabinda Muduli\"", "artist:\"Namita Agrawal\"",
-        "Braj Mohan Odia bhajan", "Odia Jagannath bhajan", "Odia bhakti geeta"
+        "artist:\"Bhikari Bal\"", "artist:\"Arabinda Muduli\"", "artist:\"Namita Agrawal\" bhajan",
+        "artist:\"Namita Agrawal\" Jagannath", "Braj Mohan Odia bhajan", "Odia Jagannath bhajan",
+        "Rathayatra Odia bhajan", "Odia bhakti geeta"
+    )
+    private val SACRED_ODIA_NEW_GEN = listOf(
+        "Humane Sagar Jagannath bhajan", "Swayam Padhi Jagannath bhajan",
+        "Aseema Panda Jagannath bhajan", "Kuldeep Pattanaik Odia bhajan",
+        "Maa Tarini bhajan Odia", "Maa Samaleswari bhajan",
+        "Jagannath bhajan Odia year:2020-2026", "Odia bhakti song year:2021-2026"
     )
     private val SACRED_GANESH_VISHNU = listOf(
         "artist:\"M. S. Subbulakshmi\"", "Uma Mohan Sanskrit", "Vishnu Sahasranamam",
@@ -130,7 +137,14 @@ object MoodDialMatrix {
         "artist:\"Suresh Wadkar\" bhajan", "artist:\"Maithili Thakur\" bhajan",
         "Achyutam Keshavam", "Krishna bhajan morning"
     )
-    private val SEEDS_SACRED = SACRED_ODIA_JAGANNATH + SACRED_GANESH_VISHNU + SACRED_KRISHNA_RAM
+    private val SACRED_PAN_INDIA_NEW_GEN = listOf(
+        "Jubin Nautiyal bhajan", "Vishal Mishra Ram Shiv bhajan",
+        "Sachet Parampara bhajan", "Swasti Mehul bhajan",
+        "Jaya Kishori bhajan", "Indresh Upadhyay bhajan",
+        "Madhavas Rock Band Krishna", "Rishab Rikhiram Sharma sitar",
+        "Hindi morning bhajan year:2021-2026", "Sanskrit stotram year:2021-2026"
+    )
+    private val SEEDS_SACRED = SACRED_ODIA_JAGANNATH + SACRED_ODIA_NEW_GEN + SACRED_GANESH_VISHNU + SACRED_KRISHNA_RAM + SACRED_PAN_INDIA_NEW_GEN
 
     // BeatWall v28.0 — Balanced 6-Deity Fierce & Goosebump Shakti Tandav Buckets (Shiva + Ganesh + Hanuman + Vishnu/Narasimha + Ram + Devi)
     private val SHAKTI_SHIVA = listOf(
@@ -185,10 +199,10 @@ object MoodDialMatrix {
             "ganpati hanuman ram shakti songs"
         )
         MoodPreset.SACRED -> listOf(
-            "odia jagannath bhajan bhikari bal",
+            "odia jagannath bhajan bhikari bal arabinda",
+            "new odia jagannath maa tarini bhajan 2024 2025",
             "morning prabhati bhajan hindi sanskrit",
-            "namita agrawal arabinda muduli bhajan",
-            "krishna ram ganesh peaceful bhajan",
+            "new hindi devotional bhajan 2024 2025",
             "sanskrit stotram aarti hindu bhakti"
         )
         MoodPreset.ENERGETIC -> listOf(
@@ -529,7 +543,7 @@ object MoodDialMatrix {
         if (slot.isSacredLocked) {
             return when (slot) {
                 MicroSlot.PRE_DAWN -> listOf("prabhati bhajan odia jagannath morning", "morning mantra bansuri raag bhairav", "peaceful hindu bhajan aarti morning")
-                MicroSlot.SUNRISE_BHAKTI -> listOf("odia jagannath bhajan bhikari bal namita", "morning shiv ganesh hanuman bhajan hits", "sunrise hindu aarti bhakti bhajan")
+                MicroSlot.SUNRISE_BHAKTI -> listOf("odia jagannath bhajan bhikari bal arabinda", "new odia jagannath maa tarini bhajan", "morning shiv ganesh hanuman bhajan hits", "sunrise hindu aarti bhakti bhajan")
                 MicroSlot.MORNING_SHAKTI_8AM -> listOf("shiv tandav rudrashtakam agam aggarwal", "morning shakti stotram hanuman chalisa", "hindi odia jagannath shiv bhajan")
                 else -> listOf("morning hindu bhakti bhajan hindi odia", "calm shiv krishna ram bhajan", "sanskrit stotram morning classical raga")
             }
@@ -1002,9 +1016,15 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
-    /** BeatWall v30.6.1 — Positive devotional/morning-raga grounding so mainstream Bollywood pop can NEVER slip into 4:30–10:30 AM Sacred Lock. */
-    private val SACRED_POSITIVE_GROUNDING_REGEX = Regex(
-        """\b(bhajan|bhajans|aarti|arti|stotram|stotra|ashtakam|ashtak|chalisa|mantra|mantras|stuti|kirtan|bhakti|prabhati|suprabhatam|sahasranamam|sahasranama|atharvashirsha|keerthanalu|jagannath|kalia|srikhetra|neelachala|chaka\s*akhi|tarini|shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|ganapati|gajanana|vinayaka|hanuman|bajrang|sankat\s*mochan|ram|rama|siya|raghupati|ayodhya|krishna|govind|govinda|gopala|radha|radhe|kanha|achyutam|keshavam|vishnu|narayan|narayana|narasimha|venkateswara|balaji|durga|kali|devi|aigiri|mahishasura|bhavani|amba|maa|saraswati|lakshmi|laxmi|sai|gayatri|om\s+namah|namo\s+namo|deva\s+shree|kailash|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan|anuradha\s*paudwal|suresh\s*wadkar|hariharan|maithili\s*thakur|uma\s*mohan|subbulakshmi|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|sounds\s*of\s*isha|raag|raga|bansuri|sitar|santoor|odissi|hariprasad\s*chaurasia|shivkumar\s*sharma)\b""",
+    /** BeatWall v31.4 — Field-separated devotional/raga grounding checked ONLY on Track Title + Album Name (never artist surnames like Udit Narayan or Devi Sri Prasad). Includes rich Odia temple vocabulary. */
+    private val SACRED_TITLE_ALBUM_REGEX = Regex(
+        """\b(bhajan|bhajans|aarti|arti|stotram|stotra|ashtakam|ashtak|chalisa|mantra|mantras|stuti|kirtan|bhakti|devotional|prarthana|prabhati|suprabhatam|sahasranamam|sahasranama|atharvashirsha|keerthanalu|jagannath|jagannatha|kalia|srikhetra|neelachala|nilachala|nila\s*shaila|chaka\s*akhi|chaka\s*nayana|rathayatra|ratha\s*yatra|singhadwara|singhaduar|bada\s*deula|bada\s*danda|patitapabana|daitari|dinabandhu|manima|pahandi|gundicha|janana|tarini|samaleswari|mangala|tulasi|shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|ganapati|gajanana|vinayaka|hanuman|bajrang|sankat\s*mochan|ram|rama|siya|raghupati|ayodhya|krishna|govind|govinda|gopala|radha|radhe|kanha|achyutam|keshavam|vishnu|narayan|narayana|narasimha|venkateswara|balaji|durga|kali|devi|aigiri|mahishasura|bhavani|amba|maa|saraswati|lakshmi|laxmi|sai|gayatri|om\s+namah|namo\s+namo|deva\s+shree|raag|raga|bansuri|sitar|santoor|odissi)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** BeatWall v31.4 — Pure devotional / morning-raga artists ONLY (dual-genre singers like Namita Agrawal, Anuradha Paudwal, Suresh Wadkar, Hariharan, Humane Sagar, Jubin Nautiyal must match SACRED_TITLE_ALBUM_REGEX on the specific track/album). */
+    private val PURE_DEVOTIONAL_ARTIST_REGEX = Regex(
+        """\b(bhikari\s*bal|arabinda\s*muduli|braj\s*mohan|uma\s*mohan|subbulakshmi|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|sounds\s*of\s*isha|hariprasad\s*chaurasia|shivkumar\s*sharma|jaya\s*kishori|indresh\s*upadhyay|rasraj\s*ji|madhavas|swasti\s*mehul|rishab\s*rikhiram)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1014,11 +1034,12 @@ object MoodDialMatrix {
         return !SACRED_EXCLUDED_REGEX.containsMatchIn(hay)
     }
 
-    /** BeatWall v30.6.1 — Strict Morning Sacred verifier (4:30–10:30 AM): requires positive devotional/raga grounding AND blocks Bollywood pop leaks. */
+    /** BeatWall v31.4 — Field-separated Morning Sacred verifier (4:30–10:30 AM): proves devotion on Title/Album (never surname) OR pure devotional legend, eliminating dual-genre romantic album leaks. */
     fun isMorningSacredVerified(trackName: String, artistName: String, albumName: String): Boolean {
-        val hay = "$trackName $artistName $albumName"
-        return isSacredTrackAllowed(trackName, artistName, albumName) &&
-            SACRED_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay)
+        if (!isSacredTrackAllowed(trackName, artistName, albumName)) return false
+        val titleAlbum = "$trackName $albumName"
+        return SACRED_TITLE_ALBUM_REGEX.containsMatchIn(titleAlbum) ||
+            PURE_DEVOTIONAL_ARTIST_REGEX.containsMatchIn(artistName)
     }
 
     private val CLASSICAL_RAGA_BLOCK_REGEX = Regex(
@@ -1101,11 +1122,19 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
-    /** Positive Indian devotional/epic grounding so Western rock (Queen) or random movie songs NEVER leak into Shakti Tandav. */
-    private val SHAKTI_POSITIVE_GROUNDING_REGEX = Regex(
-        """\b(shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|mourya|hanuman|bajrang|sankat\s*mochan|maruti|narasimha|ugram\s*veeram|vishnu|narayan|narayana|krishna|govind|mahabharat|ram|rama|siya|raghupati|ayodhya|devi|durga|kali|aigiri|mahishasura|bhavani|amba|stotram|stotra|ashtakam|chalisa|mantra|stuti|bhasma|aarambh\s*hai\s*prachand|namo\s*namo|agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|nikhar\s*juneja|sounds\s*of\s*isha)\b""",
+    /** BeatWall v31.4 — Field-separated Shakti grounding: deity/stotram words checked on Title/Album only, pure power-bhakti artists checked on Artist. */
+    private val SHAKTI_TITLE_ALBUM_REGEX = Regex(
+        """\b(shiv|shiva|rudra|mahakal|mahadev|bholenath|shankar|shankara|tandav|bhairav|ganesh|ganesha|ganpati|gajanana|mourya|hanuman|bajrang|sankat\s*mochan|maruti|narasimha|ugram\s*veeram|vishnu|narayan|narayana|krishna|govind|mahabharat|ram|rama|siya|raghupati|ayodhya|devi|durga|kali|aigiri|mahishasura|bhavani|amba|stotram|stotra|ashtakam|chalisa|mantra|stuti|bhasma|aarambh\s*hai\s*prachand|namo\s*namo|samaleswari|tarini|jagannath)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val SHAKTI_PURE_ARTIST_REGEX = Regex(
+        """\b(agam\s*aggarwal|manoj\s*soni|samarpit|hansraj\s*raghuwanshi|narci|nikhar\s*juneja|sounds\s*of\s*isha)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private fun isShaktiGrounded(trackName: String, artistName: String, albumName: String): Boolean {
+        return SHAKTI_TITLE_ALBUM_REGEX.containsMatchIn("$trackName $albumName") ||
+            SHAKTI_PURE_ARTIST_REGEX.containsMatchIn(artistName)
+    }
 
     private val ODIA_BHAJAN_BLOCK_REGEX = Regex(
         """\b(bhajan|aarti|stotram|chalisa|stuti|kirtan|bhakti|jagannath|tarini|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan)\b""",
@@ -1135,7 +1164,7 @@ object MoodDialMatrix {
         }
         return when (preset) {
             MoodPreset.SACRED -> isMorningSacredVerified(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
-            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && SHAKTI_POSITIVE_GROUNDING_REGEX.containsMatchIn(hay)
+            MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && isShaktiGrounded(trackName, artistName, albumName)
             MoodPreset.ENERGETIC -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay) && (fromVerifiedSource || SAMBALPURI_VALID_REGEX.containsMatchIn(hay))
@@ -1161,7 +1190,7 @@ object MoodDialMatrix {
             FOREIGN_NON_EN_IN_BLOCK_REGEX.containsMatchIn(low)
         ) return false
         if (preset == MoodPreset.SACRED || preset == MoodPreset.SHAKTI_TANDAV || (preset == MoodPreset.AUTO_PILOT && isMorningSacred)) {
-            return Regex("""\b(bhajan|bhajans|bhakti|aarti|arti|stotram|stotra|mantra|chalisa|jagannath|shiv|shiva|mahadev|mahakal|hanuman|ganesh|ganpati|krishna|ram|vishnu|durga|devi|hindu|prabhati|sanskrit|suprabhatam|raga|raag|tandav|rudra|agam|bhikari|namita|arabinda|shakti)\b""").containsMatchIn(low)
+            return Regex("""\b(bhajan|bhajans|bhakti|devotional|aarti|arti|stotram|stotra|mantra|chalisa|jagannath|rathayatra|tarini|samaleswari|shiv|shiva|mahadev|mahakal|hanuman|ganesh|ganpati|krishna|ram|vishnu|durga|devi|hindu|prabhati|sanskrit|suprabhatam|raga|raag|tandav|rudra|agam|bhikari|arabinda|shakti)\b""").containsMatchIn(low)
         }
         return when (preset) {
             MoodPreset.ODIA -> Regex("""(odia|oriya|odisha|babushaan|anubhav|sabyasachi|humane|akshaya|aseema|kuldeep|swayam|sambalpuri)""").containsMatchIn(low) &&
@@ -1649,9 +1678,8 @@ object MoodDialMatrix {
         val hay = "$trackName $artistName $albumName".lowercase(Locale.US)
         return when (preset) {
             MoodPreset.AUTO_PILOT -> true
-            MoodPreset.SACRED -> isSacredTrackAllowed(trackName, artistName, albumName) &&
-                !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay) &&
-                Regex("""\b(bhajan|mantra|stotram|aarti|stuti|kirtan|jagannath|krishna|ram|narayan|vishnu|govinda|tarini|braj\s*mohan|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|uma\s*mohan|subbulakshmi)\b""").containsMatchIn(hay)
+            MoodPreset.SACRED -> isMorningSacredVerified(trackName, artistName, albumName) &&
+                !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) &&
                 !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) &&
                 SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
