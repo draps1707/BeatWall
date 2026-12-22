@@ -117,40 +117,56 @@ class LrcLibClient(context: Context) {
             val ch = Channel<Pair<String, String?>>(capacity = 4)
             val jobs = listOf(
                 launch(Dispatchers.IO) {
-                    val r = withTimeoutOrNull(3600L) {
-                        var res = queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
-                        if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                            res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    var r: String? = null
+                    try {
+                        r = withTimeoutOrNull(3600L) {
+                            var res = queryLyricsPlusApi(versionedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                res = queryLyricsPlusApi(searchTitle, secondaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                            }
+                            if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                                res = queryLyricsPlusApi(searchTitle, tertiaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                            }
+                            res
                         }
-                        if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
-                            res = queryLyricsPlusApi(searchTitle, tertiaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
-                        }
-                        res
+                    } finally {
+                        ch.trySend("lp" to r)
                     }
-                    ch.trySend("lp" to r)
                 },
                 launch(Dispatchers.IO) {
-                    val r = withTimeoutOrNull(3000L) {
-                        var res = queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
-                        if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                            res = queryUnisonWordSync(searchTitle, secondaryArtist, cleanAlbum, durationSec, netReachable)
+                    var r: String? = null
+                    try {
+                        r = withTimeoutOrNull(3000L) {
+                            var res = queryUnisonWordSync(versionedTitle, primaryArtist, cleanAlbum, durationSec, netReachable)
+                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                res = queryUnisonWordSync(searchTitle, secondaryArtist, cleanAlbum, durationSec, netReachable)
+                            }
+                            res
                         }
-                        res
+                    } finally {
+                        ch.trySend("uni" to r)
                     }
-                    ch.trySend("uni" to r)
                 },
                 launch(Dispatchers.IO) {
-                    val r = withTimeoutOrNull(3000L) {
-                        queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+                    var r: String? = null
+                    try {
+                        r = withTimeoutOrNull(3000L) {
+                            queryNetEaseApi(versionedTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = true)
+                        }
+                    } finally {
+                        ch.trySend("neyrc" to r)
                     }
-                    ch.trySend("neyrc" to r)
                 },
                 launch(Dispatchers.IO) {
-                    val out = withTimeoutOrNull(5500L) {
-                        queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                    var out: String? = null
+                    try {
+                        out = withTimeoutOrNull(5500L) {
+                            queryLrclibAll(clean, searchTitle, strippedTitle, primaryArtist, cleanAlbum, durationSec, scriptPref, netReachable)
+                        }
+                        if (out == null) lrclibTimedOut.set(true)
+                    } finally {
+                        ch.trySend("lrc" to out)
                     }
-                    if (out == null) lrclibTimedOut.set(true)
-                    ch.trySend("lrc" to out)
                 }
             )
 
@@ -203,27 +219,35 @@ class LrcLibClient(context: Context) {
                 val ch = Channel<String?>(capacity = 2)
                 val jobs = listOf(
                     launch(Dispatchers.IO) {
-                        val r = withTimeoutOrNull(3500L) {
-                            var res = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
-                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                                res = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+                        var r: String? = null
+                        try {
+                            r = withTimeoutOrNull(3500L) {
+                                var res = querySimpMusicApi(searchTitle, primaryArtist, durationSec, clean, scriptPref, netReachable)
+                                if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                    res = querySimpMusicApi(searchTitle, secondaryArtist, durationSec, clean, scriptPref, netReachable)
+                                }
+                                if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
+                                    res = querySimpMusicApi(searchTitle, tertiaryArtist, durationSec, clean, scriptPref, netReachable)
+                                }
+                                res
                             }
-                            if (res.isNullOrBlank() && tertiaryArtist.isNotBlank()) {
-                                res = querySimpMusicApi(searchTitle, tertiaryArtist, durationSec, clean, scriptPref, netReachable)
-                            }
-                            res
+                        } finally {
+                            ch.trySend(r)
                         }
-                        ch.trySend(r)
                     },
                     launch(Dispatchers.IO) {
-                        val r = withTimeoutOrNull(3500L) {
-                            var res = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
-                            if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
-                                res = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                        var r: String? = null
+                        try {
+                            r = withTimeoutOrNull(3500L) {
+                                var res = queryNetEaseApi(searchTitle, primaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                                if (res.isNullOrBlank() && secondaryArtist.isNotBlank()) {
+                                    res = queryNetEaseApi(searchTitle, secondaryArtist, durationSec, clean, netReachable, wordOnly = false)
+                                }
+                                res
                             }
-                            res
+                        } finally {
+                            ch.trySend(r)
                         }
-                        ch.trySend(r)
                     }
                 )
                 var winner: String? = null

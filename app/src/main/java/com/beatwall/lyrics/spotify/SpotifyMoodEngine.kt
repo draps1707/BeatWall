@@ -3869,7 +3869,9 @@ object SpotifyMoodEngine {
         if (isQuotaExceededCooldown()) return null
         var activeToken = token
         var authRetried = false
-        for (attempt in 0..1) {
+        var rateRetried = false
+        var serverRetried = false
+        for (attempt in 0..2) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 3800
@@ -3886,7 +3888,7 @@ object SpotifyMoodEngine {
                     recordNetworkOutcome(elapsed, failed = false)
                     return conn.inputStream.bufferedReader().use { it.readText() }
                 }
-                if (code == 401 && !authRetried && attempt == 0) {
+                if (code == 401 && !authRetried) {
                     val ctx = appCtxRef
                     val refreshed = if (ctx != null) SpotifyAuthManager.forceRefreshAccessTokenSync(ctx, activeToken) else null
                     if (!refreshed.isNullOrBlank()) {
@@ -3903,13 +3905,15 @@ object SpotifyMoodEngine {
                         recordQuotaCooldown(hdr.coerceIn(60L, 3600L), "GET", hdr)
                         return null
                     }
-                    if (attempt == 0) {
+                    if (!rateRetried) {
+                        rateRetried = true
                         retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
                         shouldRetry = true
                     } else {
                         return null
                     }
-                } else if ((code == 502 || code == 503 || code == 504) && attempt == 0) {
+                } else if ((code == 502 || code == 503 || code == 504) && !serverRetried) {
+                    serverRetried = true
                     retryAfterMs = 600L
                     shouldRetry = true
                 } else {
@@ -3933,7 +3937,9 @@ object SpotifyMoodEngine {
         if (isQuotaExceededCooldown()) return Pair(429, null)
         var activeToken = token
         var authRetried = false
-        for (attempt in 0..1) {
+        var rateRetried = false
+        var serverRetried = false
+        for (attempt in 0..2) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 doOutput = true
@@ -3960,7 +3966,7 @@ object SpotifyMoodEngine {
                 if (code in 200..299) {
                     recordNetworkOutcome(elapsed, failed = false)
                 }
-                if (code == 401 && !authRetried && attempt == 0) {
+                if (code == 401 && !authRetried) {
                     val ctx = appCtxRef
                     val refreshed = if (ctx != null) SpotifyAuthManager.forceRefreshAccessTokenSync(ctx, activeToken) else null
                     if (!refreshed.isNullOrBlank()) {
@@ -3978,13 +3984,15 @@ object SpotifyMoodEngine {
                         recordQuotaCooldown(hdr.coerceIn(60L, 3600L), method, hdr)
                         return Pair(429, errBody)
                     }
-                    if (attempt == 0) {
+                    if (!rateRetried) {
+                        rateRetried = true
                         retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
                         shouldRetry = true
                     } else {
                         return Pair(429, errBody)
                     }
-                } else if ((code == 502 || code == 503 || code == 504) && attempt == 0) {
+                } else if ((code == 502 || code == 503 || code == 504) && !serverRetried) {
+                    serverRetried = true
                     retryAfterMs = 600L
                     shouldRetry = true
                 } else {

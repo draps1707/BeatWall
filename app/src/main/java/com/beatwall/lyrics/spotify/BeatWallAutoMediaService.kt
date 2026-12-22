@@ -703,6 +703,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         result.detach()
         serviceScope.launch {
             val items = mutableListOf<MediaBrowserCompat.MediaItem>()
+            try {
             when (parentId) {
                 ROOT_ID -> {
                     items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
@@ -819,9 +820,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     )
                 }
             }
-            try {
-                result.sendResult(items)
             } catch (_: Throwable) {
+            } finally {
+                try {
+                    result.sendResult(items)
+                } catch (_: Throwable) {
+                }
             }
         }
     }

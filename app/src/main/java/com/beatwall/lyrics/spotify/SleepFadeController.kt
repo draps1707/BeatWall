@@ -28,34 +28,26 @@ object SleepFadeController {
     private var savedOriginalVolume: Int = -1
     private var isFading: Boolean = false
     private var lastDisplayedMin: Int = -1
-    private var alarmRegistered: Boolean = false
 
-    private val alarmReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: android.content.Intent?) {
-            if (intent?.action != ACTION_SLEEP_FADE_ALARM) return
-            val ctx = context.applicationContext
-            appContext = ctx
-            handler.removeCallbacks(tickRunnable)
-            handler.post(tickRunnable)
-        }
+    internal fun onAlarmWake(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        handler.removeCallbacks(tickRunnable)
+        handler.post(tickRunnable)
     }
 
-    private fun ensureAlarmReceiver(ctx: Context) {
-        if (alarmRegistered) return
-        try {
-            val filter = android.content.IntentFilter(ACTION_SLEEP_FADE_ALARM)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(alarmReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                ctx.registerReceiver(alarmReceiver, filter)
-            }
-            alarmRegistered = true
-        } catch (_: Throwable) {
-        }
+    fun syncCountdownIfActive(context: Context) {
+        val ctx = context.applicationContext
+        val endMs = SpotifyPrefsStore.getSleepTimerEndMs(ctx)
+        if (endMs <= 0L) return
+        appContext = ctx
+        handler.removeCallbacks(tickRunnable)
+        handler.post(tickRunnable)
     }
 
     private fun alarmPendingIntent(ctx: Context): android.app.PendingIntent {
-        val intent = android.content.Intent(ACTION_SLEEP_FADE_ALARM).setPackage(ctx.packageName)
+        val intent = android.content.Intent(ctx, SleepFadeAlarmReceiver::class.java)
+            .setAction(ACTION_SLEEP_FADE_ALARM)
         return android.app.PendingIntent.getBroadcast(
             ctx,
             4091,
@@ -66,7 +58,6 @@ object SleepFadeController {
 
     private fun scheduleWakeAlarm(ctx: Context, triggerAtMs: Long) {
         try {
-            ensureAlarmReceiver(ctx)
             val am = ctx.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
             am.setAndAllowWhileIdle(
                 android.app.AlarmManager.RTC_WAKEUP,
@@ -257,5 +248,11 @@ object SleepFadeController {
         savedOriginalVolume = -1
         isFading = false
         lastDisplayedMin = -1
+    }
+}
+
+class SleepFadeAlarmReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: android.content.Intent?) {
+        SleepFadeController.onAlarmWake(context)
     }
 }

@@ -12,6 +12,7 @@
 -keep public class com.beatwall.lyrics.spotify.MoodDialTileService { *; }
 -keep public class com.beatwall.lyrics.spotify.MoodDialWidgetProvider { *; }
 -keep public class com.beatwall.lyrics.spotify.MoodDialActionReceiver { *; }
+-keep public class com.beatwall.lyrics.spotify.SleepFadeAlarmReceiver { *; }
 -keep public class com.beatwall.lyrics.spotify.BluetoothMoodReceiver { *; }
 -keep public class com.beatwall.lyrics.spotify.BeatWallAutoMediaService { *; }
 

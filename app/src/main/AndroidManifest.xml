@@ -156,6 +156,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".spotify.SleepFadeAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".spotify.BluetoothMoodReceiver"
             android:exported="true">
             <intent-filter>

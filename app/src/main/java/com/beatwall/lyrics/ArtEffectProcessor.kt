@@ -50,8 +50,8 @@ data class CircadianTheme(
 class ArtEffectProcessor {
     private val blurWidth = 360
     private val blurHeight = 780
-    private val circWidth = 1080
-    private val circHeight = 2340
+    private val circWidth = 540
+    private val circHeight = 1170
     // Lazy-allocated pools: BeatWallEngine never allocates the ~4.5 MB blur pool,
     // and MediaSessionTracker never allocates the 20 MB circadian sky bitmap!
     private val poolLock = Any()
@@ -84,7 +84,7 @@ class ArtEffectProcessor {
 
     private var circadianBitmapBacking: Bitmap? = null
     private val circadianBitmap: Bitmap
-        get() = circadianBitmapBacking ?: Bitmap.createBitmap(circWidth, circHeight, Bitmap.Config.RGBA_F16)
+        get() = circadianBitmapBacking ?: Bitmap.createBitmap(circWidth, circHeight, Bitmap.Config.ARGB_8888)
             .also { circadianBitmapBacking = it }
     private var cachedCircadianTheme: CircadianTheme? = null
 

@@ -898,6 +898,7 @@ class BeatWallService : WallpaperService() {
                                 channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                             )
                             updateBatteryFlags(null)
+                            com.beatwall.lyrics.spotify.SleepFadeController.syncCountdownIfActive(applicationContext)
                             if (auraConfig.mode == WallpaperMode.AURA) {
                                 auraEngine.ensureNextPrefetched()
                             }
