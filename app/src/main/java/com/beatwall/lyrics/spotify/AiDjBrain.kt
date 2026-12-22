@@ -31,6 +31,7 @@ object AiDjBrain {
     private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
     private const val BAD_REQUEST_COOLDOWN_MS = 5L * 60L * 1000L
+    private const val TIMEOUT_COOLDOWN_MS = 90L * 1000L
     private const val DECOMMISSIONED_COOLDOWN_MS = 24L * 60L * 60L * 1000L
     private val GEMINI_WATERFALL = listOf(
         "gemini-3.5-flash-lite",
@@ -496,7 +497,7 @@ Return ONLY valid JSON:
             .filter { it.isNotBlank() }
             .distinct()
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = 3_500
+        val perAttemptCap = if (isHealthTest) 4_000 else 2_800
         for (model in ordered) {
             if (isModelCooledDown("gemini:$model")) continue
             val remaining = (deadline - System.currentTimeMillis()).toInt()
@@ -591,6 +592,9 @@ Return ONLY valid JSON:
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
         } catch (t: Throwable) {
+            if (!isHealthTest && (t is java.net.SocketTimeoutException || t is java.net.ConnectException)) {
+                coolDownModel(healthKey, TIMEOUT_COOLDOWN_MS)
+            }
             val tag = t.javaClass.simpleName.replace("Exception", "")
             lastGeminiError = "$tag ($cleanModel)"
             null

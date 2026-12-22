@@ -603,11 +603,12 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val hasPaused = (live != null && live.title.isNotBlank()) ||
             !SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).isNullOrBlank() ||
             hasRealSessionMetadataTitle()
-        val ok = hasPaused && sameSlotRecent && sacredSafe
+        val recentlyPlayingOnPhone = (System.currentTimeMillis() - tracker.getLastActivePlayMs()) in 1L..(3L * 60L * 1000L)
+        val ok = ((hasPaused && sameSlotRecent) || recentlyPlayingOnPhone) && sacredSafe
         DriveDiagnosticsLog.record(
             appCtx,
             "CAR_DECIDE",
-            "slot=${curSlot.name} hasPaused=$hasPaused sameSlot5m=$sameSlotRecent sacredSafe=$sacredSafe -> ${if (ok) "RESUME" else "FRESH_BEATFLOW"}"
+            "slot=${curSlot.name} hasPaused=$hasPaused sameSlot5m=$sameSlotRecent recentPlay3m=$recentlyPlayingOnPhone sacredSafe=$sacredSafe -> ${if (ok) "RESUME" else "FRESH_BEATFLOW"}"
         )
         return ok
     }

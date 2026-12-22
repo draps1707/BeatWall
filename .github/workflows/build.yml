@@ -26,40 +26,28 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Read versionName from app/build.gradle.kts
-        id: meta
+      - name: Build Signed Release APK
+        id: build
         run: |
-          PROJECT_DIR="."
           if [ -f BeatWall/settings.gradle.kts ]; then
-            PROJECT_DIR="BeatWall"
+            cd BeatWall
           fi
-          VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' "$PROJECT_DIR/app/build.gradle.kts" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          if [ -z "$VERSION" ]; then
-            echo "Failed to read versionName from $PROJECT_DIR/app/build.gradle.kts" >&2
-            exit 1
-          fi
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Detected BeatWall version: v$VERSION"
-
-      - name: Build Signed Release APK (v${{ steps.meta.outputs.version }})
-        run: |
-          cd "${{ steps.meta.outputs.project_dir }}"
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/BeatWall-v${VERSION}.apk"
 
-      - name: Upload BeatWall Release APK Artifact
+      - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BeatWall-v${{ steps.meta.outputs.version }}-release-apk
-          path: "${{ steps.meta.outputs.project_dir }}/app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
+          name: BeatWall-v${{ steps.build.outputs.version }}-release-apk
+          path: "**/app/build/outputs/apk/release/BeatWall-v*.apk"
 
-      - name: Publish GitHub Release v${{ steps.meta.outputs.version }}
+      - name: Publish GitHub Release (main only)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.meta.outputs.version }}
-          name: BeatWall v${{ steps.meta.outputs.version }}
-          body: "BeatWall v${{ steps.meta.outputs.version }} automated signed release build."
-          files: "${{ steps.meta.outputs.project_dir }}/app/build/outputs/apk/release/BeatWall-v${{ steps.meta.outputs.version }}.apk"
+          tag_name: v${{ steps.build.outputs.version }}
+          name: BeatWall v${{ steps.build.outputs.version }}
+          files: "**/app/build/outputs/apk/release/BeatWall-v*.apk"
           fail_on_unmatched_files: false

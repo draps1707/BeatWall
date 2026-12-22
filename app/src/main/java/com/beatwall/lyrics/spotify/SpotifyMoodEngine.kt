@@ -3909,6 +3909,9 @@ object SpotifyMoodEngine {
                     } else {
                         return null
                     }
+                } else if ((code == 502 || code == 503 || code == 504) && attempt == 0) {
+                    retryAfterMs = 600L
+                    shouldRetry = true
                 } else {
                     return null
                 }
@@ -3981,6 +3984,9 @@ object SpotifyMoodEngine {
                     } else {
                         return Pair(429, errBody)
                     }
+                } else if ((code == 502 || code == 503 || code == 504) && attempt == 0) {
+                    retryAfterMs = 600L
+                    shouldRetry = true
                 } else {
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                     val body = stream?.bufferedReader()?.use { it.readText() }

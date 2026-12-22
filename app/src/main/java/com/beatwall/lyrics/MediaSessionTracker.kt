@@ -136,6 +136,9 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private var currentArtSignature: String? = null
     private var currentState: ActiveTrackState? = null
     private var sessionsRegistered = false
+    @Volatile private var lastActivePlayMs: Long = 0L
+
+    fun getLastActivePlayMs(): Long = lastActivePlayMs
 
     private fun resyncPositionFromController(onlyIfDrifted: Boolean = false) {
         val ctrl = activeController ?: return
@@ -647,6 +650,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
         }
 
         if (isPlaying) {
+            lastActivePlayMs = System.currentTimeMillis()
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
         } else if (stateCode == PlaybackState.STATE_PAUSED) {
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
