@@ -1,8 +1,12 @@
 package com.beatwall.lyrics.spotify
 
 import android.app.UiModeManager
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Environment
+import android.provider.MediaStore
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.BatteryManager
@@ -420,6 +424,77 @@ object DriveDiagnosticsLog {
             file
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    fun saveReportToDownloads(context: Context, channel: DiagChannel? = null): String? {
+        val appCtx = context.applicationContext
+        val resolver = appCtx.contentResolver
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val tag = channel?.name?.lowercase(Locale.US) ?: "full"
+        val displayName = "BeatWall_BlackBox_${tag}_$ts.txt"
+        val content = if (channel == null) {
+            buildFullBundleReport(appCtx)
+        } else {
+            buildShareableReport(appCtx, channel, forFileExport = true)
+        }
+
+        val relPath = "${Environment.DIRECTORY_DOWNLOADS}/BeatWall"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = try {
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        return try {
+            val out = resolver.openOutputStream(uri)
+            if (out == null) {
+                try { resolver.delete(uri, null, null) } catch (_: Throwable) {}
+                return null
+            }
+            out.use { stream ->
+                stream.write(content.toByteArray(Charsets.UTF_8))
+                stream.flush()
+            }
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            pruneOldDownloads(appCtx, maxKeep = 5)
+            displayName
+        } catch (_: Throwable) {
+            try { resolver.delete(uri, null, null) } catch (_: Throwable) {}
+            null
+        }
+    }
+
+    private fun pruneOldDownloads(appCtx: Context, maxKeep: Int = 5) {
+        try {
+            val resolver = appCtx.contentResolver
+            val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME)
+            val selection = "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("BeatWall_BlackBox_%.txt")
+            val sortOrder = "${MediaStore.Downloads.DATE_ADDED} DESC"
+            val ids = ArrayList<Long>()
+            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, sortOrder)?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Downloads._ID)
+                if (idCol >= 0) {
+                    while (c.moveToNext()) {
+                        ids.add(c.getLong(idCol))
+                    }
+                }
+            }
+            if (ids.size > maxKeep) {
+                for (i in maxKeep until ids.size) {
+                    val delUri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ids[i])
+                    try { resolver.delete(delUri, null, null) } catch (_: Throwable) {}
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 

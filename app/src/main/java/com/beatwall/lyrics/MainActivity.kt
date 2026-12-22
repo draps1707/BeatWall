@@ -804,9 +804,26 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnCopyDriveLog.setOnClickListener {
             val allChannels = com.beatwall.lyrics.spotify.DiagChannel.values()
             val labels = arrayOf(
+                "Save Full Black-Box (.txt) to Downloads",
                 "Share Full Black-Box (.txt)",
                 "★ Mark Issue Now (Bookmark)"
             ) + allChannels.map { it.label }.toTypedArray()
+
+            fun saveDiagToDownloads(picked: com.beatwall.lyrics.spotify.DiagChannel?) {
+                btnCopyDriveLog.isEnabled = false
+                moodUiScope.launch {
+                    val savedName = withContext(Dispatchers.IO) {
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.saveReportToDownloads(applicationContext, picked)
+                    }
+                    if (isDestroyed || isFinishing) return@launch
+                    btnCopyDriveLog.isEnabled = true
+                    if (!savedName.isNullOrBlank()) {
+                        Toast.makeText(this@MainActivity, "Saved to Downloads/BeatWall/$savedName", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Could not save log to Downloads", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
 
             fun shareDiagFile(picked: com.beatwall.lyrics.spotify.DiagChannel?) {
                 btnCopyDriveLog.isEnabled = false
@@ -858,17 +875,22 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 .setTitle("BeatWall Black-Box Logs")
                 .setItems(labels) { _, which ->
                     when (which) {
-                        0 -> shareDiagFile(null)
-                        1 -> {
+                        0 -> saveDiagToDownloads(null)
+                        1 -> shareDiagFile(null)
+                        2 -> {
                             com.beatwall.lyrics.spotify.DriveDiagnosticsLog.markIssueNow(applicationContext)
                             Toast.makeText(this@MainActivity, "Issue moment bookmarked in all logs", Toast.LENGTH_SHORT).show()
                         }
                         else -> {
-                            val picked = allChannels[which - 2]
+                            val picked = allChannels[which - 3]
                             AlertDialog.Builder(this@MainActivity)
                                 .setTitle(picked.label)
-                                .setItems(arrayOf("Copy Clean (fits chat)", "Share Full .txt")) { _, action ->
-                                    if (action == 0) copyCleanChannel(picked) else shareDiagFile(picked)
+                                .setItems(arrayOf("Copy Clean (fits chat)", "Save .txt to Downloads", "Share .txt")) { _, action ->
+                                    when (action) {
+                                        0 -> copyCleanChannel(picked)
+                                        1 -> saveDiagToDownloads(picked)
+                                        else -> shareDiagFile(picked)
+                                    }
                                 }
                                 .setNegativeButton("Cancel", null)
                                 .show()
