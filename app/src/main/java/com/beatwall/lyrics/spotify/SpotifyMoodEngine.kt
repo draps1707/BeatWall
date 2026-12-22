@@ -443,7 +443,7 @@ object SpotifyMoodEngine {
             } else {
                 triggerSpotifyMood(context, preset)
             }
-            val rollSummary = "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(40)}' msg='${result.message.take(45)}'"
+            val rollSummary = "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(100)}' msg='${result.message.take(140)}'"
             DriveDiagnosticsLog.record(context, "ROLL", rollSummary, flushNow = true, channel = DiagChannel.BRAIN)
             if (BeatWallAutoMediaService.isAndroidAutoConnectedNow) {
                 DriveDiagnosticsLog.record(context, "ROLL", rollSummary, flushNow = true, channel = DiagChannel.DRIVE)

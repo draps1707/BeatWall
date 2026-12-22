@@ -310,6 +310,8 @@ object DriveDiagnosticsLog {
                     if (dir.exists()) dir.listFiles()?.forEach { it.delete() }
                 } catch (_: Throwable) {
                 }
+                appStartStamped.set(false)
+                stampAppStartIfNeeded(appCtx)
             }
         }
     }
@@ -363,8 +365,9 @@ object DriveDiagnosticsLog {
         appendCommonHeader(appCtx, sb, "FULL BLACK-BOX BUNDLE")
         val brainLines = readChannelSnapshot(appCtx, DiagChannel.BRAIN)
         val driveLines = readChannelSnapshot(appCtx, DiagChannel.DRIVE)
-        val combinedForScore = brainLines + driveLines
-        appendScorecardAndIssues(appCtx, sb, combinedForScore, includeCrashCount = true)
+        // Avoid double-counting car/AA [ROLL] entries written to both BRAIN and DRIVE
+        val scoreLines = brainLines + driveLines.filterNot { it.contains("[ROLL]") }
+        appendScorecardAndIssues(appCtx, sb, scoreLines, includeCrashCount = true)
 
         for (ch in DiagChannel.values()) {
             sb.append("\n========================================\n")
@@ -572,6 +575,7 @@ object DriveDiagnosticsLog {
         var instantHits = 0
         var aiGemini = 0
         var aiGroq = 0
+        var aiLocal = 0
         var aiErr = 0
         var aaResumes = 0
 
@@ -588,8 +592,11 @@ object DriveDiagnosticsLog {
                 }
             }
             if (l.contains("[AI_MOOD_PLAN]") || l.contains("[AI_CURATE]") || l.contains("[AI_PLAN]")) {
-                if (l.contains("tier=gemini")) aiGemini++
-                else if (l.contains("tier=Groq")) aiGroq++
+                when {
+                    l.contains("tier=gemini", ignoreCase = true) -> aiGemini++
+                    l.contains("tier=groq", ignoreCase = true) -> aiGroq++
+                    l.contains("tier=local", ignoreCase = true) || l.contains("tier=skip", ignoreCase = true) -> aiLocal++
+                }
             }
             if (l.contains("[AI_ERR]")) aiErr++
             if (l.contains("Auto-resumed after Gemini/Voice")) aaResumes++
@@ -607,7 +614,7 @@ object DriveDiagnosticsLog {
 
         sb.append("Scorecard: Rolls=").append(rollOk).append("ok/").append(rollFail).append("fail")
             .append(" (avg ").append(avgMsStr).append(", instant=").append(instantHits).append(")")
-            .append(" · AI=Gemini:").append(aiGemini).append("/Groq:").append(aiGroq).append("/Err:").append(aiErr)
+            .append(" · AI=Gemini:").append(aiGemini).append("/Groq:").append(aiGroq).append("/Local:").append(aiLocal).append("/Err:").append(aiErr)
             .append(" · AA_Resumes=").append(aaResumes)
             .append(" · Crashes=").append(crashCount).append("\n")
 
@@ -684,6 +691,7 @@ object DriveDiagnosticsLog {
 
     private fun captureOwnProcessLogcat(maxLines: Int = 50, maxChars: Int = 5_500): String {
         var proc: java.lang.Process? = null
+        var killerRef: Thread? = null
         return try {
             val pid = Process.myPid().toString()
             proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "300", "--pid=$pid")
@@ -697,6 +705,7 @@ object DriveDiagnosticsLog {
                 } catch (_: Throwable) {
                 }
             }, "BeatWall-LogcatGuard").apply { isDaemon = true }
+            killerRef = killer
             killer.start()
 
             // Always read to the END (newest lines) into a rolling line ring so the tail is never lost!
@@ -724,6 +733,10 @@ object DriveDiagnosticsLog {
         } catch (_: Throwable) {
             ""
         } finally {
+            try {
+                killerRef?.interrupt()
+            } catch (_: Throwable) {
+            }
             try {
                 proc?.destroyForcibly()
             } catch (_: Throwable) {

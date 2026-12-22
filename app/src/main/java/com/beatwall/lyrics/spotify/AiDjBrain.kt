@@ -40,10 +40,12 @@ object AiDjBrain {
     )
     private val modelCooldownUntilMs = ConcurrentHashMap<String, Long>()
     @Volatile private var lastGeminiError: String = ""
+    @Volatile private var lastGroqError: String = ""
 
     fun clearCooldowns() {
         modelCooldownUntilMs.clear()
         lastGeminiError = ""
+        lastGroqError = ""
     }
 
     private const val MOOD_DIRECTIVE_CACHE_TTL_MS = 45L * 60L * 1000L
@@ -353,8 +355,14 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
         val qKey = SpotifyPrefsStore.getGroqApiKey(context)
         val qModel = SpotifyPrefsStore.getGroqModelId(context)
         if (qKey.isNotBlank()) {
+            lastGroqError = ""
             val res = callGroqJson(qKey, qModel, "Return JSON {\"ok\":true}", timeoutMs = 3_500)
-            parts.add(if (!res.isNullOrBlank()) "Groq ($qModel) ✓" else "Groq ($qModel) ✕")
+            if (!res.isNullOrBlank()) {
+                parts.add("Groq ($qModel) ✓")
+            } else {
+                val errTag = lastGroqError.take(42).ifBlank { "no reply" }
+                parts.add("Groq ($qModel) ✕ [$errTag]")
+            }
         } else {
             parts.add("Groq: not set")
         }
@@ -469,6 +477,9 @@ Return ONLY valid JSON:
             val qModel = SpotifyPrefsStore.getGroqModelId(context)
             val qRes = callGroqJson(groqKey, qModel, prompt, timeoutMs = groqBudgetMs)
             if (!qRes.isNullOrBlank()) return "Groq:$qModel" to qRes
+            if (lastGroqError.isNotBlank()) {
+                DriveDiagnosticsLog.record(context, "AI_ERR", "groq_fail err=${lastGroqError.take(90)}", channel = DiagChannel.BRAIN)
+            }
         }
         return null
     }
@@ -586,9 +597,13 @@ Return ONLY valid JSON:
     }
 
     private fun callGroqJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
+        lastGroqError = ""
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GROQ_MODEL }
         val healthKey = "groq:$cleanModel"
-        if (isModelCooledDown(healthKey)) return null
+        if (isModelCooledDown(healthKey)) {
+            lastGroqError = "cooldown ($cleanModel)"
+            return null
+        }
         return try {
             val payload = JSONObject().apply {
                 put("model", cleanModel)
@@ -619,20 +634,35 @@ Return ONLY valid JSON:
                     404 -> coolDownModel(healthKey, DECOMMISSIONED_COOLDOWN_MS)
                     400 -> coolDownModel(healthKey, BAD_REQUEST_COOLDOWN_MS)
                 }
-                val text = if (code in 200..299) {
+                if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val root = JSONObject(body)
-                    root.optJSONArray("choices")
+                    val text = root.optJSONArray("choices")
                         ?.optJSONObject(0)
                         ?.optJSONObject("message")
                         ?.optString("content", "")
                         ?.trim()
-                } else null
-                text?.takeIf { it.isNotBlank() }
+                    if (text.isNullOrBlank()) {
+                        lastGroqError = "$cleanModel:empty_choices"
+                    }
+                    text?.takeIf { it.isNotBlank() }
+                } else {
+                    val errSnippet = try {
+                        val rawErr = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        val errObj = JSONObject(rawErr).optJSONObject("error")
+                        val type = errObj?.optString("type", "").orEmpty()
+                        val msg = errObj?.optString("message", "").orEmpty().take(36)
+                        if (type.isNotBlank()) type else msg
+                    } catch (_: Throwable) { "" }
+                    lastGroqError = if (errSnippet.isNotBlank()) "HTTP $code $errSnippet" else "HTTP $code ($cleanModel)"
+                    null
+                }
             } finally {
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            val tag = t.javaClass.simpleName.replace("Exception", "")
+            lastGroqError = "$tag ($cleanModel)"
             null
         }
     }

@@ -64,6 +64,7 @@ object SpotifyPrefsStore {
     private const val KEY_AI_DJ_ENABLED = "ai_dj_enabled_v1"
     private const val KEY_GEMINI_API_KEY = "ai_gemini_api_key_v1"
     private const val KEY_GEMINI_MODEL_ID = "ai_gemini_model_id_v1"
+    private const val KEY_GEMINI_MODEL_MIGRATED_V3154 = "ai_gemini_model_migrated_v3154"
     private const val KEY_GROQ_API_KEY = "ai_groq_api_key_v1"
     private const val KEY_GROQ_MODEL_ID = "ai_groq_model_id_v1"
     const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -948,13 +949,20 @@ object SpotifyPrefsStore {
     }
 
     fun getGeminiModelId(context: Context): String {
-        val saved = prefs(context).getString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
+        val sp = prefs(context)
+        val saved = sp.getString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
             .orEmpty().trim().ifBlank { DEFAULT_GEMINI_MODEL }
-        if (saved.equals("gemini-3.1-flash-lite", ignoreCase = true) ||
-            saved.equals("gemini-3.1-flash-lite-preview", ignoreCase = true)
-        ) {
-            prefs(context).edit().putString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL).apply()
-            return DEFAULT_GEMINI_MODEL
+        if (!sp.getBoolean(KEY_GEMINI_MODEL_MIGRATED_V3154, false)) {
+            if (saved.equals("gemini-3.1-flash-lite", ignoreCase = true) ||
+                saved.equals("gemini-3.1-flash-lite-preview", ignoreCase = true)
+            ) {
+                sp.edit()
+                    .putString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
+                    .putBoolean(KEY_GEMINI_MODEL_MIGRATED_V3154, true)
+                    .apply()
+                return DEFAULT_GEMINI_MODEL
+            }
+            sp.edit().putBoolean(KEY_GEMINI_MODEL_MIGRATED_V3154, true).apply()
         }
         return saved
     }
