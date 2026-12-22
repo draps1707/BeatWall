@@ -39,9 +39,11 @@ object AiDjBrain {
         "gemini-3.6-flash"
     )
     private val modelCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastGeminiError: String = ""
 
     fun clearCooldowns() {
         modelCooldownUntilMs.clear()
+        lastGeminiError = ""
     }
 
     private const val MOOD_DIRECTIVE_CACHE_TTL_MS = 45L * 60L * 1000L
@@ -337,8 +339,13 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
         val gKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val gModel = SpotifyPrefsStore.getGeminiModelId(context)
         if (gKey.isNotBlank()) {
-            val res = callGeminiWaterfall(gKey, gModel, "Return JSON {\"ok\":true}", totalBudgetMs = 4_500)
-            parts.add(if (res != null) "Gemini (${res.first}) ✓" else "Gemini ($gModel) ✕")
+            val res = callGeminiWaterfall(gKey, gModel, "Return JSON {\"ok\":true}", totalBudgetMs = 6_000, isHealthTest = true)
+            if (res != null) {
+                parts.add("Gemini (${res.first}) ✓")
+            } else {
+                val errTag = lastGeminiError.take(42).ifBlank { "no reply" }
+                parts.add("Gemini ($gModel) ✕ [$errTag]")
+            }
         } else {
             parts.add("Gemini: not set")
         }
@@ -453,6 +460,9 @@ Return ONLY valid JSON:
             val preferred = SpotifyPrefsStore.getGeminiModelId(context)
             val gemRes = callGeminiWaterfall(geminiKey, preferred, prompt, totalBudgetMs = geminiBudgetMs)
             if (gemRes != null) return gemRes
+            if (lastGeminiError.isNotBlank()) {
+                DriveDiagnosticsLog.record(context, "AI_ERR", "gemini_fail err=${lastGeminiError.take(90)}", channel = DiagChannel.BRAIN)
+            }
         }
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
         if (groqKey.isNotBlank()) {
@@ -467,25 +477,53 @@ Return ONLY valid JSON:
         apiKey: String,
         preferredModel: String,
         prompt: String,
-        totalBudgetMs: Int
+        totalBudgetMs: Int,
+        isHealthTest: Boolean = false
     ): Pair<String, String>? {
+        lastGeminiError = ""
         val ordered = (listOf(preferredModel.trim()) + GEMINI_WATERFALL)
             .filter { it.isNotBlank() }
             .distinct()
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (totalBudgetMs >= 3_000) 2_200 else 1_050
+        val perAttemptCap = if (isHealthTest) 2_600 else 1_050
         for (model in ordered) {
             if (isModelCooledDown("gemini:$model")) continue
             val remaining = (deadline - System.currentTimeMillis()).toInt()
-            if (remaining < 220) break
+            if (remaining < 250) break
             val attemptTimeout = minOf(remaining, perAttemptCap)
-            val res = callGeminiJson(apiKey, model, prompt, timeoutMs = attemptTimeout)
+            val res = callGeminiJson(apiKey, model, prompt, timeoutMs = attemptTimeout, isHealthTest = isHealthTest)
             if (!res.isNullOrBlank()) return model to res
         }
         return null
     }
 
-    private fun callGeminiJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
+    private fun extractGeminiAnswerText(body: String): String? {
+        val root = JSONObject(body)
+        val parts = root.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: return null
+        var fallback: String? = null
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val txt = part.optString("text", "").trim()
+            if (txt.isBlank()) continue
+            if (!part.optBoolean("thought", false)) {
+                return txt
+            }
+            fallback = txt
+        }
+        return fallback
+    }
+
+    private fun callGeminiJson(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+        timeoutMs: Int,
+        isHealthTest: Boolean = false
+    ): String? {
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GEMINI_MODEL }
         val healthKey = "gemini:$cleanModel"
         if (isModelCooledDown(healthKey)) return null
@@ -499,11 +537,14 @@ Return ONLY valid JSON:
                     put("temperature", 0.25)
                     put("maxOutputTokens", 768)
                     put("responseMimeType", "application/json")
+                    if (cleanModel.startsWith("gemini-3", ignoreCase = true)) {
+                        put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    }
                 })
             }
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = minOf(timeoutMs, 600)
+                connectTimeout = if (isHealthTest) minOf(timeoutMs, 2_000) else minOf(timeoutMs, 800)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -516,22 +557,30 @@ Return ONLY valid JSON:
                     404 -> coolDownModel(healthKey, DECOMMISSIONED_COOLDOWN_MS)
                     400 -> coolDownModel(healthKey, BAD_REQUEST_COOLDOWN_MS)
                 }
-                val text = if (code in 200..299) {
+                if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val root = JSONObject(body)
-                    root.optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?.optJSONObject(0)
-                        ?.optString("text", "")
-                        ?.trim()
-                } else null
-                text?.takeIf { it.isNotBlank() }
+                    val text = extractGeminiAnswerText(body)
+                    if (text.isNullOrBlank()) {
+                        lastGeminiError = "$cleanModel:empty_parts"
+                    }
+                    text?.takeIf { it.isNotBlank() }
+                } else {
+                    val errSnippet = try {
+                        val rawErr = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        val errObj = JSONObject(rawErr).optJSONObject("error")
+                        val status = errObj?.optString("status", "").orEmpty()
+                        val msg = errObj?.optString("message", "").orEmpty().take(36)
+                        if (status.isNotBlank()) status else msg
+                    } catch (_: Throwable) { "" }
+                    lastGeminiError = if (errSnippet.isNotBlank()) "HTTP $code $errSnippet" else "HTTP $code ($cleanModel)"
+                    null
+                }
             } finally {
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            val tag = t.javaClass.simpleName.replace("Exception", "")
+            lastGeminiError = "$tag ($cleanModel)"
             null
         }
     }
