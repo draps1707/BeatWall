@@ -72,6 +72,14 @@
             android:windowSoftInputMode="stateVisible|adjustResize"
             android:theme="@style/Theme.BeatWall.Trampoline" />
 
+        <activity
+            android:name=".spotify.MoodMoreSheetActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BeatWall.Trampoline" />
+
         <service
             android:name=".BeatWallService"
             android:exported="true"

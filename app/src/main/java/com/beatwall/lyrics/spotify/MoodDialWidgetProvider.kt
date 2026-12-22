@@ -7,23 +7,25 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import androidx.core.graphics.ColorUtils
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
 import android.widget.Toast
+import com.beatwall.lyrics.MainActivity
 import com.beatwall.lyrics.MediaSessionTracker
 import com.beatwall.lyrics.R
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * BeatWall v31.3.0 — Flagship One UI 8 + Album-Tinted Glass Orb Deck Widget.
+ *
+ * Two separated translucent frosted glass cards dynamically tinted to the playing album art:
+ * 1) Top BeatFlow Command Pill: Rounded album art, steady BeatFlow/mood title, compact Spotify/YT chip,
+ *    circular Search button, Skip Next, and album-pastel rounded-square Play/Pause button.
+ * 2) Bottom 4x2 One UI Circular Orb Deck: BeatFlow, Bhakti, Sambalpuri, 2000s, Drive, Shakti, Odia, More.
+ */
 class MoodDialWidgetProvider : AppWidgetProvider() {
 
     private fun guardPendingResult(pending: PendingResult, mainHandler: Handler): () -> Unit {
@@ -55,8 +57,11 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 refreshAllWidgets(appCtx)
             }
             ACTION_PLAYER_TOGGLE -> {
-                val targetId = intent.getIntExtra(EXTRA_PLAYER_ID, MoodPlayerPref.SPOTIFY.id)
-                val target = MoodPlayerPref.fromId(targetId)
+                val target = if (intent.hasExtra(EXTRA_PLAYER_ID)) {
+                    MoodPlayerPref.fromId(intent.getIntExtra(EXTRA_PLAYER_ID, MoodPlayerPref.SPOTIFY.id))
+                } else {
+                    if (isYtMusicActive(appCtx)) MoodPlayerPref.SPOTIFY else MoodPlayerPref.YT_MUSIC
+                }
                 SpotifyPrefsStore.setPlayerPref(appCtx, target)
                 refreshAllWidgets(appCtx)
                 val label = if (target == MoodPlayerPref.YT_MUSIC) "YouTube Music" else "Spotify"
@@ -70,7 +75,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 val finishPending = guardPendingResult(goAsync(), mainHandler)
                 SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
                 SpotifyPrefsStore.setActiveMoodId(appCtx, preset.id)
-                refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}...")
+                refreshAllWidgets(appCtx, statusOverride = "Rolling ${preset.shortLabel}…")
 
                 activeMoodTapJob?.cancel()
                 activeMoodTapJob = SpotifyMoodEngine.appIoScope.launch {
@@ -113,7 +118,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             ACTION_MORE_LIKE_THIS -> {
                 val finishPending = guardPendingResult(goAsync(), mainHandler)
                 SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
-                refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞...")
+                refreshAllWidgets(appCtx, statusOverride = "Seeding Radio ∞…")
                 SpotifyMoodEngine.appIoScope.launch {
                     try {
                         val res = SpotifyMoodEngine.triggerMoreLikeThis(appCtx)
@@ -144,17 +149,16 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 if (!handled) {
                     val finishPending = guardPendingResult(goAsync(), mainHandler)
                     SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
-                    refreshAllWidgets(appCtx, statusOverride = "Resuming playback...")
+                    refreshAllWidgets(appCtx, statusOverride = "Resuming playback…")
                     SpotifyMoodEngine.appIoScope.launch {
                         try {
-                            // Try resuming paused Spotify playback first before ever rolling Auto-Pilot
                             val resumed = SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
                             if (resumed) {
                                 delay(350L)
                                 refreshAllWidgets(appCtx)
                             } else {
                                 SpotifyPrefsStore.setActiveMoodId(appCtx, MoodPreset.AUTO_PILOT.id)
-                                refreshAllWidgets(appCtx, statusOverride = "Starting BeatFlow...")
+                                refreshAllWidgets(appCtx, statusOverride = "Starting BeatFlow…")
                                 val res = SpotifyMoodEngine.triggerMood(appCtx, MoodPreset.AUTO_PILOT)
                                 mainHandler.post {
                                     Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
@@ -203,59 +207,44 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         const val EXTRA_ACTION_TYPE = "action_type"
         const val ACTION_TYPE_RADIO = "radio"
 
-        private data class MetroTileSpec(
+        private data class PrimaryOrbSpec(
             val containerId: Int,
-            val frontId: Int,
-            val backTitleId: Int,
-            val backSubId: Int,
+            val imageId: Int,
+            val labelId: Int,
             val preset: MoodPreset,
-            val reqCode: Int,
-            val metroBgRes: Int,
-            val fallbackTitle: String,
-            val fallbackSub: String
+            val label: String,
+            val icon: WidgetOrbRenderer.OrbIcon,
+            val colorA: Int,
+            val colorB: Int,
+            val reqCode: Int
         )
 
-        private val METRO_TILES = listOf(
-            MetroTileSpec(R.id.btnWidgetEnergetic, R.id.txtTileEnergeticFront, R.id.txtTileEnergeticBackTitle, R.id.txtTileEnergeticBackSub, MoodPreset.ENERGETIC, 101, R.drawable.widget_metro_tile_crimson, "Zinda · Anirudh", "High-Energy Mix"),
-            MetroTileSpec(R.id.btnWidgetDjEdm, R.id.txtTileDjEdmFront, R.id.txtTileDjEdmBackTitle, R.id.txtTileDjEdmBackSub, MoodPreset.DJ_EDM, 102, R.drawable.widget_metro_tile_violet, "Club & EDM", "Bass Drops"),
-            MetroTileSpec(R.id.btnWidgetUnplugged, R.id.txtTileUnpluggedFront, R.id.txtTileUnpluggedBackTitle, R.id.txtTileUnpluggedBackSub, MoodPreset.UNPLUGGED, 103, R.drawable.widget_metro_tile_cyan, "Acoustic", "Coke Studio"),
-            MetroTileSpec(R.id.btnWidgetHindi, R.id.txtTileHindiFront, R.id.txtTileHindiBackTitle, R.id.txtTileHindiBackSub, MoodPreset.HINDI, 104, R.drawable.widget_metro_tile_sky, "Arijit · KK", "Pritam · Vishal"),
-            MetroTileSpec(R.id.btnWidgetOdia, R.id.txtTileOdiaFront, R.id.txtTileOdiaBackTitle, R.id.txtTileOdiaBackSub, MoodPreset.ODIA, 105, R.drawable.widget_metro_tile_gold, "Odia Melodies", "Classic & New"),
-            MetroTileSpec(R.id.btnWidgetSambalpuri, R.id.txtTileSambalpuriFront, R.id.txtTileSambalpuriBackTitle, R.id.txtTileSambalpuriBackSub, MoodPreset.SAMBALPURI, 106, R.drawable.widget_metro_tile_crimson, "Rangabati", "Dalkhai Beats"),
-            MetroTileSpec(R.id.btnWidgetSouthFolk, R.id.txtTileSouthFront, R.id.txtTileSouthBackTitle, R.id.txtTileSouthBackSub, MoodPreset.SOUTH_FOLK, 107, R.drawable.widget_metro_tile_crimson, "Tamil · Telugu", "Anirudh · DSP"),
-            MetroTileSpec(R.id.btnWidgetEnglish, R.id.txtTileEnglishFront, R.id.txtTileEnglishBackTitle, R.id.txtTileEnglishBackSub, MoodPreset.ENGLISH, 108, R.drawable.widget_metro_tile_violet, "Global Hits", "Pop & Indie"),
-            MetroTileSpec(R.id.btnWidgetGold2000s, R.id.txtTileGold2000sFront, R.id.txtTileGold2000sBackTitle, R.id.txtTileGold2000sBackSub, MoodPreset.GOLD_2000S, 109, R.drawable.widget_metro_tile_gold, "KK · Sonu", "2000s Bollywood"),
-            MetroTileSpec(R.id.btnWidgetSacred, R.id.txtTileSacredFront, R.id.txtTileSacredBackTitle, R.id.txtTileSacredBackSub, MoodPreset.SACRED, 110, R.drawable.widget_metro_tile_gold, "Stotram", "Morning Aarti"),
-            MetroTileSpec(R.id.btnWidgetClassical, R.id.txtTileClassicalFront, R.id.txtTileClassicalBackTitle, R.id.txtTileClassicalBackSub, MoodPreset.CLASSICAL, 111, R.drawable.widget_metro_tile_gold, "Ragas · Sitar", "Bansuri · Bach"),
-            MetroTileSpec(R.id.btnWidgetSoothing, R.id.txtTileSoothingFront, R.id.txtTileSoothingBackTitle, R.id.txtTileSoothingBackSub, MoodPreset.SOOTHING, 112, R.drawable.widget_metro_tile_cyan, "Ocean · Forest", "Pure Sleep"),
-            MetroTileSpec(R.id.btnWidgetShaktiTandav, R.id.txtTileShaktiFront, R.id.txtTileShaktiBackTitle, R.id.txtTileShaktiBackSub, MoodPreset.SHAKTI_TANDAV, 113, R.drawable.widget_metro_tile_crimson, "Shiv Tandav", "Rudra Stotram"),
-            MetroTileSpec(R.id.btnWidgetMonsoonDrive, R.id.txtTileDriveFront, R.id.txtTileDriveBackTitle, R.id.txtTileDriveBackSub, MoodPreset.MONSOON_DRIVE, 114, R.drawable.widget_metro_tile_cyan, "Highway Mix", "Monsoon Cruise"),
-            MetroTileSpec(R.id.btnWidgetMashups, R.id.txtTileMashupsFront, R.id.txtTileMashupsBackTitle, R.id.txtTileMashupsBackSub, MoodPreset.MASHUPS, 115, R.drawable.widget_metro_tile_orange, "DJ Chetas", "2010s Mashups")
+        private val PRIMARY_ORBS = listOf(
+            PrimaryOrbSpec(R.id.orbBeatFlow, R.id.imgOrbBeatFlow, R.id.txtOrbBeatFlow, MoodPreset.AUTO_PILOT, "BeatFlow", WidgetOrbRenderer.OrbIcon.BEATFLOW, 0xFFD97706.toInt(), 0xFF78350F.toInt(), 100),
+            PrimaryOrbSpec(R.id.orbBhakti, R.id.imgOrbBhakti, R.id.txtOrbBhakti, MoodPreset.SACRED, "Bhakti", WidgetOrbRenderer.OrbIcon.BHAKTI, 0xFFF59E0B.toInt(), 0xFFB45309.toInt(), 110),
+            PrimaryOrbSpec(R.id.orbSambalpuri, R.id.imgOrbSambalpuri, R.id.txtOrbSambalpuri, MoodPreset.SAMBALPURI, "Sambalpuri", WidgetOrbRenderer.OrbIcon.SAMBALPURI, 0xFFE11D48.toInt(), 0xFF881337.toInt(), 106),
+            PrimaryOrbSpec(R.id.orbGold2000s, R.id.imgOrbGold2000s, R.id.txtOrbGold2000s, MoodPreset.GOLD_2000S, "2000s", WidgetOrbRenderer.OrbIcon.GOLD_2000S, 0xFFEAB308.toInt(), 0xFF854D0E.toInt(), 109),
+            PrimaryOrbSpec(R.id.orbDrive, R.id.imgOrbDrive, R.id.txtOrbDrive, MoodPreset.MONSOON_DRIVE, "Drive", WidgetOrbRenderer.OrbIcon.DRIVE, 0xFF0284C7.toInt(), 0xFF1E3A8A.toInt(), 114),
+            PrimaryOrbSpec(R.id.orbShakti, R.id.imgOrbShakti, R.id.txtOrbShakti, MoodPreset.SHAKTI_TANDAV, "Shakti", WidgetOrbRenderer.OrbIcon.SHAKTI, 0xFFEA580C.toInt(), 0xFF991B1B.toInt(), 113),
+            PrimaryOrbSpec(R.id.orbOdia, R.id.imgOrbOdia, R.id.txtOrbOdia, MoodPreset.ODIA, "Odia", WidgetOrbRenderer.OrbIcon.ODIA, 0xFF0D9488.toInt(), 0xFF115E59.toInt(), 105)
+        )
+
+        private val SECONDARY_MOOD_IDS = setOf(
+            MoodPreset.MASHUPS.id,
+            MoodPreset.DJ_EDM.id,
+            MoodPreset.CLASSICAL.id,
+            MoodPreset.UNPLUGGED.id,
+            MoodPreset.SOOTHING.id,
+            MoodPreset.HINDI.id,
+            MoodPreset.SOUTH_FOLK.id,
+            MoodPreset.ENGLISH.id,
+            MoodPreset.ENERGETIC.id
         )
 
         fun refreshAllWidgets(context: Context, statusOverride: String? = null) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, MoodDialWidgetProvider::class.java))
             for (id in ids) updateWidget(context, mgr, id, statusOverride)
-        }
-
-        private fun moodAccentColor(preset: MoodPreset): Int = when (preset) {
-            MoodPreset.ENERGETIC -> Color.parseColor("#F97316")
-            MoodPreset.DJ_EDM -> Color.parseColor("#EC4899")
-            MoodPreset.UNPLUGGED -> Color.parseColor("#14B8A6")
-            MoodPreset.HINDI -> Color.parseColor("#38BDF8")
-            MoodPreset.ODIA -> Color.parseColor("#F59E0B")
-            MoodPreset.SAMBALPURI -> Color.parseColor("#FB7185")
-            MoodPreset.SOUTH_FOLK -> Color.parseColor("#EF4444")
-            MoodPreset.ENGLISH -> Color.parseColor("#A855F7")
-            MoodPreset.GOLD_2000S -> Color.parseColor("#EAB308")
-            MoodPreset.SACRED -> Color.parseColor("#FBBF24")
-            MoodPreset.CLASSICAL -> Color.parseColor("#C084FC")
-            MoodPreset.SOOTHING -> Color.parseColor("#818CF8")
-            MoodPreset.SHAKTI_TANDAV -> Color.parseColor("#F43F5E")
-            MoodPreset.MONSOON_DRIVE -> Color.parseColor("#2DD4BF")
-            MoodPreset.MASHUPS -> Color.parseColor("#FB923C")
-            MoodPreset.AUTO_PILOT -> Color.parseColor("#4ADE80")
         }
 
         private fun isYtMusicActive(context: Context): Boolean {
@@ -273,40 +262,68 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_mood_dial)
             val ytActive = isYtMusicActive(context)
             val activeMoodId = SpotifyPrefsStore.getActiveMoodId(context)
+            val liveAccent = SpotifyPrefsStore.getNowPlayingWidgetAccent(context)
 
-            val basePlayerColor = if (ytActive) Color.parseColor("#FCA5A5") else Color.parseColor("#86EFAC")
-            val liveAlbumAccent = SpotifyPrefsStore.getNowPlayingWidgetAccent(context)
-            val activeTextColor = if (liveAlbumAccent != 0) {
-                ColorUtils.blendARGB(liveAlbumAccent, Color.WHITE, 0.44f)
-            } else {
-                basePlayerColor
+            val liveState = MediaSessionTracker.getInstance(context).getCurrentState()
+            val nowTitle = liveState?.title?.takeIf { it.isNotBlank() }
+                ?: SpotifyPrefsStore.getNowPlayingWidgetTitle(context)
+            val nowArtist = liveState?.artist?.takeIf { it.isNotBlank() }
+                ?: SpotifyPrefsStore.getNowPlayingWidgetArtist(context)
+            val isCurrentlyPlaying = liveState?.isPlaying ?: !nowTitle.isNullOrBlank()
+            val coverArt = liveState?.processedArt?.coverArt?.takeIf { !it.isRecycled }
+
+            // 1. Dynamic Album-Tinted Frosted Glass Backgrounds (Two Separated Floating Cards)
+            views.setImageViewBitmap(
+                R.id.imgWidgetTopGlass,
+                WidgetOrbRenderer.renderGlassCard(360, 88, 30f, liveAccent)
+            )
+            views.setImageViewBitmap(
+                R.id.imgWidgetDeckGlass,
+                WidgetOrbRenderer.renderGlassCard(360, 210, 32f, liveAccent)
+            )
+
+            // 2. Top Command Pill: Rounded Album Art + Steady Title + Compact Player Chip + Controls
+            views.setImageViewBitmap(
+                R.id.imgWidgetAlbumArt,
+                WidgetOrbRenderer.renderRoundedAlbumArt(coverArt, liveAccent, 112)
+            )
+            val openAppPi = PendingIntent.getActivity(
+                context,
+                210,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.imgWidgetAlbumArt, openAppPi)
+
+            val activePreset = if (activeMoodId.isBlank()) MoodPreset.AUTO_PILOT else MoodPreset.fromId(activeMoodId)
+            val windowLabel = MoodDialMatrix.detectLiveWindow(context).label
+            val heroTitle = statusOverride ?: when {
+                activePreset == MoodPreset.AUTO_PILOT -> "BeatFlow · $windowLabel"
+                else -> activePreset.shortLabel
             }
-            val activePillBg = if (ytActive) R.drawable.widget_pill_active_yt_bg else R.drawable.widget_pill_active_spotify_bg
-            val activeHeroBg = if (ytActive) R.drawable.widget_hero_yt_bg else R.drawable.widget_hero_spotify_bg
+            views.setTextViewText(R.id.txtWidgetHeroTitle, heroTitle)
 
-            // 1. Top Pure Player Selector (Green Spotify vs Red YT Music)
+            val heroSub = when {
+                !nowArtist.isNullOrBlank() -> nowArtist
+                !nowTitle.isNullOrBlank() -> nowTitle
+                else -> "Tap any orb"
+            }
+            views.setTextViewText(R.id.txtWidgetHeroSub, heroSub)
+            bindTap(context, views, R.id.btnWidgetHeroArea, MoodPreset.AUTO_PILOT, 199, ytActive)
+
+            // Compact Player Switcher Chip (tap toggles Spotify <-> YT Music cleanly)
             if (ytActive) {
-                views.setInt(R.id.btnWidgetToggleSpotify, "setBackgroundResource", R.drawable.widget_toggle_inactive_bg)
-                views.setTextViewText(R.id.btnWidgetToggleSpotify, "Spotify")
-                views.setTextColor(R.id.btnWidgetToggleSpotify, Color.parseColor("#D1D1D6"))
-
-                views.setInt(R.id.btnWidgetToggleYtMusic, "setBackgroundResource", R.drawable.widget_toggle_yt_active_bg)
-                views.setTextViewText(R.id.btnWidgetToggleYtMusic, "● YT Music")
-                views.setTextColor(R.id.btnWidgetToggleYtMusic, Color.parseColor("#FCA5A5"))
+                views.setTextViewText(R.id.btnWidgetPlayerChip, "● YT Music")
+                views.setTextColor(R.id.btnWidgetPlayerChip, Color.parseColor("#FCA5A5"))
             } else {
-                views.setInt(R.id.btnWidgetToggleSpotify, "setBackgroundResource", R.drawable.widget_toggle_spotify_active_bg)
-                views.setTextViewText(R.id.btnWidgetToggleSpotify, "● Spotify")
-                views.setTextColor(R.id.btnWidgetToggleSpotify, Color.parseColor("#86EFAC"))
-
-                views.setInt(R.id.btnWidgetToggleYtMusic, "setBackgroundResource", R.drawable.widget_toggle_inactive_bg)
-                views.setTextViewText(R.id.btnWidgetToggleYtMusic, "YT Music")
-                views.setTextColor(R.id.btnWidgetToggleYtMusic, Color.parseColor("#D1D1D6"))
+                views.setTextViewText(R.id.btnWidgetPlayerChip, "● Spotify")
+                views.setTextColor(R.id.btnWidgetPlayerChip, Color.parseColor("#86EFAC"))
             }
+            bindSimpleAction(context, views, R.id.btnWidgetPlayerChip, ACTION_PLAYER_TOGGLE, 201)
 
-            // 1b. Top-Right Smart Actions: Love (♡/♥), More Like This Radio (∞), Gentle Sleep Fade (☾)
-            val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(context)
-            val nowArtist = SpotifyPrefsStore.getNowPlayingWidgetArtist(context)
-            val isLoved = !nowTitle.isNullOrBlank() && SpotifyPrefsStore.isTrackLoved(context, nowTitle, nowArtist)
+            // Right-side controls: Circular Search + Next + Lush Rounded-Square Play/Pause
             val searchPi = PendingIntent.getActivity(
                 context,
                 208,
@@ -316,184 +333,62 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.btnWidgetSearch, searchPi)
+            bindSimpleAction(context, views, R.id.btnWidgetNext, ACTION_SKIP_NEXT, 204)
 
-            views.setTextViewText(R.id.btnWidgetLove, if (isLoved) "♥" else "♡")
-            views.setTextColor(R.id.btnWidgetLove, if (isLoved) Color.parseColor("#FDA4AF") else Color.parseColor("#E5E5EA"))
-            bindSimpleAction(context, views, R.id.btnWidgetLove, ACTION_LOVE_TRACK, 205)
-
-            views.setTextColor(R.id.btnWidgetRadio, if (!nowTitle.isNullOrBlank()) activeTextColor else Color.parseColor("#E5E5EA"))
-            bindRadioTap(context, views, R.id.btnWidgetRadio, 206, ytActive)
-
-            val sleepMins = SleepFadeController.getRemainingMinutes(context)
-            if (sleepMins > 0) {
-                views.setTextViewText(R.id.btnWidgetSleep, "${sleepMins}m")
-                views.setTextColor(R.id.btnWidgetSleep, Color.parseColor("#A5B4FC"))
-            } else {
-                views.setTextViewText(R.id.btnWidgetSleep, "☾")
-                views.setTextColor(R.id.btnWidgetSleep, Color.parseColor("#E5E5EA"))
-            }
-            bindSimpleAction(context, views, R.id.btnWidgetSleep, ACTION_SLEEP_FADE, 207)
-
-            // 2. Hero Auto-Pilot highlight when Auto-Pilot is the active mood
-            val autoActive = activeMoodId == MoodPreset.AUTO_PILOT.id || activeMoodId.isBlank()
-            views.setInt(
-                R.id.btnWidgetAuto,
-                "setBackgroundResource",
-                if (autoActive) activeHeroBg else R.drawable.widget_hero_idle_bg
+            views.setImageViewBitmap(
+                R.id.btnWidgetPlayPause,
+                WidgetOrbRenderer.renderPlayPauseButton(isCurrentlyPlaying, liveAccent, 104)
             )
-            views.setTextColor(
-                R.id.txtWidgetAutoTitle,
-                if (autoActive) activeTextColor else Color.WHITE
-            )
-            val liveSub = statusOverride ?: run {
-                if (!nowTitle.isNullOrBlank()) {
-                    val shortTitle = if (nowTitle.length > 26) nowTitle.take(25).trimEnd() + "…" else nowTitle
-                    "▶ $shortTitle · ${MoodDialMatrix.detectLiveWindow(context).label}"
-                } else {
-                    MoodDialMatrix.getLiveWidgetSubtitle(context)
-                }
-            }
-            views.setTextViewText(R.id.txtWidgetAutoSub, liveSub)
+            bindSimpleAction(context, views, R.id.btnWidgetPlayPause, ACTION_PLAY_PAUSE, 203)
 
-            // 2b. BeatWall v29.0 — Hero Live Tile Back Face (Up Next from live queue or Circadian DNA)
-            val (_, liveQ) = SpotifyMoodEngine.getActiveQueueSnapshot(context)
-            val curLow = nowTitle.orEmpty().trim().lowercase()
-            val curQIdx = if (curLow.isNotBlank()) liveQ.indexOfFirst { it.title.trim().lowercase() == curLow } else -1
-            val nextUp = when {
-                curQIdx >= 0 && curQIdx + 1 < liveQ.size -> liveQ[curQIdx + 1]
-                liveQ.isNotEmpty() -> liveQ.first()
-                else -> null
-            }
-            if (nextUp != null) {
-                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "UP NEXT · ${liveQ.size} IN QUEUE")
-                val upText = "${nextUp.title} · ${nextUp.artist}".let { if (it.length > 34) it.take(33).trimEnd() + "…" else it }
-                views.setTextViewText(R.id.txtWidgetHeroPeekTrack, upText)
-            } else {
-                views.setTextViewText(R.id.txtWidgetHeroPeekLabel, "BEATFLOW · ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()}")
-                views.setTextViewText(R.id.txtWidgetHeroPeekTrack, MoodDialMatrix.getLiveWidgetSubtitle(context))
-            }
-
-            // 2c. BeatWall v29.1 — Hero Live Tile Face 3 (Live Audio Route & Circadian DNA)
-            val routeCtx = SpotifyPrefsStore.getRecentAudioRouteContext(context)
-            val routeLabel = when (routeCtx) {
-                "CAR" -> "🚗 ANDROID AUTO · HIGHWAY"
-                "BUDS" -> "🎧 BUDS · HI-RES SYNC"
-                else -> "✦ ${MoodDialMatrix.detectLiveWindow(context).label.uppercase()} · LIVE"
-            }
-            val dnaSub = SpotifyPrefsStore.getLastDnaLabel(context).ifBlank { MoodDialMatrix.getLiveWidgetSubtitle(context) }
-            views.setTextViewText(R.id.txtWidgetHeroRouteLabel, routeLabel)
-            views.setTextViewText(R.id.txtWidgetHeroRouteSub, dnaSub)
-
-            // 3. All 15 Asynchronous 2-Line Dark OLED Metro Live Tiles
-            val minuteTick = (System.currentTimeMillis() / 60_000L).toInt()
-            for (spec in METRO_TILES) {
-                val isSelected = activeMoodId == spec.preset.id
-                views.setInt(
-                    spec.containerId,
-                    "setBackgroundResource",
-                    if (isSelected) activePillBg else spec.metroBgRes
+            // 3. Bottom 4x2 One UI Circular Orb Deck (7 Pinned Core Orbs + More Sheet)
+            val isAutoActive = activeMoodId.isBlank() || activeMoodId == MoodPreset.AUTO_PILOT.id
+            for (spec in PRIMARY_ORBS) {
+                val isSelected = if (spec.preset == MoodPreset.AUTO_PILOT) isAutoActive else (activeMoodId == spec.preset.id)
+                views.setImageViewBitmap(
+                    spec.imageId,
+                    WidgetOrbRenderer.renderMoodOrb(
+                        icon = spec.icon,
+                        primaryColor = spec.colorA,
+                        secondaryColor = spec.colorB,
+                        isActive = isSelected,
+                        sizePx = 136
+                    )
                 )
-                val dotColor = moodAccentColor(spec.preset)
-                val label = "▪ ${spec.preset.shortLabel}"
-                val span = SpannableString(label).apply {
-                    setSpan(
-                        ForegroundColorSpan(if (isSelected) activeTextColor else dotColor),
-                        0,
-                        1,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    setSpan(
-                        ForegroundColorSpan(if (isSelected) Color.WHITE else Color.parseColor("#E4E4E7")),
-                        2,
-                        label.length,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-                views.setTextViewText(spec.frontId, span)
-
-                val cachedQ = SpotifyPrefsStore.getCachedMoodQueue(context, spec.preset.id)
-                if (cachedQ.isNotEmpty()) {
-                    val idx = ((minuteTick + spec.preset.ordinal) and 0x7FFFFFFF) % cachedQ.size
-                    val pick = cachedQ[idx]
-                    val tTitle = pick.second.ifBlank { spec.fallbackTitle }.let { if (it.length > 16) it.take(15).trimEnd() + "…" else it }
-                    val tArtist = pick.third.ifBlank { spec.fallbackSub }.let { if (it.length > 17) it.take(16).trimEnd() + "…" else it }
-                    views.setTextViewText(spec.backTitleId, tTitle)
-                    views.setTextViewText(spec.backSubId, tArtist)
-                } else {
-                    views.setTextViewText(spec.backTitleId, spec.fallbackTitle)
-                    views.setTextViewText(spec.backSubId, spec.fallbackSub)
-                }
+                views.setTextViewText(spec.labelId, spec.label)
+                views.setTextColor(spec.labelId, if (isSelected) Color.WHITE else Color.parseColor("#E4E4E7"))
                 bindTap(context, views, spec.containerId, spec.preset, spec.reqCode, ytActive)
             }
 
-            bindPlayerToggle(context, views, R.id.btnWidgetToggleSpotify, MoodPlayerPref.SPOTIFY, 201)
-            bindPlayerToggle(context, views, R.id.btnWidgetToggleYtMusic, MoodPlayerPref.YT_MUSIC, 202)
-            bindTap(context, views, R.id.btnWidgetAuto, MoodPreset.AUTO_PILOT, 100, ytActive)
-
-            // 4. Compact Play/Pause (live ⏸ / ▶) + Next (⏭) glass buttons beside Auto-Pilot
-            val isCurrentlyPlaying = !nowTitle.isNullOrBlank()
-            views.setTextViewText(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) "❚❚" else "▶")
-            views.setTextColor(R.id.btnWidgetPlayPause, if (isCurrentlyPlaying) activeTextColor else Color.WHITE)
-            views.setInt(
-                R.id.btnWidgetPlayPause,
-                "setBackgroundResource",
-                if (isCurrentlyPlaying) activePillBg else R.drawable.widget_glass_pill_bg
+            // Slot 8: "More" Orb (glows gently if one of the 9 secondary moods is currently active)
+            val isSecondaryActive = activeMoodId in SECONDARY_MOOD_IDS
+            views.setImageViewBitmap(
+                R.id.imgOrbMore,
+                WidgetOrbRenderer.renderMoodOrb(
+                    icon = WidgetOrbRenderer.OrbIcon.MORE,
+                    primaryColor = 0xFF64748B.toInt(),
+                    secondaryColor = 0xFF334155.toInt(),
+                    isActive = isSecondaryActive,
+                    sizePx = 136
+                )
             )
-            bindSimpleAction(context, views, R.id.btnWidgetPlayPause, ACTION_PLAY_PAUSE, 203)
-            bindSimpleAction(context, views, R.id.btnWidgetNext, ACTION_SKIP_NEXT, 204)
+            views.setTextColor(R.id.txtOrbMore, if (isSecondaryActive) Color.WHITE else Color.parseColor("#E4E4E7"))
+            val morePi = PendingIntent.getActivity(
+                context,
+                209,
+                Intent(context, MoodMoreSheetActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.orbMore, morePi)
 
             mgr.updateAppWidget(widgetId, views)
-        }
-
-        private fun bindRadioTap(
-            context: Context,
-            views: RemoteViews,
-            viewId: Int,
-            reqCode: Int,
-            useActivityTrampoline: Boolean
-        ) {
-            val pi = if (useActivityTrampoline) {
-                val intent = Intent(context, MoodLaunchActivity::class.java).apply {
-                    putExtra(EXTRA_ACTION_TYPE, ACTION_TYPE_RADIO)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                }
-                PendingIntent.getActivity(
-                    context,
-                    reqCode,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            } else {
-                val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
-                    action = ACTION_MORE_LIKE_THIS
-                }
-                PendingIntent.getBroadcast(
-                    context,
-                    reqCode,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            }
-            views.setOnClickPendingIntent(viewId, pi)
         }
 
         private fun bindSimpleAction(context: Context, views: RemoteViews, viewId: Int, actionStr: String, reqCode: Int) {
             val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
                 action = actionStr
-            }
-            val pi = PendingIntent.getBroadcast(
-                context,
-                reqCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(viewId, pi)
-        }
-
-        private fun bindPlayerToggle(context: Context, views: RemoteViews, viewId: Int, pref: MoodPlayerPref, reqCode: Int) {
-            val intent = Intent(context, MoodDialWidgetProvider::class.java).apply {
-                action = ACTION_PLAYER_TOGGLE
-                putExtra(EXTRA_PLAYER_ID, pref.id)
             }
             val pi = PendingIntent.getBroadcast(
                 context,
