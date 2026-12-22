@@ -19,20 +19,30 @@ data class AutoPilotAiDirective(
 )
 
 /**
- * BeatWall v30.0 — Tier 2 Dual-Pass Cloud AI DJ Brain.
- * - Pass 1 (Planner): Google Gemini (default `gemini-3.1-flash-lite`, 1.2s hard cap,
- *   auto-failover to Groq `openai/gpt-oss-20b` -> Tier 1 LocalSearchBrain).
- * - Pass 2 (Curator): Groq (default `openai/gpt-oss-20b` with reasoning_effort="low", 800ms cap)
- *   to prune off-vibe tracks and pick the best Track #1 opener like a human DJ.
- * - Context-Aware Auto-Pilot DJ: Fresh time + audio-route + taste directive on Auto-Pilot rolls.
+ * BeatWall v31.5 — 5-Tier Zero-Collision Self-Healing Cloud AI DJ Brain.
+ * - Waterfall: Gemini `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `gemini-3.8-flash`
+ *   -> `gemini-3.6-flash` -> Groq `openai/gpt-oss-20b` (emergency Tier 5 only) -> Local Brain.
+ * - Per-model health cooldowns: 429 = 15 min cooldown; 404/400 (decommissioned) = 24 hr skip.
+ * - Zero quota collision with MedUkti (avoids Groq 120B/Qwen & Gemma 4 31B/26B).
  */
 object AiDjBrain {
 
     private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
-    @Volatile private var geminiRateLimitedUntilMs: Long = 0L
-    @Volatile private var groqRateLimitedUntilMs: Long = 0L
+    private const val BAD_REQUEST_COOLDOWN_MS = 5L * 60L * 1000L
+    private const val DECOMMISSIONED_COOLDOWN_MS = 24L * 60L * 60L * 1000L
+    private val GEMINI_WATERFALL = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash"
+    )
+    private val modelCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+    fun clearCooldowns() {
+        modelCooldownUntilMs.clear()
+    }
 
     private const val MOOD_DIRECTIVE_CACHE_TTL_MS = 45L * 60L * 1000L
     private data class CachedMoodDirective(val directive: AutoPilotAiDirective, val createdAtMs: Long)
@@ -66,19 +76,9 @@ object AiDjBrain {
         val timeWin = MoodDialMatrix.detectLiveWindow(context).label
         val prompt = buildPlannerPrompt(rawQuery, modeFilter, nowTitle, nowArtist, route, timeWin)
 
-        var jsonText: String? = null
-        var usedTier = "Local"
-
-        if (geminiKey.isNotBlank()) {
-            val model = SpotifyPrefsStore.getGeminiModelId(context)
-            jsonText = callGeminiJson(geminiKey, model, prompt, timeoutMs = 1_250)
-            if (!jsonText.isNullOrBlank()) usedTier = "Gemini"
-        }
-        if (jsonText.isNullOrBlank() && groqKey.isNotBlank()) {
-            val model = SpotifyPrefsStore.getGroqModelId(context)
-            jsonText = callGroqJson(groqKey, model, prompt, timeoutMs = 1_100)
-            if (!jsonText.isNullOrBlank()) usedTier = "Groq"
-        }
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_300, groqBudgetMs = 1_050)
+        val jsonText = aiRes?.second
+        val usedTier = aiRes?.first ?: "Local"
         if (jsonText.isNullOrBlank()) {
             DriveDiagnosticsLog.record(context, "AI_PLAN", "tier=Local_fallback q='${rawQuery.take(32)}' mode=${modeFilter.name}", channel = DiagChannel.BRAIN)
             return local
@@ -125,7 +125,9 @@ object AiDjBrain {
         blueprint: DjSearchBlueprint,
         candidates: List<SpotifyTrackCandidate>,
         physics: Map<String, TrackAudioPhysics>,
-        isMorningSacred: Boolean = false
+        isMorningSacred: Boolean = false,
+        saveNote: Boolean = true,
+        onNote: ((String) -> Unit)? = null
     ): List<SpotifyTrackCandidate> {
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return candidates
         if (!blueprint.needsGroqPass2 || candidates.size < 6) return candidates
@@ -160,18 +162,13 @@ $listText
 TASK:
 1. Ruthlessly DROP every off-vibe, wrong-genre, karaoke/cover, or rule-violating track (inspect Album carefully!).
 2. Maximize artist & album variety (prefer <=1 track per compilation album) and balance classics + fresh new-gen voices.
-3. Return up to 20 best indices in ideal DJ opener-first order (Track #1 = instant-hook 3-5 min favorite, no slow 10-min intro).
-Return ONLY valid JSON: {"keep":[0,3,5,...]}
+3. Return up to 20 best indices in ideal DJ opener-first order (Track #1 = instant-hook 3-5 min favorite, no slow 10-min intro) plus a crisp 1-line "reason" (<= 65 chars).
+Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
 """.trimIndent()
 
-        var usedTier = "Groq"
-        var rawJson = if (groqKey.isNotBlank()) {
-            callGroqJson(groqKey, SpotifyPrefsStore.getGroqModelId(context), prompt, timeoutMs = 850)
-        } else null
-        if (rawJson.isNullOrBlank() && geminiKey.isNotBlank()) {
-            usedTier = "Gemini"
-            rawJson = callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 900)
-        }
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_450, groqBudgetMs = 950)
+        val usedTier = aiRes?.first ?: "Skip"
+        val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
         val presetTag = blueprint.wallpaperMood?.shortLabel ?: "Search"
         if (rawJson.isNullOrBlank()) {
@@ -194,8 +191,14 @@ Return ONLY valid JSON: {"keep":[0,3,5,...]}
                 DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=${usedTier}_tooFew preset=$presetTag in=${slice.size} kept=${picked.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
                 return candidates
             }
-            // BeatWall v31.4: NEVER re-inject tracks that Groq intentionally rejected!
+            // BeatWall v31.5: NEVER re-inject AI-rejected tracks; persist 1-line AI DJ Note!
             val dropped = (slice.size - picked.size).coerceAtLeast(0)
+            val aiNote = obj.optString("reason", "").trim().take(120)
+                .ifBlank { "Kept ${picked.size} tracks · dropped $dropped off-vibe ($usedTier)" }
+            onNote?.invoke(aiNote)
+            if (saveNote) {
+                SpotifyPrefsStore.setLastAiCurateReason(context, presetTag, aiNote)
+            }
             DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=$usedTier preset=$presetTag in=${slice.size} kept=${picked.size} dropped=$dropped dt=${dt}ms", channel = DiagChannel.BRAIN)
             picked
         } catch (_: Throwable) {
@@ -240,14 +243,9 @@ Generate 2 fresh, non-repetitive Spotify search queries for this mood emphasizin
 Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        var usedTier = "Gemini"
-        var rawJson = if (geminiKey.isNotBlank()) {
-            callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 950)
-        } else null
-        if (rawJson.isNullOrBlank() && groqKey.isNotBlank()) {
-            usedTier = "Groq"
-            rawJson = callGroqJson(groqKey, SpotifyPrefsStore.getGroqModelId(context), prompt, timeoutMs = 850)
-        }
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_050, groqBudgetMs = 850)
+        val usedTier = aiRes?.first ?: "Skip"
+        val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
         if (rawJson.isNullOrBlank()) return null
 
@@ -285,6 +283,7 @@ Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","que
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
         if (geminiKey.isBlank() && groqKey.isBlank()) return null
 
+        val t0 = System.currentTimeMillis()
         val microSlot = MoodDialMatrix.detectMicroSlot(context)
         val timeWin = microSlot.shortLabel
         val dow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
@@ -302,11 +301,10 @@ Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        val rawJson = if (geminiKey.isNotBlank()) {
-            callGeminiJson(geminiKey, SpotifyPrefsStore.getGeminiModelId(context), prompt, timeoutMs = 1_000)
-        } else {
-            callGroqJson(groqKey, SpotifyPrefsStore.getGroqModelId(context), prompt, timeoutMs = 950)
-        }
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_100, groqBudgetMs = 900)
+        val usedTier = aiRes?.first ?: "Skip"
+        val rawJson = aiRes?.second
+        val dt = System.currentTimeMillis() - t0
         if (rawJson.isNullOrBlank()) return null
 
         return try {
@@ -317,6 +315,7 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
             val tE = if (o.has("target_energy") && !o.isNull("target_energy")) o.optDouble("target_energy", 0.6).toFloat().coerceIn(0.1f, 0.98f) else null
             val tBpm = if (o.has("target_bpm") && !o.isNull("target_bpm")) o.optDouble("target_bpm", 108.0).toFloat().coerceIn(60f, 170f) else null
             val ex = jsonStringList(o.optJSONArray("exclude")).take(4)
+            DriveDiagnosticsLog.record(context, "AI_MOOD_PLAN", "tier=$usedTier preset=BeatFlow q=${queries.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
             AutoPilotAiDirective(
                 djBadge = if (badge.isNotBlank()) "DJ · $badge" else "DJ · $timeWin",
                 extraQueries = queries,
@@ -333,14 +332,13 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
      * 1-Tap API Key & ReccoBeats Health Test for BeatWall Settings UI.
      */
     fun testConnectivity(context: Context): String {
-        geminiRateLimitedUntilMs = 0L
-        groqRateLimitedUntilMs = 0L
+        modelCooldownUntilMs.clear()
         val parts = ArrayList<String>(3)
         val gKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val gModel = SpotifyPrefsStore.getGeminiModelId(context)
         if (gKey.isNotBlank()) {
-            val res = callGeminiJson(gKey, gModel, "Return JSON {\"ok\":true}", timeoutMs = 3_500)
-            parts.add(if (!res.isNullOrBlank()) "Gemini ($gModel) ✓" else "Gemini ($gModel) ✕")
+            val res = callGeminiWaterfall(gKey, gModel, "Return JSON {\"ok\":true}", totalBudgetMs = 4_500)
+            parts.add(if (res != null) "Gemini (${res.first}) ✓" else "Gemini ($gModel) ✕")
         } else {
             parts.add("Gemini: not set")
         }
@@ -430,9 +428,67 @@ Return ONLY valid JSON:
         }
     }
 
+    private fun isModelCooledDown(key: String): Boolean {
+        val until = modelCooldownUntilMs[key] ?: return false
+        return System.currentTimeMillis() < until
+    }
+
+    private fun coolDownModel(key: String, durationMs: Long) {
+        modelCooldownUntilMs[key] = System.currentTimeMillis() + durationMs
+    }
+
+    /**
+     * BeatWall v31.5 — 5-Tier Zero-Collision Self-Healing Waterfall:
+     * Tiers 1-4: Gemini (preferred -> 3.5-flash-lite -> 3.1-flash-lite -> 3.8-flash -> 3.6-flash)
+     * Tier 5 (Emergency): Groq (openai/gpt-oss-20b) only if all Gemini tiers fail or no Gemini key.
+     */
+    private fun callAiWaterfall(
+        context: Context,
+        prompt: String,
+        geminiBudgetMs: Int,
+        groqBudgetMs: Int
+    ): Pair<String, String>? {
+        val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
+        if (geminiKey.isNotBlank()) {
+            val preferred = SpotifyPrefsStore.getGeminiModelId(context)
+            val gemRes = callGeminiWaterfall(geminiKey, preferred, prompt, totalBudgetMs = geminiBudgetMs)
+            if (gemRes != null) return gemRes
+        }
+        val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
+        if (groqKey.isNotBlank()) {
+            val qModel = SpotifyPrefsStore.getGroqModelId(context)
+            val qRes = callGroqJson(groqKey, qModel, prompt, timeoutMs = groqBudgetMs)
+            if (!qRes.isNullOrBlank()) return "Groq:$qModel" to qRes
+        }
+        return null
+    }
+
+    private fun callGeminiWaterfall(
+        apiKey: String,
+        preferredModel: String,
+        prompt: String,
+        totalBudgetMs: Int
+    ): Pair<String, String>? {
+        val ordered = (listOf(preferredModel.trim()) + GEMINI_WATERFALL)
+            .filter { it.isNotBlank() }
+            .distinct()
+        val deadline = System.currentTimeMillis() + totalBudgetMs
+        val perAttemptCap = if (totalBudgetMs >= 3_000) 2_200 else 1_050
+        for (model in ordered) {
+            if (isModelCooledDown("gemini:$model")) continue
+            val remaining = (deadline - System.currentTimeMillis()).toInt()
+            if (remaining < 220) break
+            val attemptTimeout = minOf(remaining, perAttemptCap)
+            val res = callGeminiJson(apiKey, model, prompt, timeoutMs = attemptTimeout)
+            if (!res.isNullOrBlank()) return model to res
+        }
+        return null
+    }
+
     private fun callGeminiJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
-        if (System.currentTimeMillis() < geminiRateLimitedUntilMs) return null
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GEMINI_MODEL }
+        val healthKey = "gemini:$cleanModel"
+        if (isModelCooledDown(healthKey)) return null
         val urlStr = "$GEMINI_BASE/${URLEncoder.encode(cleanModel, "UTF-8")}:generateContent?key=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
         return try {
             val payload = JSONObject().apply {
@@ -441,13 +497,13 @@ Return ONLY valid JSON:
                 ))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.25)
-                    put("maxOutputTokens", 360)
+                    put("maxOutputTokens", 768)
                     put("responseMimeType", "application/json")
                 })
             }
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = timeoutMs
+                connectTimeout = minOf(timeoutMs, 600)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -455,8 +511,10 @@ Return ONLY valid JSON:
             try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
                 val code = conn.responseCode
-                if (code == 429) {
-                    geminiRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                when (code) {
+                    429 -> coolDownModel(healthKey, RATE_LIMIT_COOLDOWN_MS)
+                    404 -> coolDownModel(healthKey, DECOMMISSIONED_COOLDOWN_MS)
+                    400 -> coolDownModel(healthKey, BAD_REQUEST_COOLDOWN_MS)
                 }
                 val text = if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -479,13 +537,14 @@ Return ONLY valid JSON:
     }
 
     private fun callGroqJson(apiKey: String, modelId: String, prompt: String, timeoutMs: Int): String? {
-        if (System.currentTimeMillis() < groqRateLimitedUntilMs) return null
         val cleanModel = modelId.trim().ifBlank { SpotifyPrefsStore.DEFAULT_GROQ_MODEL }
+        val healthKey = "groq:$cleanModel"
+        if (isModelCooledDown(healthKey)) return null
         return try {
             val payload = JSONObject().apply {
                 put("model", cleanModel)
                 put("temperature", 0.2)
-                put("max_completion_tokens", 360)
+                put("max_completion_tokens", 700)
                 if (cleanModel.contains("gpt-oss", ignoreCase = true)) {
                     put("reasoning_effort", "low")
                 }
@@ -497,7 +556,7 @@ Return ONLY valid JSON:
             }
             val conn = (URL(GROQ_CHAT_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = timeoutMs
+                connectTimeout = minOf(timeoutMs, 550)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -506,8 +565,10 @@ Return ONLY valid JSON:
             try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
                 val code = conn.responseCode
-                if (code == 429) {
-                    groqRateLimitedUntilMs = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                when (code) {
+                    429 -> coolDownModel(healthKey, RATE_LIMIT_COOLDOWN_MS)
+                    404 -> coolDownModel(healthKey, DECOMMISSIONED_COOLDOWN_MS)
+                    400 -> coolDownModel(healthKey, BAD_REQUEST_COOLDOWN_MS)
                 }
                 val text = if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }

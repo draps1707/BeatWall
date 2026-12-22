@@ -66,8 +66,11 @@ object SpotifyPrefsStore {
     private const val KEY_GEMINI_MODEL_ID = "ai_gemini_model_id_v1"
     private const val KEY_GROQ_API_KEY = "ai_groq_api_key_v1"
     private const val KEY_GROQ_MODEL_ID = "ai_groq_model_id_v1"
-    const val DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+    const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
     const val DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+    private const val KEY_LAST_AI_CURATE_REASON = "last_ai_curate_reason_v1"
+    private const val KEY_LAST_AI_CURATE_PRESET = "last_ai_curate_preset_v1"
+    private const val KEY_CUSTOM_VIBE_QUERY = "custom_vibe_query_v1"
 
     private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
     private const val THREE_DAYS_MS = 3L * 24L * 60L * 60L * 1000L
@@ -941,6 +944,7 @@ object SpotifyPrefsStore {
 
     fun setGeminiApiKey(context: Context, key: String) {
         prefs(context).edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+        AiDjBrain.clearCooldowns()
     }
 
     fun getGeminiModelId(context: Context): String =
@@ -950,6 +954,7 @@ object SpotifyPrefsStore {
     fun setGeminiModelId(context: Context, model: String) {
         val clean = model.trim().ifBlank { DEFAULT_GEMINI_MODEL }
         prefs(context).edit().putString(KEY_GEMINI_MODEL_ID, clean).apply()
+        AiDjBrain.clearCooldowns()
     }
 
     fun getGroqApiKey(context: Context): String =
@@ -957,6 +962,7 @@ object SpotifyPrefsStore {
 
     fun setGroqApiKey(context: Context, key: String) {
         prefs(context).edit().putString(KEY_GROQ_API_KEY, key.trim()).apply()
+        AiDjBrain.clearCooldowns()
     }
 
     fun getGroqModelId(context: Context): String =
@@ -966,6 +972,7 @@ object SpotifyPrefsStore {
     fun setGroqModelId(context: Context, model: String) {
         val clean = model.trim().ifBlank { DEFAULT_GROQ_MODEL }
         prefs(context).edit().putString(KEY_GROQ_MODEL_ID, clean).apply()
+        AiDjBrain.clearCooldowns()
     }
 
     fun getRecentLovedLabels(context: Context, max: Int = 3): List<String> {
@@ -982,5 +989,29 @@ object SpotifyPrefsStore {
         } catch (_: Throwable) {
             emptyList()
         }
+    }
+
+    // ==================== BeatWall v31.5: AI DJ Note & Custom Vibe Pill ====================
+
+    fun setLastAiCurateReason(context: Context, presetLabel: String, reason: String) {
+        val cleanReason = reason.trim().take(140)
+        if (cleanReason.isBlank()) return
+        prefs(context).edit()
+            .putString(KEY_LAST_AI_CURATE_PRESET, presetLabel.trim().take(32))
+            .putString(KEY_LAST_AI_CURATE_REASON, cleanReason)
+            .apply()
+    }
+
+    fun getLastAiCurateReason(context: Context): String =
+        prefs(context).getString(KEY_LAST_AI_CURATE_REASON, "").orEmpty().trim()
+
+    fun getLastAiCuratePreset(context: Context): String =
+        prefs(context).getString(KEY_LAST_AI_CURATE_PRESET, "").orEmpty().trim()
+
+    fun getCustomVibeQuery(context: Context): String =
+        prefs(context).getString(KEY_CUSTOM_VIBE_QUERY, "").orEmpty().trim()
+
+    fun setCustomVibeQuery(context: Context, query: String) {
+        prefs(context).edit().putString(KEY_CUSTOM_VIBE_QUERY, query.trim().take(120)).apply()
     }
 }

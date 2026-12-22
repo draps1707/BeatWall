@@ -264,7 +264,8 @@ object SpotifyMoodEngine {
         val pureExplorer: Boolean,
         val isCarRoute: Boolean,
         val windowName: String,
-        val createdAtMs: Long
+        val createdAtMs: Long,
+        val aiNote: String = ""
     )
     @Volatile private var lastLiveRollAtMs: Long = 0L
 
@@ -1500,6 +1501,9 @@ object SpotifyMoodEngine {
                     SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), qItems.map { Triple(it.uri, it.title, it.artist) })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", qItems)
                     SpotifyPrefsStore.setLastDnaLabel(context, "${readyWarm.dnaSummary}${readyWarm.sleepNote}")
+                    if (readyWarm.aiNote.isNotBlank()) {
+                        SpotifyPrefsStore.setLastAiCurateReason(context, preset.shortLabel, readyWarm.aiNote)
+                    }
                     val startedWarm = wakeAndPlaySpotifyContext(context, token, "spotify:playlist:$plId", plId)
                     scheduleBackgroundPreWarm(context, delayMs = 15_000L)
                     if (startedWarm) {
@@ -1520,28 +1524,10 @@ object SpotifyMoodEngine {
             }
         }
 
-        val autoPilotAiDirective = if (preset == MoodPreset.AUTO_PILOT) {
-            AiDjBrain.planAutoPilotDirective(context)
-        } else null
+        // BeatWall v31.5: Start Spotify search immediately and run AI Mood Directive in PARALLEL!
         val rawPlan = MoodDialMatrix.buildRollPlan(context, preset)
-        val plan = if (autoPilotAiDirective != null && autoPilotAiDirective.extraQueries.isNotEmpty()) {
-            val aiSpecs = autoPilotAiDirective.extraQueries.map { q ->
-                DiscoveryQuerySpec(
-                    query = q,
-                    offset = 0,
-                    minPop = 15,
-                    maxPop = 100,
-                    allowLongPieces = rawPlan.allowLongPieces,
-                    orbitLabel = "AI DJ",
-                    eraLabel = "Live"
-                )
-            }
-            rawPlan.copy(
-                queries = (aiSpecs + rawPlan.queries).take(6),
-                playlistQueries = (autoPilotAiDirective.extraQueries + rawPlan.playlistQueries).distinct().take(4),
-                dnaSummary = autoPilotAiDirective.djBadge
-            )
-        } else rawPlan
+        var plan = rawPlan
+        var autoPilotAiDirective: AutoPilotAiDirective? = null
         val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
         val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
             TARGET_TRACKS_SLEEP
@@ -1591,6 +1577,22 @@ object SpotifyMoodEngine {
                 val artistDiscogDefs = artistQueryNames.map { aName ->
                     async(Dispatchers.IO) { sem.withPermit { collectedDiscog.addAll(fetchArtistDiscographyTracksByName(token, aName)) } }
                 }
+                // Parallel AI Mood Planner (all 16 moods): fires its 2 extra AI queries immediately upon return!
+                val aiPlanDef = async(Dispatchers.IO) {
+                    val dir = if (!isNetworkChoked()) AiDjBrain.planMoodDirective(context, preset) else null
+                    autoPilotAiDirective = dir
+                    if (dir != null && dir.extraQueries.isNotEmpty()) {
+                        coroutineScope {
+                            dir.extraQueries.take(2).map { aiQ ->
+                                async(Dispatchers.IO) {
+                                    sem.withPermit {
+                                        collectedSearch.addAll(searchTracks(token, aiQ, 0))
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
                 val searchDefs = plan.queries.map { spec ->
                     async(Dispatchers.IO) {
                         sem.withPermit {
@@ -1610,6 +1612,12 @@ object SpotifyMoodEngine {
                 albumDefs.awaitAll()
                 artistDiscogDefs.awaitAll()
                 searchDefs.awaitAll()
+                aiPlanDef.await()
+            }
+        }
+        autoPilotAiDirective?.let { dir ->
+            if (preset == MoodPreset.AUTO_PILOT && dir.djBadge.isNotBlank()) {
+                plan = plan.copy(dnaSummary = dir.djBadge)
             }
         }
         if (launchGeneration.get() != myGen) {
@@ -3217,7 +3225,8 @@ object SpotifyMoodEngine {
                 if (isLowBatteryOrPowerSaver(appCtx)) return@launch
                 val token = SpotifyAuthManager.getValidAccessToken(appCtx) ?: return@launch
                 val preset = MoodPreset.fromId(staleId)
-                val plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
+                var plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
+                var pwAiDirective: AutoPilotAiDirective? = null
                 val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
                 DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} (car=$isCarRoute)", channel = DiagChannel.BRAIN)
                 val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
@@ -3233,29 +3242,53 @@ object SpotifyMoodEngine {
                 var recentIds: Set<String> = emptySet()
                 var likedIds: Set<String> = emptySet()
                 var miningRes = PlaylistMiningResult(emptyList(), emptyMap(), emptyMap())
-                var albumFound: List<SpotifyTrackCandidate> = emptyList()
-                var searchFound: List<SpotifyTrackCandidate> = emptyList()
+                val pwAlbumCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
+                val pwAiExtraCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
+                val pwBaseSearchCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
                 val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, MoodDialMatrix.detectMicroSlot(appCtx)).shuffled().take(1)
                 val pwSem = Semaphore(if (isCarRoute) 2 else 4)
+                withTimeoutOrNull(8_000L) {
                 coroutineScope {
-                    val recDef = async(Dispatchers.IO) { pwSem.withPermit { fetchRecentlyPlayedIds(token) } }
+                    val recDef = async(Dispatchers.IO) { pwSem.withPermit { recentIds = fetchRecentlyPlayedIds(token) } }
                     val likedDef = async(Dispatchers.IO) {
-                        if (pureExplorer) pwSem.withPermit { fetchLikedTracksCached(appCtx, token).map { it.id }.toSet() } else emptySet()
+                        if (pureExplorer) pwSem.withPermit { likedIds = fetchLikedTracksCached(appCtx, token).map { it.id }.toSet() }
                     }
                     val plDef = async(Dispatchers.IO) {
-                        mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS), sem = pwSem)
+                        miningRes = mineCommunityPlaylistsWithCoOccurrence(token, plan.playlistQueries, maxPlaylists = 2, presetFilter = preset, isMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS), sem = pwSem)
                     }
                     val albDefs = pwAlbumSeed.map { q ->
-                        async(Dispatchers.IO) { pwSem.withPermit { searchAlbumsAndFetchTracks(token, q, limit = 2) } }
+                        async(Dispatchers.IO) { pwSem.withPermit { pwAlbumCollected.addAll(searchAlbumsAndFetchTracks(token, q, limit = 2)) } }
+                    }
+                    val pwAiDef = async(Dispatchers.IO) {
+                        val dir = if (!isNetworkChoked()) AiDjBrain.planMoodDirective(appCtx, preset) else null
+                        pwAiDirective = dir
+                        if (dir != null && dir.extraQueries.isNotEmpty()) {
+                            coroutineScope {
+                                dir.extraQueries.take(2).map { aiQ ->
+                                    async(Dispatchers.IO) {
+                                        pwSem.withPermit { pwAiExtraCollected.addAll(searchTracks(token, aiQ, 0)) }
+                                    }
+                                }.awaitAll()
+                            }
+                        }
                     }
                     val searchDefs = plan.queries.take(4).map { spec ->
-                        async(Dispatchers.IO) { pwSem.withPermit { searchTracks(token, spec.query, spec.offset) } }
+                        async(Dispatchers.IO) { pwSem.withPermit { pwBaseSearchCollected.addAll(searchTracks(token, spec.query, spec.offset)) } }
                     }
-                    recentIds = recDef.await()
-                    likedIds = likedDef.await()
-                    miningRes = plDef.await()
-                    albumFound = albDefs.awaitAll().flatten()
-                    searchFound = searchDefs.awaitAll().flatten()
+                    recDef.await()
+                    likedDef.await()
+                    plDef.await()
+                    albDefs.awaitAll()
+                    searchDefs.awaitAll()
+                    pwAiDef.await()
+                }
+                }
+                val albumFound: List<SpotifyTrackCandidate> = pwAlbumCollected.toList()
+                val searchFound: List<SpotifyTrackCandidate> = pwAiExtraCollected.toList() + pwBaseSearchCollected.toList()
+                pwAiDirective?.let { dir ->
+                    if (preset == MoodPreset.AUTO_PILOT && dir.djBadge.isNotBlank()) {
+                        plan = plan.copy(dnaSummary = dir.djBadge)
+                    }
                 }
 
                 val pwVerifiedIds = (miningRes.tracks + albumFound).map { it.id }.toHashSet()
@@ -3321,7 +3354,13 @@ object SpotifyMoodEngine {
                         sourceTier = "PreWarm"
                     )
                     val pwIsMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)
-                    val pwCurated = AiDjBrain.curateTracklistWithGroq(appCtx, pwBp, picked, pwPhys, isMorningSacred = pwIsMorningSacred)
+                    var pwAiNote = ""
+                    val pwCurated = AiDjBrain.curateTracklistWithGroq(
+                        appCtx, pwBp, picked, pwPhys,
+                        isMorningSacred = pwIsMorningSacred,
+                        saveNote = false,
+                        onNote = { pwAiNote = it }
+                    )
                     val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
                     val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)).take(targetCount)
                     if (preWarmedRolls.size >= 3 && !preWarmedRolls.containsKey(preset.id)) {
@@ -3336,7 +3375,8 @@ object SpotifyMoodEngine {
                         pureExplorer = pureExplorer,
                         isCarRoute = isCarRoute,
                         windowName = MoodDialMatrix.detectMicroSlot(appCtx).name,
-                        createdAtMs = System.currentTimeMillis()
+                        createdAtMs = System.currentTimeMillis(),
+                        aiNote = pwAiNote
                     )
                     SpotifyPrefsStore.saveCachedMoodQueue(
                         appCtx,

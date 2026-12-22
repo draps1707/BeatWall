@@ -273,13 +273,14 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             val coverArt = liveState?.processedArt?.coverArt?.takeIf { !it.isRecycled }
 
             // 1. Dynamic Album-Tinted Frosted Glass Backgrounds (Two Separated Floating Cards)
+            // BeatWall v31.5: Slimmed to 240x60 & 240x140 (smooth gradients upscale cleanly) to stay well under One UI 1 MB Binder cap.
             views.setImageViewBitmap(
                 R.id.imgWidgetTopGlass,
-                WidgetOrbRenderer.renderGlassCard(360, 88, 30f, liveAccent)
+                WidgetOrbRenderer.renderGlassCard(240, 60, 20f, liveAccent)
             )
             views.setImageViewBitmap(
                 R.id.imgWidgetDeckGlass,
-                WidgetOrbRenderer.renderGlassCard(360, 210, 32f, liveAccent)
+                WidgetOrbRenderer.renderGlassCard(240, 140, 22f, liveAccent)
             )
 
             // 2. Top Command Pill: Rounded Album Art + Steady Title + Compact Player Chip + Controls
@@ -352,7 +353,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                         primaryColor = spec.colorA,
                         secondaryColor = spec.colorB,
                         isActive = isSelected,
-                        sizePx = 136
+                        sizePx = 104
                     )
                 )
                 views.setTextViewText(spec.labelId, spec.label)
@@ -369,7 +370,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
                     primaryColor = 0xFF64748B.toInt(),
                     secondaryColor = 0xFF334155.toInt(),
                     isActive = isSecondaryActive,
-                    sizePx = 136
+                    sizePx = 104
                 )
             )
             views.setTextColor(R.id.txtOrbMore, if (isSecondaryActive) Color.WHITE else Color.parseColor("#E4E4E7"))
@@ -383,7 +384,11 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.orbMore, morePi)
 
-            mgr.updateAppWidget(widgetId, views)
+            try {
+                mgr.updateAppWidget(widgetId, views)
+            } catch (_: Throwable) {
+                // Guard against rare Samsung One UI Binder TransactionTooLargeException
+            }
         }
 
         private fun bindSimpleAction(context: Context, views: RemoteViews, viewId: Int, actionStr: String, reqCode: Int) {

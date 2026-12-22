@@ -1,6 +1,7 @@
 package com.beatwall.lyrics.spotify
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -13,6 +14,8 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -27,6 +30,8 @@ import kotlinx.coroutines.launch
  * remain 1 tap away without crowding the home screen widget.
  */
 class MoodMoreSheetActivity : Activity() {
+
+    private var vibeLabelTvRef: TextView? = null
 
     private data class ExtraOrbSpec(
         val preset: MoodPreset,
@@ -107,6 +112,38 @@ class MoodMoreSheetActivity : Activity() {
         header.addView(titleTv)
         header.addView(closeTv)
         card.addView(header)
+
+        // BeatWall v31.5 — 1-Tap "Why This Mix?" AI DJ Note Pill
+        val aiReason = SpotifyPrefsStore.getLastAiCurateReason(this)
+        if (aiReason.isNotBlank()) {
+            val aiPreset = SpotifyPrefsStore.getLastAiCuratePreset(this).ifBlank { "AI DJ" }
+            val aiNoteTv = TextView(this).apply {
+                text = "✦ $aiPreset · $aiReason"
+                setTextColor(Color.parseColor("#E0E7FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(36, 129, 140, 248))
+                    setStroke(dp(1), Color.argb(58, 165, 180, 252))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+                setOnClickListener {
+                    AlertDialog.Builder(this@MoodMoreSheetActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("✦ Why This Mix? ($aiPreset)")
+                        .setMessage(aiReason)
+                        .setPositiveButton("Got it", null)
+                        .show()
+                }
+            }
+            card.addView(aiNoteTv)
+        }
 
         // 3x3 Circular Orb Grid
         val orbSizePx = dp(56)
@@ -229,6 +266,60 @@ class MoodMoreSheetActivity : Activity() {
         )
         card.addView(utilRow)
 
+        // BeatWall v31.5 — 1-Tap "✦ My Vibe" Custom Mood Pill (tap = roll, long-press / edit = customize)
+        val savedVibe = SpotifyPrefsStore.getCustomVibeQuery(this)
+        val vibeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.argb(42, 168, 85, 247))
+                setStroke(dp(1), Color.argb(68, 216, 180, 254))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            }
+        }
+        val vibeLabelTv = TextView(this).apply {
+            text = if (savedVibe.isNotBlank()) "✦ My Vibe: $savedVibe" else "✦ My Vibe  ·  Tap to set custom mood"
+            setTextColor(Color.parseColor("#F5F3FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                val q = SpotifyPrefsStore.getCustomVibeQuery(this@MoodMoreSheetActivity)
+                if (q.isNotBlank()) {
+                    launchCustomVibe(q)
+                } else {
+                    showEditCustomVibeDialog()
+                }
+            }
+            setOnLongClickListener {
+                showEditCustomVibeDialog()
+                true
+            }
+        }
+        val vibeEditTv = TextView(this).apply {
+            text = "✎"
+            setTextColor(Color.parseColor("#DDD6FE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(10), dp(2), dp(6), dp(2))
+            setOnClickListener { showEditCustomVibeDialog() }
+        }
+        vibeLabelTvRef = vibeLabelTv
+        vibeRow.addView(vibeLabelTv)
+        vibeRow.addView(vibeEditTv)
+        card.addView(vibeRow)
+
         val cardLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -258,6 +349,76 @@ class MoodMoreSheetActivity : Activity() {
                 }
             } catch (_: Throwable) {
                 mainHandler.post { Toast.makeText(appCtx, "Couldn't roll ${preset.shortLabel} — tap again", Toast.LENGTH_SHORT).show() }
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            }
+        }
+        finishCleanly()
+    }
+
+    private fun showEditCustomVibeDialog() {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val current = SpotifyPrefsStore.getCustomVibeQuery(this)
+        val input = EditText(this).apply {
+            setText(current)
+            hint = "e.g. 90s Odia rain songs, no remixes"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#9CA3AF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.argb(60, 255, 255, 255))
+                setStroke(dp(1), Color.argb(90, 216, 180, 254))
+            }
+            setSingleLine(true)
+            setSelection(text.length)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        val wrap = FrameLayout(this).apply {
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            addView(input)
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("✦ Customize My Vibe")
+            .setMessage("1-tap custom AI DJ mood inside More Moods (long-press anytime to edit).")
+            .setView(wrap)
+            .setPositiveButton("Save & Play") { _, _ ->
+                val q = input.text?.toString().orEmpty().trim()
+                if (q.isNotBlank()) {
+                    SpotifyPrefsStore.setCustomVibeQuery(this, q)
+                    vibeLabelTvRef?.text = "✦ My Vibe: $q"
+                    launchCustomVibe(q)
+                }
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                SpotifyPrefsStore.setCustomVibeQuery(this, "")
+                vibeLabelTvRef?.text = "✦ My Vibe  ·  Tap to set custom mood"
+                Toast.makeText(this, "My Vibe cleared", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        input.requestFocus()
+    }
+
+    private fun launchCustomVibe(query: String) {
+        val appCtx = applicationContext
+        val mainHandler = Handler(Looper.getMainLooper())
+        DriveDiagnosticsLog.record(appCtx, "WIDGET_TAP", "src=my_vibe q='${query.take(36)}'", channel = DiagChannel.BRAIN)
+        SpotifyPrefsStore.refreshPhoneOrBudsRouteContext(appCtx)
+        MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "Rolling My Vibe…")
+
+        SpotifyMoodEngine.appIoScope.launch {
+            try {
+                val res = SpotifyMoodEngine.triggerCustomSearch(appCtx, query)
+                mainHandler.post { Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show() }
+                MoodDialWidgetProvider.refreshAllWidgets(appCtx)
+            } catch (_: Throwable) {
+                mainHandler.post { Toast.makeText(appCtx, "Couldn't roll My Vibe — tap again", Toast.LENGTH_SHORT).show() }
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx)
             }
         }

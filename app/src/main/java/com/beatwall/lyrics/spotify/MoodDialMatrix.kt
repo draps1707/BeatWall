@@ -1063,7 +1063,7 @@ object MoodDialMatrix {
     )
 
     private val ODIA_POSITIVE_REGEX = Regex(
-        """(odia|oriya|odisha|babushaan|anubhav\s*mohanty|sabyasachi|sundargarh|daman|sister\s*sridevi|local\s*toka|love\s*station|romeo\s*the\s*lover|amar\s*gaan|humane\s*sagar|human\s*sagar|ira\s*mohanty|tapu\s*mishra|bibhu\s*kishore|swayam\s*padhi|kuldeep\s*pattanaik|diptirekha|ananya\s*sritam|aseema\s*panda|satyajeet\s*pradhan|kumar\s*bapi|t\.?\s*souri|akshaya\s*mohanty|prafulla\s*kar|goodly\s*rath|prem\s*anand|abhijit\s*majumdar|malay\s*mishra|baidyanath\s*dash|gourav\s*anand|bijay\s*anand|amar\s*dash|achurjya|mantu\s*chhuria|umakanta|nil\s*sagar|archana\s*padhi|antaras|sefali|kuili|alta\s*makhi|malmali|rasia|monika|prema|tuma|tume|mote|mate|mo\s+mana|tu\s+mo|mun\s+to|e\s+mana|heichi|heijae|sambalpuri)""",
+        """(odia|oriya|odisha|babushaan|anubhav\s*mohanty|sabyasachi|sundargarh|daman|sister\s*sridevi|local\s*toka|love\s*station|romeo\s*the\s*lover|amar\s*gaan|humane\s*sagar|human\s*sagar|ira\s*mohanty|tapu\s*mishra|bibhu\s*kishore|swayam\s*padhi|kuldeep\s*pattanaik|diptirekha|ananya\s*sritam|aseema\s*panda|satyajeet\s*pradhan|kumar\s*bapi|t\.?\s*souri|namita\s*agrawal|subash\s*dash|gita\s*dash|tansen\s*singh|sailabhama|akshaya\s*mohanty|prafulla\s*kar|goodly\s*rath|prem\s*anand|abhijit\s*majumdar|malay\s*mishra|baidyanath\s*dash|gourav\s*anand|bijay\s*anand|amar\s*dash|achurjya|mantu\s*chhuria|umakanta|nil\s*sagar|archana\s*padhi|antaras|sefali|kuili|alta\s*makhi|malmali|rasia|monika|prema|tuma|tume|mote|mate|mo\s+mana|tu\s+mo|mun\s+to|e\s+mana|heichi|heijae|sambalpuri)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1137,7 +1137,7 @@ object MoodDialMatrix {
     }
 
     private val ODIA_BHAJAN_BLOCK_REGEX = Regex(
-        """\b(bhajan|aarti|stotram|chalisa|stuti|kirtan|bhakti|jagannath|tarini|bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|braj\s*mohan)\b""",
+        """\b(bhajan|aarti|stotram|chalisa|stuti|kirtan|bhakti|jagannath|kalia|tarini|samaleswari|rathayatra|singhadwara|bada\s*deula|janana|bhikari\s*bal|arabinda\s*muduli|braj\s*mohan)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1236,6 +1236,16 @@ object MoodDialMatrix {
         """(filmi|bollywood|tollywood|kollywood|mollywood|sandalwood|bhajan|devotional|odia|oriya|sambalpuri|bhojpuri|haryanvi|punjabi|marathi|gujarati|bengali|carnatic|hindustani)""",
         RegexOption.IGNORE_CASE
     )
+    private val GENRE_SACRED_EXCLUDE = Regex(
+        """(christian|gospel|worship|ccm|christmas|holiday|carol|choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GENRE_ODIA_POS = Regex("""(odia|oriya|sambalpuri)""", RegexOption.IGNORE_CASE)
+    private val GENRE_ODIA_BOLLY = Regex("""(bollywood|filmi|hindi|punjabi|desi\s*pop)""", RegexOption.IGNORE_CASE)
+    private val GENRE_SOUTH_POS = Regex("""(tamil|telugu|tollywood|kollywood|malayalam|kannada|mollywood|sandalwood|carnatic)""", RegexOption.IGNORE_CASE)
+    private val GENRE_SOUTH_BOLLY = Regex("""(bollywood|filmi|hindi|punjabi)""", RegexOption.IGNORE_CASE)
+    private val GENRE_ENERGETIC_EXCLUDE = Regex("""(hindustani|carnatic|indian\s*classical|raga|bhajan|devotional|mantra|sleep|ambient)""", RegexOption.IGNORE_CASE)
+    private val GENRE_SOOTHING_EXCLUDE = Regex("""(hindustani|carnatic|indian\s*classical|raga|bollywood|filmi|hip\s*hop|rap|metal)""", RegexOption.IGNORE_CASE)
 
     /** Uses real Spotify artist genres[] (batch-fetched via GET /v1/artists) to block genre leaks without penalizing untagged regional artists. */
     fun isArtistGenreAllowedForPreset(preset: MoodPreset, artistGenres: Set<String>): Boolean {
@@ -1245,20 +1255,20 @@ object MoodDialMatrix {
         val hasIndian = GENRE_INDIAN_WHITELIST.containsMatchIn(joined)
         return when (preset) {
             MoodPreset.SHAKTI_TANDAV, MoodPreset.SACRED -> {
-                if (Regex("""(christian|gospel|worship|ccm|christmas|holiday|carol|choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)) false
+                if (GENRE_SACRED_EXCLUDE.containsMatchIn(joined)) false
                 else if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false
                 else true
             }
             MoodPreset.ODIA -> {
-                val hasOdia = Regex("""(odia|oriya|sambalpuri)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
-                val isBollywood = Regex("""(bollywood|filmi|hindi|punjabi|desi\s*pop)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+                val hasOdia = GENRE_ODIA_POS.containsMatchIn(joined)
+                val isBollywood = GENRE_ODIA_BOLLY.containsMatchIn(joined)
                 if (isBollywood && !hasOdia) false
                 else if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false
                 else true
             }
             MoodPreset.SOUTH_FOLK -> {
-                val hasSouth = Regex("""(tamil|telugu|tollywood|kollywood|malayalam|kannada|mollywood|sandalwood|carnatic)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
-                val isBollywood = Regex("""(bollywood|filmi|hindi|punjabi)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+                val hasSouth = GENRE_SOUTH_POS.containsMatchIn(joined)
+                val isBollywood = GENRE_SOUTH_BOLLY.containsMatchIn(joined)
                 if (isBollywood && !hasSouth) false
                 else if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false
                 else true
@@ -1267,11 +1277,10 @@ object MoodDialMatrix {
                 if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false else true
             }
             MoodPreset.ENERGETIC, MoodPreset.DJ_EDM -> {
-                !Regex("""(hindustani|carnatic|indian\s*classical|raga|bhajan|devotional|mantra|sleep|ambient)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+                !GENRE_ENERGETIC_EXCLUDE.containsMatchIn(joined)
             }
             MoodPreset.SOOTHING -> {
-                !GENRE_LOUD_BLOCK.containsMatchIn(joined) &&
-                    !Regex("""(hindustani|carnatic|indian\s*classical|raga|bollywood|filmi|hip\s*hop|rap|metal)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)
+                !GENRE_LOUD_BLOCK.containsMatchIn(joined) && !GENRE_SOOTHING_EXCLUDE.containsMatchIn(joined)
             }
             MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED -> {
                 !GENRE_LOUD_BLOCK.containsMatchIn(joined)
