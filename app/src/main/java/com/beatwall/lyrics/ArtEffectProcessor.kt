@@ -48,11 +48,11 @@ data class CircadianTheme(
 )
 
 class ArtEffectProcessor {
-    private val blurWidth = 720
-    private val blurHeight = 1560
+    private val blurWidth = 360
+    private val blurHeight = 780
     private val circWidth = 1080
     private val circHeight = 2340
-    // Lazy-allocated pools: BeatWallEngine never allocates the 36 MB blur pool,
+    // Lazy-allocated pools: BeatWallEngine never allocates the ~4.5 MB blur pool,
     // and MediaSessionTracker never allocates the 20 MB circadian sky bitmap!
     private val poolLock = Any()
     private var poolBacking: Array<Bitmap>? = null
@@ -60,10 +60,10 @@ class ArtEffectProcessor {
 
     private fun acquirePoolSlot(): Bitmap = synchronized(poolLock) {
         val arr = poolBacking ?: arrayOf(
-            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
-            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
-            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16),
-            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.RGBA_F16)
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.ARGB_8888),
+            Bitmap.createBitmap(blurWidth, blurHeight, Bitmap.Config.ARGB_8888)
         ).also { poolBacking = it }
         val slot = arr[poolIdx % arr.size]
         poolIdx = (poolIdx + 1) % arr.size
@@ -71,7 +71,7 @@ class ArtEffectProcessor {
     }
 
     /**
-     * Releases strong references to the 36 MB blur scratch pool so ART's native bitmap
+     * Releases strong references to the ~4.5 MB blur scratch pool so ART's native bitmap
      * cleaner reclaims the memory when idle/trimmed without risking a Canvas recycled-bitmap race.
      */
     fun releaseBlurPool() = synchronized(poolLock) {
@@ -482,18 +482,20 @@ class ArtEffectProcessor {
         secondaryGlow: Int,
         isBrightWhiteCover: Boolean = false
     ) {
-        val blurred = gpuBlurToBitmap(src, blurWidth, blurHeight, radius = 68f)
+        val blurred = gpuBlurToBitmap(src, blurWidth, blurHeight, radius = 34f)
         val canvas = Canvas(dest)
         canvas.drawColor(0xFF060810.toInt())
 
-        if (blurred != null) {
+        if (blurred != null && !blurred.isRecycled) {
             val satMatrix = ColorMatrix().apply { setSaturation(1.65f) }
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
                 alpha = 245
                 colorFilter = ColorMatrixColorFilter(satMatrix)
             }
             canvas.drawBitmap(blurred, null, Rect(0, 0, blurWidth, blurHeight), paint)
-            blurred.recycle()
+            if (blurred !== src && !blurred.isRecycled) {
+                blurred.recycle()
+            }
         }
 
         val glowPaint1 = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {

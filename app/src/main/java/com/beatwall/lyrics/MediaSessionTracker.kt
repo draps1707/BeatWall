@@ -29,6 +29,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.abs
 
 data class ActiveTrackState(
@@ -118,7 +119,7 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     private val artCacheDir = File(appContext.cacheDir, "art_cache").apply { mkdirs() }
     private val maxArtCacheFiles = 100
 
-    private val listeners = LinkedHashSet<Listener>()
+    private val listeners = CopyOnWriteArraySet<Listener>()
     private var activeController: MediaController? = null
     // Watch ALL active allowed sessions (Spotify, YT Music, NotebookLM, etc.) so starting ANY app
     // immediately switches focus even when another app was previously paused.
@@ -433,8 +434,31 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
     }
 
     fun onListenerConnected() {
-        ensureRegistered()
+        synchronized(this) {
+            ensureRegistered()
+        }
         refreshActiveSessions()
+    }
+
+    fun onListenerDisconnected() {
+        synchronized(this) {
+            sessionsRegistered = false
+        }
+        mainHandler.post {
+            try {
+                mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+            } catch (_: Throwable) {}
+            watchedControllers.values.forEach { (ctrl, cb) ->
+                try { ctrl.unregisterCallback(cb) } catch (_: Throwable) {}
+            }
+            watchedControllers.clear()
+            activeController?.unregisterCallback(controllerCallback)
+            activeController = null
+            stopPeriodicResync()
+            mainHandler.removeCallbacks(quickResyncRunnable)
+            mainHandler.removeCallbacks(earlyResyncRunnable)
+            mainHandler.removeCallbacks(settledResyncRunnable)
+        }
     }
 
     fun refreshActiveSessions() {
@@ -547,8 +571,13 @@ class MediaSessionTracker private constructor(private val appContext: Context) {
             if (stateCode == PlaybackState.STATE_BUFFERING || stateCode == PlaybackState.STATE_CONNECTING) {
                 scheduleEarlyPositionResync()
             } else {
+                mainHandler.removeCallbacks(quickResyncRunnable)
+                mainHandler.removeCallbacks(earlyResyncRunnable)
+                mainHandler.removeCallbacks(settledResyncRunnable)
                 mainHandler.removeCallbacks(periodicResyncRunnable)
-                mainHandler.postDelayed(periodicResyncRunnable, 8_000L)
+                if (isScreenInteractive()) {
+                    mainHandler.postDelayed(periodicResyncRunnable, 8_000L)
+                }
             }
         } else if (stateCode == PlaybackState.STATE_PAUSED) {
             stopPeriodicResync()

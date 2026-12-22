@@ -24,6 +24,7 @@ class AudioBeatReactor(private val appContext: Context) {
     private var lastAttachFailMs = 0L
     private var fftBuf = ByteArray(512)
     private var waveBuf = ByteArray(512)
+    private var magsBuf = FloatArray(128)
     private var captureSize = 512
     private var sampleRateHz = 44100f
     private var rollingPeak = 24f
@@ -33,6 +34,13 @@ class AudioBeatReactor(private val appContext: Context) {
     @Volatile private var targetTreble = 0f
     @Volatile private var targetOverall = 0f
     private val targetBins24 = FloatArray(24)
+
+    val isAttached: Boolean
+        get() = attached && visualizer != null
+
+    fun canRetryAttach(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        return !isAttached && (nowMs - lastAttachFailMs >= ATTACH_RETRY_BACKOFF_MS)
+    }
 
     var bass = 0f
         private set
@@ -130,6 +138,23 @@ class AudioBeatReactor(private val appContext: Context) {
         targetTreble = 0f
         targetOverall = 0f
         for (i in targetBins24.indices) targetBins24[i] = 0f
+        bass = 0f
+        mid = 0f
+        treble = 0f
+        overall = 0f
+        for (i in bins24.indices) bins24[i] = 0f
+        rollingPeak = 24f
+        baselineOverall = 0.22f
+        baselineBass = 0.18f
+        prevSampleBass = 0f
+        prevMidForOnset = 0f
+        beatHit = 0f
+        noteOnset = 0f
+        chorusIntensity = 0f
+        lastPitchSwara = -1
+        liveMix = 0f
+        lastNonZeroAudioMs = 0L
+        lastSampleAtMs = 0L
     }
 
     fun step(dtSec: Float, isPlaying: Boolean) {
@@ -214,7 +239,8 @@ class AudioBeatReactor(private val appContext: Context) {
             var rawEnergy = 0f
             val hzPerBin = sampleRateHz / captureSize.toFloat().coerceAtLeast(128f)
             val scanBins = minOf(maxPairs, 128)
-            val mags = FloatArray(scanBins)
+            if (magsBuf.size < scanBins) magsBuf = FloatArray(scanBins)
+            val mags = magsBuf
             for (k in 1 until scanBins) {
                 val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
                 mags[k] = mag
@@ -285,10 +311,10 @@ class AudioBeatReactor(private val appContext: Context) {
 
             val bassHi = (220f / hzPerBin).toInt().coerceIn(3, 12)
             val midHi = (2000f / hzPerBin).toInt().coerceIn(bassHi + 4, 48)
-            val trebHi = minOf(maxPairs, 120)
+            val trebHi = minOf(scanBins, 120)
 
             for (k in 1 until trebHi) {
-                val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
+                val mag = mags[k]
                 val norm = (mag / refGain).coerceIn(0f, 1.25f)
                 val punch = (norm * norm * 1.15f).coerceIn(0f, 1f)
                 when {
@@ -319,11 +345,11 @@ class AudioBeatReactor(private val appContext: Context) {
             targetOverall = (bVal * 0.44f + mVal * 0.38f + tVal * 0.18f).coerceIn(0f, 1f)
 
             for (i in 0 until 12) {
-                val kStart = (1 + (i * i) / 2).coerceIn(1, maxPairs - 2)
-                val kEnd = (kStart + 1 + i / 2).coerceIn(kStart + 1, maxPairs - 1)
+                val kStart = (1 + (i * i) / 2).coerceIn(1, scanBins - 2)
+                val kEnd = (kStart + 1 + i / 2).coerceIn(kStart + 1, scanBins)
                 var peak = 0f
                 for (k in kStart until kEnd) {
-                    val mag = hypot(fftBuf[2 * k].toFloat(), fftBuf[2 * k + 1].toFloat())
+                    val mag = mags[k]
                     val norm = (mag / refGain).coerceIn(0f, 1.25f)
                     val shaped = (norm * norm * 1.18f).coerceIn(0f, 1f)
                     if (shaped > peak) peak = shaped

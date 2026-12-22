@@ -337,7 +337,20 @@ class InfiniteGalleryEngine private constructor(context: Context) {
         return try {
             val file = vault.getFileForMeta(meta)
             if (!file.exists() || file.length() < 2048L) return null
+            val dm = appContext.resources.displayMetrics
+            val reqW = minOf(dm.widthPixels, dm.heightPixels).coerceIn(720, 1440)
+            val reqH = maxOf(dm.widthPixels, dm.heightPixels).coerceIn(1280, 3200)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+            var sampleSize = 1
+            while ((srcW / (sampleSize * 2)) >= reqW && (srcH / (sampleSize * 2)) >= reqH) {
+                sampleSize *= 2
+            }
             val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             BitmapFactory.decodeFile(file.absolutePath, opts)

@@ -21,6 +21,7 @@ class MediaListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         isBoundNow = false
+        MediaSessionTracker.getInstance(applicationContext).onListenerDisconnected()
         com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
             applicationContext,
             "NLS_BIND",
@@ -42,7 +43,8 @@ class MediaListenerService : NotificationListenerService() {
                 context.contentResolver,
                 "enabled_notification_listeners"
             ) ?: return false
-            return flat.contains(componentName(context).flattenToString())
+            val target = componentName(context)
+            return flat.split(':').any { ComponentName.unflattenFromString(it) == target }
         }
 
         fun requestRebindSafe(context: Context) {

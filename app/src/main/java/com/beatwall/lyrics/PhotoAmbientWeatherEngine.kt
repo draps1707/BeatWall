@@ -102,6 +102,9 @@ class PhotoAmbientWeatherEngine {
                 float4 l2 = rainLayer(uv + float2(0.37, 0.19), t * 0.72, float2(9.5, 4.2), 13.4);
 
                 float mask = clamp(l1.z + l1.w + (l2.z + l2.w) * 0.72, 0.0, 1.0) * rainAmount;
+                if (mask <= 0.001) {
+                    return photo.eval(fragCoord);
+                }
                 float2 offset = (l1.xy + l2.xy * 0.65) * rainAmount * intensity * 46.0;
 
                 // Refract the real 4K photo pixels inside droplets; dry glass stays 100% pixel-sharp!

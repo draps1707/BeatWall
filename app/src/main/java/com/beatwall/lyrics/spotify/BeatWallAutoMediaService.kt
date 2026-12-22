@@ -362,13 +362,32 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         rootHints: Bundle?
     ): BrowserRoot {
         val pkgLower = clientPackageName.lowercase(Locale.US)
-        if (pkgLower.contains("gearhead") || pkgLower.contains("projection") || pkgLower.contains("car") || pkgLower.contains("auto")) {
-            androidAutoConnected = true
-            isAndroidAutoConnectedNow = true
-            registerAssistantPlaybackCallback()
-            SpotifyPrefsStore.setAudioRouteContext(applicationContext, "CAR")
-            DriveDiagnosticsLog.record(applicationContext, "AA_CONNECT", "onGetRoot pkg=$clientPackageName carUi=${isActuallyInCarMode()}", flushNow = true)
-            scheduleAutoPlayOnCarConnect()
+        val isTrustedAutoHost =
+            pkgLower == "com.google.android.projection.gearhead" ||
+                pkgLower == "com.google.android.googlequicksearchbox" ||
+                pkgLower == "com.google.android.carassistant" ||
+                pkgLower == "com.android.systemui" ||
+                pkgLower.startsWith("com.google.android.apps.auto") ||
+                pkgLower.startsWith("com.android.car") ||
+                pkgLower.startsWith("android.car") ||
+                clientUid == android.os.Process.SYSTEM_UID ||
+                clientUid == android.os.Process.myUid() ||
+                isActuallyInCarMode()
+        if (isTrustedAutoHost) {
+            val isProjectionHost =
+                pkgLower == "com.google.android.projection.gearhead" ||
+                    pkgLower.startsWith("com.google.android.apps.auto") ||
+                    pkgLower.startsWith("com.android.car") ||
+                    pkgLower.startsWith("android.car") ||
+                    isActuallyInCarMode()
+            if (isProjectionHost) {
+                androidAutoConnected = true
+                isAndroidAutoConnectedNow = true
+                registerAssistantPlaybackCallback()
+                SpotifyPrefsStore.setAudioRouteContext(applicationContext, "CAR")
+                DriveDiagnosticsLog.record(applicationContext, "AA_CONNECT", "onGetRoot pkg=$clientPackageName carUi=${isActuallyInCarMode()}", flushNow = true)
+                scheduleAutoPlayOnCarConnect()
+            }
         }
         val extras = Bundle().apply {
             putBoolean(CONTENT_STYLE_SUPPORTED, true)
@@ -472,8 +491,10 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!androidAutoConnected && !isActuallyInCarMode()) return
+            val am = try { getSystemService(Context.AUDIO_SERVICE) as? AudioManager } catch (_: Throwable) { null }
+            val inPhoneCall = try { am?.mode == AudioManager.MODE_IN_CALL } catch (_: Throwable) { false }
             val list = configs ?: emptyList()
-            val assistantNow = list.any { cfg ->
+            val assistantNow = !inPhoneCall && list.any { cfg ->
                 val u = cfg.audioAttributes.usage
                 u == AudioAttributes.USAGE_ASSISTANT ||
                     u == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY ||
@@ -678,124 +699,130 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         parentId: String,
         result: Result<MutableList<MediaBrowserCompat.MediaItem>>
     ) {
-        val items = mutableListOf<MediaBrowserCompat.MediaItem>()
-        when (parentId) {
-            ROOT_ID -> {
-                items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
-                items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
-                items.add(buildBrowsableTab(TAB_AI_DJ, "Vibe", R.drawable.ic_auto_tab_ai, CONTENT_STYLE_LIST_ITEM_HINT_VALUE))
-            }
-            TAB_DRIVE -> {
-                // BeatWall v30.7 — ZERO-SCROLL 80–100 km/h Cockpit: Strictly 3 giant tiles, 1 row, 0 scrolling.
-                val slot = MoodDialMatrix.detectMicroSlot(applicationContext)
-                lastNotifiedDriveSlot = slot.name
-                items.add(
-                    buildPlayableItem(
-                        mediaId = "$PREFIX_MOOD${MoodPreset.AUTO_PILOT.id}",
-                        title = "BeatFlow",
-                        subtitle = slot.shortLabel,
-                        monogram = "▶",
-                        accentColor = 0xFF059669.toInt(),
-                        secondaryColor = 0xFF0D9488.toInt()
-                    )
-                )
-                items.add(
-                    buildPlayableItem(
-                        mediaId = ACTION_DRIVE_TOGETHER,
-                        title = "Drive Together",
-                        subtitle = "Romantic · 2000s · Odia",
-                        monogram = "💑",
-                        accentColor = 0xFFDB2777.toInt(),
-                        secondaryColor = 0xFF9D174D.toInt()
-                    )
-                )
-                items.add(
-                    buildPlayableItem(
-                        mediaId = ACTION_FAMILY_CLASSICS,
-                        title = "Family & Classics",
-                        subtitle = "Evergreen Hindi & Odia",
-                        monogram = "🙏",
-                        accentColor = 0xFFD97706.toInt(),
-                        secondaryColor = 0xFFB45309.toInt()
-                    )
-                )
-            }
-            TAB_MOODS -> {
-                // BeatWall v30.7 — Exact 3x3 Grid (8 core driving moods + 1 "More Moods" folder) = ZERO orphan rows, ZERO section headers!
-                for (entry in CORE_DRIVE_MOODS) {
+        result.detach()
+        serviceScope.launch {
+            val items = mutableListOf<MediaBrowserCompat.MediaItem>()
+            when (parentId) {
+                ROOT_ID -> {
+                    items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                    items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                    items.add(buildBrowsableTab(TAB_AI_DJ, "Vibe", R.drawable.ic_auto_tab_ai, CONTENT_STYLE_LIST_ITEM_HINT_VALUE))
+                }
+                TAB_DRIVE -> {
+                    // BeatWall v30.7 — ZERO-SCROLL 80–100 km/h Cockpit: Strictly 3 giant tiles, 1 row, 0 scrolling.
+                    val slot = MoodDialMatrix.detectMicroSlot(applicationContext)
+                    lastNotifiedDriveSlot = slot.name
                     items.add(
                         buildPlayableItem(
-                            mediaId = "$PREFIX_MOOD${entry.preset.id}",
-                            title = entry.preset.shortLabel,
-                            subtitle = entry.subtitle,
-                            monogram = entry.monogram,
-                            accentColor = entry.accentColor,
-                            secondaryColor = entry.secondaryColor
+                            mediaId = "$PREFIX_MOOD${MoodPreset.AUTO_PILOT.id}",
+                            title = "BeatFlow",
+                            subtitle = slot.shortLabel,
+                            monogram = "▶",
+                            accentColor = 0xFF059669.toInt(),
+                            secondaryColor = 0xFF0D9488.toInt()
+                        )
+                    )
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = ACTION_DRIVE_TOGETHER,
+                            title = "Drive Together",
+                            subtitle = "Romantic · 2000s · Odia",
+                            monogram = "💑",
+                            accentColor = 0xFFDB2777.toInt(),
+                            secondaryColor = 0xFF9D174D.toInt()
+                        )
+                    )
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = ACTION_FAMILY_CLASSICS,
+                            title = "Family & Classics",
+                            subtitle = "Evergreen Hindi & Odia",
+                            monogram = "🙏",
+                            accentColor = 0xFFD97706.toInt(),
+                            secondaryColor = 0xFFB45309.toInt()
                         )
                     )
                 }
-                items.add(
-                    buildBrowsableTile(
-                        mediaId = TAB_MORE_MOODS,
-                        title = "More Moods",
-                        subtitle = "South · Eng · Calm · DJ",
-                        monogram = "＋",
-                        accentColor = 0xFF475569.toInt(),
-                        secondaryColor = 0xFF1E293B.toInt()
+                TAB_MOODS -> {
+                    // BeatWall v30.7 — Exact 3x3 Grid (8 core driving moods + 1 "More Moods" folder) = ZERO orphan rows, ZERO section headers!
+                    for (entry in CORE_DRIVE_MOODS) {
+                        items.add(
+                            buildPlayableItem(
+                                mediaId = "$PREFIX_MOOD${entry.preset.id}",
+                                title = entry.preset.shortLabel,
+                                subtitle = entry.subtitle,
+                                monogram = entry.monogram,
+                                accentColor = entry.accentColor,
+                                secondaryColor = entry.secondaryColor
+                            )
+                        )
+                    }
+                    items.add(
+                        buildBrowsableTile(
+                            mediaId = TAB_MORE_MOODS,
+                            title = "More Moods",
+                            subtitle = "South · Eng · Calm · DJ",
+                            monogram = "＋",
+                            accentColor = 0xFF475569.toInt(),
+                            secondaryColor = 0xFF1E293B.toInt()
+                        )
                     )
-                )
-            }
-            TAB_MORE_MOODS -> {
-                for (entry in EXTRA_DRIVE_MOODS) {
+                }
+                TAB_MORE_MOODS -> {
+                    for (entry in EXTRA_DRIVE_MOODS) {
+                        items.add(
+                            buildPlayableItem(
+                                mediaId = "$PREFIX_MOOD${entry.preset.id}",
+                                title = entry.preset.shortLabel,
+                                subtitle = entry.subtitle,
+                                monogram = entry.monogram,
+                                accentColor = entry.accentColor,
+                                secondaryColor = entry.secondaryColor
+                            )
+                        )
+                    }
+                }
+                TAB_AI_DJ -> {
+                    // BeatWall v30.7 — ZERO-SCROLL 3-Row Live Steering (no Recent Searches clutter!)
                     items.add(
                         buildPlayableItem(
-                            mediaId = "$PREFIX_MOOD${entry.preset.id}",
-                            title = entry.preset.shortLabel,
-                            subtitle = entry.subtitle,
-                            monogram = entry.monogram,
-                            accentColor = entry.accentColor,
-                            secondaryColor = entry.secondaryColor
+                            mediaId = ACTION_AI_UPBEAT,
+                            title = "⚡ More Upbeat",
+                            subtitle = "Raise BPM & energy from current song",
+                            monogram = "⚡",
+                            accentColor = 0xFFEA580C.toInt(),
+                            secondaryColor = 0xFFC2410C.toInt()
+                        )
+                    )
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = ACTION_AI_CALM,
+                            title = "🌙 Slow It Down",
+                            subtitle = "Shift to soothing acoustic & lower BPM",
+                            monogram = "🌙",
+                            accentColor = 0xFF0D9488.toInt(),
+                            secondaryColor = 0xFF0F766E.toInt()
+                        )
+                    )
+                    val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
+                    val curPlayerLabel = if (curPref == MoodPlayerPref.YT_MUSIC) "YT Music → Tap for Spotify" else "Spotify → Tap for YT Music"
+                    items.add(
+                        buildPlayableItem(
+                            mediaId = ACTION_SWITCH_PLAYER,
+                            title = "🔀 Switch Player",
+                            subtitle = curPlayerLabel,
+                            monogram = "⇄",
+                            accentColor = 0xFF0284C7.toInt(),
+                            secondaryColor = 0xFF0369A1.toInt()
                         )
                     )
                 }
             }
-            TAB_AI_DJ -> {
-                // BeatWall v30.7 — ZERO-SCROLL 3-Row Live Steering (no Recent Searches clutter!)
-                items.add(
-                    buildPlayableItem(
-                        mediaId = ACTION_AI_UPBEAT,
-                        title = "⚡ More Upbeat",
-                        subtitle = "Raise BPM & energy from current song",
-                        monogram = "⚡",
-                        accentColor = 0xFFEA580C.toInt(),
-                        secondaryColor = 0xFFC2410C.toInt()
-                    )
-                )
-                items.add(
-                    buildPlayableItem(
-                        mediaId = ACTION_AI_CALM,
-                        title = "🌙 Slow It Down",
-                        subtitle = "Shift to soothing acoustic & lower BPM",
-                        monogram = "🌙",
-                        accentColor = 0xFF0D9488.toInt(),
-                        secondaryColor = 0xFF0F766E.toInt()
-                    )
-                )
-                val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
-                val curPlayerLabel = if (curPref == MoodPlayerPref.YT_MUSIC) "YT Music → Tap for Spotify" else "Spotify → Tap for YT Music"
-                items.add(
-                    buildPlayableItem(
-                        mediaId = ACTION_SWITCH_PLAYER,
-                        title = "🔀 Switch Player",
-                        subtitle = curPlayerLabel,
-                        monogram = "⇄",
-                        accentColor = 0xFF0284C7.toInt(),
-                        secondaryColor = 0xFF0369A1.toInt()
-                    )
-                )
+            try {
+                result.sendResult(items)
+            } catch (_: Throwable) {
             }
         }
-        result.sendResult(items)
     }
 
     private val sessionCallback = object : MediaSessionCompat.Callback() {

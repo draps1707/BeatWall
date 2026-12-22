@@ -102,6 +102,7 @@ object SpotifyMoodEngine {
     private val activeRolls = AtomicInteger(0)
     @Volatile private var lastRollStartedAtMs: Long = 0L
     private val launchGeneration = AtomicLong(0L)
+    @Volatile private var appCtxRef: Context? = null
 
     /** Shared guard preventing BluetoothMoodReceiver and BeatWallAutoMediaService from double-rolling on car start. */
     fun isRollInFlightOrRecent(windowMs: Long = 15_000L): Boolean {
@@ -447,6 +448,7 @@ object SpotifyMoodEngine {
     }
 
     suspend fun triggerMood(context: Context, preset: MoodPreset): MoodLaunchResult = withContext(Dispatchers.IO) {
+        appCtxRef = context.applicationContext
         activeRolls.incrementAndGet()
         lastRollStartedAtMs = System.currentTimeMillis()
         try {
@@ -1036,6 +1038,11 @@ object SpotifyMoodEngine {
     }
 
     suspend fun triggerMoreLikeThis(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
+        appCtxRef = context.applicationContext
+        val myGen = launchGeneration.incrementAndGet()
+        activeRolls.incrementAndGet()
+        lastRollStartedAtMs = System.currentTimeMillis()
+        try {
         val cur = MediaSessionTracker.getInstance(context).getCurrentState()
         val title = cur?.title?.trim().orEmpty().ifBlank {
             SpotifyPrefsStore.getNowPlayingWidgetTitle(context).orEmpty()
@@ -1194,6 +1201,9 @@ object SpotifyMoodEngine {
                 metaCache.put(t.name.trim().lowercase(Locale.US), CachedTrackMeta(t.albumName, t.durationMs, t.primaryArtistId, artistGenresCache.get(t.primaryArtistId) ?: emptySet()))
             }
         }
+        if (launchGeneration.get() != myGen) {
+            return@withContext MoodLaunchResult(false, "Superseded by newer tap")
+        }
         val dnaLabel = "Radio · $shortTitle"
         // BeatWall v28.2 — Zero-Interruption Live Queue Injection when Spotify is currently playing!
         // Keeps the current song playing seamlessly and queues 12 co-occurrence tracks directly behind it.
@@ -1206,6 +1216,9 @@ object SpotifyMoodEngine {
                 var queuedCount = 0
                 val queuedList = ArrayList<SpotifyTrackCandidate>(toQueue.size)
                 for (t in toQueue) {
+                    if (launchGeneration.get() != myGen) {
+                        return@withContext MoodLaunchResult(false, "Superseded by newer tap")
+                    }
                     if (enqueueTrackToLiveQueue(token, t.uri, phoneId)) {
                         queuedCount++
                         queuedList.add(t)
@@ -1229,6 +1242,9 @@ object SpotifyMoodEngine {
             }
         }
 
+        if (launchGeneration.get() != myGen) {
+            return@withContext MoodLaunchResult(false, "Superseded by newer tap")
+        }
         // Fallback (when Spotify is paused/cold or live-queue unavailable): full 24-track playlist replace + wake
         val (playlistId, plErr) = ensureMoodDialPlaylist(context, token, dnaLabel)
         if (playlistId.isNullOrBlank()) {
@@ -1249,6 +1265,9 @@ object SpotifyMoodEngine {
             return@withContext MoodLaunchResult(false, "Spotify is asleep — tap Play once or open Spotify", dnaLabel, chosen.size)
         }
         return@withContext MoodLaunchResult(true, "∞ Radio: $shortTitle · ${chosen.size} tracks", dnaLabel, chosen.size)
+        } finally {
+            activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
+        }
     }
 
     private fun fetchCurrentlyPlayingTrackId(token: String): String? {
@@ -3026,6 +3045,11 @@ object SpotifyMoodEngine {
      */
     suspend fun triggerManualPivotVibe(context: Context): MoodLaunchResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        appCtxRef = appCtx
+        val myGen = launchGeneration.incrementAndGet()
+        activeRolls.incrementAndGet()
+        lastRollStartedAtMs = System.currentTimeMillis()
+        try {
         val nowTitle = SpotifyPrefsStore.getNowPlayingWidgetTitle(appCtx).orEmpty()
         val nowArtist = SpotifyPrefsStore.getNowPlayingWidgetArtist(appCtx)
         val token = SpotifyAuthManager.getValidAccessToken(appCtx)
@@ -3072,6 +3096,9 @@ object SpotifyMoodEngine {
         )
         val curated = AiDjBrain.curateTracklistWithGroq(appCtx, bp, clean, phys)
         val finalTracks = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(curated, phys, DjArcMode.CRUISE, false)).take(18)
+        if (launchGeneration.get() != myGen) {
+            return@withContext MoodLaunchResult(false, "Superseded by newer tap")
+        }
         val (plId, plErr) = ensureMoodDialPlaylist(appCtx, token, "DJ · Pivoted Vibe")
         if (plId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (ok, repErr) = replacePlaylistItems(token, plId, finalTracks.map { it.uri })
@@ -3081,6 +3108,9 @@ object SpotifyMoodEngine {
         publishActiveQueue(appCtx, "DJ · Pivoted Vibe", finalTracks.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) })
         wakeAndPlaySpotifyContext(appCtx, token, "spotify:playlist:$plId", plId)
         MoodLaunchResult(true, "Pivoted Vibe · ${finalTracks.size} fresh tracks", "DJ · Pivoted Vibe", finalTracks.size)
+        } finally {
+            activeRolls.updateAndGet { (it - 1).coerceAtLeast(0) }
+        }
     }
 
     /** BeatWall v26.5 — Endless Highway Auto-Refill: silently appends 12 fresh purity-gated tracks near queue end. */
@@ -3445,22 +3475,13 @@ object SpotifyMoodEngine {
         val arr = JSONArray()
         for (u in uris) arr.put(u)
         val payload = JSONObject().put("uris", arr).toString()
-        var itemsCode = 0
-        for (attempt in 0..2) {
-            val (c, _) = apiSend(
-                token,
-                "POST",
-                "https://api.spotify.com/v1/playlists/$playlistId/items",
-                payload
-            )
-            itemsCode = c
-            if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2 && !isQuotaExceededCooldown()) {
-                try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
-            } else {
-                break
-            }
-        }
+        val (itemsCode, _) = apiSend(
+            token,
+            "POST",
+            "https://api.spotify.com/v1/playlists/$playlistId/items",
+            payload
+        )
+        if (itemsCode in 200..299) return Pair(true, "OK")
         if (itemsCode == 404 || itemsCode == 405) {
             val (tracksCode, _) = apiSend(
                 token,
@@ -3479,23 +3500,14 @@ object SpotifyMoodEngine {
         for (u in uris) arr.put(u)
         val payload = JSONObject().put("uris", arr).toString()
 
-        // Feb 2026 Spotify Web API: PUT /v1/playlists/{id}/items with transient 500/502/503/429 retry
-        var itemsCode = 0
-        for (attempt in 0..2) {
-            val (c, _) = apiSend(
-                token,
-                "PUT",
-                "https://api.spotify.com/v1/playlists/$playlistId/items",
-                payload
-            )
-            itemsCode = c
-            if (itemsCode in 200..299) return Pair(true, "OK")
-            if (itemsCode in setOf(-1, 429, 500, 502, 503, 504) && attempt < 2 && !isQuotaExceededCooldown()) {
-                try { Thread.sleep(550L * (attempt + 1)) } catch (_: Throwable) {}
-            } else {
-                break
-            }
-        }
+        // Feb 2026 Spotify Web API: PUT /v1/playlists/{id}/items (retries handled cleanly inside apiSend)
+        val (itemsCode, _) = apiSend(
+            token,
+            "PUT",
+            "https://api.spotify.com/v1/playlists/$playlistId/items",
+            payload
+        )
+        if (itemsCode in 200..299) return Pair(true, "OK")
 
         // Fallback to legacy /tracks only if /items returned 404/405
         if (itemsCode == 404 || itemsCode == 405) {
@@ -3855,14 +3867,17 @@ object SpotifyMoodEngine {
 
     private fun apiGet(token: String, urlStr: String): String? {
         if (isQuotaExceededCooldown()) return null
+        var activeToken = token
+        var authRetried = false
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 3800
                 readTimeout = 3800
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", "Bearer $activeToken")
             }
             var retryAfterMs = 0L
+            var shouldRetry = false
             val t0 = System.currentTimeMillis()
             try {
                 val code = conn.responseCode
@@ -3871,7 +3886,17 @@ object SpotifyMoodEngine {
                     recordNetworkOutcome(elapsed, failed = false)
                     return conn.inputStream.bufferedReader().use { it.readText() }
                 }
-                if (code == 429) {
+                if (code == 401 && !authRetried && attempt == 0) {
+                    val ctx = appCtxRef
+                    val refreshed = if (ctx != null) SpotifyAuthManager.forceRefreshAccessTokenSync(ctx, activeToken) else null
+                    if (!refreshed.isNullOrBlank()) {
+                        activeToken = refreshed
+                        authRetried = true
+                        shouldRetry = true
+                    } else {
+                        return null
+                    }
+                } else if (code == 429) {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
@@ -3880,6 +3905,7 @@ object SpotifyMoodEngine {
                     }
                     if (attempt == 0) {
                         retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
+                        shouldRetry = true
                     } else {
                         return null
                     }
@@ -3895,19 +3921,22 @@ object SpotifyMoodEngine {
             if (retryAfterMs > 0L) {
                 try { Thread.sleep(retryAfterMs) } catch (_: InterruptedException) { return null }
             }
+            if (!shouldRetry) return null
         }
         return null
     }
 
     private fun apiSend(token: String, method: String, urlStr: String, jsonBody: String): Pair<Int, String?> {
         if (isQuotaExceededCooldown()) return Pair(429, null)
+        var activeToken = token
+        var authRetried = false
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 doOutput = true
                 connectTimeout = 7000
                 readTimeout = 7000
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", "Bearer $activeToken")
                 if (jsonBody.isNotEmpty()) {
                     setRequestProperty("Content-Type", "application/json")
                 } else {
@@ -3915,6 +3944,7 @@ object SpotifyMoodEngine {
                 }
             }
             var retryAfterMs = 0L
+            var shouldRetry = false
             val t0 = System.currentTimeMillis()
             try {
                 if (jsonBody.isNotEmpty()) {
@@ -3927,7 +3957,18 @@ object SpotifyMoodEngine {
                 if (code in 200..299) {
                     recordNetworkOutcome(elapsed, failed = false)
                 }
-                if (code == 429) {
+                if (code == 401 && !authRetried && attempt == 0) {
+                    val ctx = appCtxRef
+                    val refreshed = if (ctx != null) SpotifyAuthManager.forceRefreshAccessTokenSync(ctx, activeToken) else null
+                    if (!refreshed.isNullOrBlank()) {
+                        activeToken = refreshed
+                        authRetried = true
+                        shouldRetry = true
+                    } else {
+                        val body = try { conn.errorStream?.bufferedReader()?.use { it.readText() } } catch (_: Throwable) { null }
+                        return Pair(401, body)
+                    }
+                } else if (code == 429) {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
@@ -3936,6 +3977,7 @@ object SpotifyMoodEngine {
                     }
                     if (attempt == 0) {
                         retryAfterMs = (hdr * 1000L).coerceIn(500L, 4_000L)
+                        shouldRetry = true
                     } else {
                         return Pair(429, errBody)
                     }
@@ -3953,6 +3995,7 @@ object SpotifyMoodEngine {
             if (retryAfterMs > 0L) {
                 try { Thread.sleep(retryAfterMs) } catch (_: InterruptedException) { return Pair(429, null) }
             }
+            if (!shouldRetry) return Pair(429, null)
         }
         return Pair(429, null)
     }

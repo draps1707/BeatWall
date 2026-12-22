@@ -682,32 +682,43 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             }
 
             var savedCount = 0
-            for (cand in toDownload) {
-                if (savedCount >= targetGoal) break
-                if (!force && !canRunBackgroundAutoSync()) break
-                val saved = downloadAndProcessCandidate(cand, targetW, targetH)
-                if (saved != null) {
-                    var duplicate = false
-                    synchronized(lock) {
-                        if (saved.dHash != 0L && isVisualDuplicateLocked(saved.dHash)) {
-                            duplicate = true
+            var dirtySinceSave = false
+            try {
+                for (cand in toDownload) {
+                    if (savedCount >= targetGoal) break
+                    if (!force && !canRunBackgroundAutoSync()) break
+                    val saved = downloadAndProcessCandidate(cand, targetW, targetH)
+                    if (saved != null) {
+                        var duplicate = false
+                        synchronized(lock) {
+                            if (saved.dHash != 0L && isVisualDuplicateLocked(saved.dHash)) {
+                                duplicate = true
+                            } else {
+                                metaMap[saved.fileName] = saved
+                                pruneVaultLocked()
+                                savedCount++
+                                dirtySinceSave = true
+                                if (savedCount % 10 == 0) {
+                                    saveStateLocked()
+                                    dirtySinceSave = false
+                                }
+                            }
+                        }
+                        if (duplicate) {
+                            try { File(vaultDir, saved.fileName).delete() } catch (_: Throwable) {}
                         } else {
-                            metaMap[saved.fileName] = saved
-                            pruneVaultLocked()
-                            saveStateLocked()
-                            savedCount++
+                            lastStatusMsg = if (deepBatch) "Adding $savedCount / $targetGoal..." else "Added $savedCount photo(s)..."
+                            if (savedCount <= 3 || savedCount % 4 == 0) {
+                                notifyListeners()
+                            }
                         }
                     }
-                    if (duplicate) {
-                        try { File(vaultDir, saved.fileName).delete() } catch (_: Throwable) {}
-                    } else {
-                        lastStatusMsg = if (deepBatch) "Adding $savedCount / $targetGoal..." else "Added $savedCount photo(s)..."
-                        if (savedCount <= 3 || savedCount % 4 == 0) {
-                            notifyListeners()
-                        }
-                    }
+                    try { Thread.sleep(200L) } catch (_: InterruptedException) { break }
                 }
-                try { Thread.sleep(200L) } catch (_: InterruptedException) { break }
+            } finally {
+                if (dirtySinceSave) {
+                    synchronized(lock) { saveStateLocked() }
+                }
             }
             lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp photos" else "Ready"
         } catch (_: Throwable) {
@@ -1519,6 +1530,19 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
+    private fun writeTextAtomic(target: File, content: String) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        try {
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+            try { tmp.delete() } catch (_: Throwable) {}
+        }
+    }
+
     private fun saveStateLocked() {
         try {
             val arr = JSONArray()
@@ -1539,16 +1563,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                         .put("ms", m.moodScored)
                 )
             }
-            metaFile.writeText(arr.toString())
+            writeTextAtomic(metaFile, arr.toString())
         } catch (_: Throwable) {}
-        try {
-            seenFile.writeText(seenIds.joinToString("\n"))
-        } catch (_: Throwable) {}
-        try {
-            seenHashesFile.writeText(seenHashes.joinToString("\n"))
-        } catch (_: Throwable) {}
-        try {
-            bannedFile.writeText(bannedIds.joinToString("\n"))
-        } catch (_: Throwable) {}
+        writeTextAtomic(seenFile, seenIds.joinToString("\n"))
+        writeTextAtomic(seenHashesFile, seenHashes.joinToString("\n"))
+        writeTextAtomic(bannedFile, bannedIds.joinToString("\n"))
     }
 }

@@ -254,41 +254,52 @@ object SpotifyPrefsStore {
     private fun makeLovedTrackKey(title: String, artist: String): String =
         "${title.trim().lowercase(Locale.US)}|${normalizeArtistPrimary(artist)}"
 
+    private val jsonCacheLock = Any()
+    private var lovedTracksCache: LinkedHashSet<String>? = null
+    private var bannedTracksCache: HashMap<String, Long>? = null
+    private var servedTrackCache: LinkedHashMap<String, Long>? = null
+    private var cachedMoodQueuesCache: HashMap<String, List<Triple<String, String, String>>>? = null
+
+    private fun loadLovedTracksLocked(context: Context): LinkedHashSet<String> {
+        lovedTracksCache?.let { return it }
+        val set = LinkedHashSet<String>()
+        val raw = prefs(context).getString(KEY_LOVED_TRACKS, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "")
+                    if (s.isNotBlank()) set.add(s)
+                }
+            } catch (_: Throwable) {}
+        }
+        lovedTracksCache = set
+        return set
+    }
+
     fun isTrackLoved(context: Context, title: String, artist: String): Boolean {
         if (title.isBlank()) return false
         val key = makeLovedTrackKey(title, artist)
-        val raw = prefs(context).getString(KEY_LOVED_TRACKS, null) ?: return false
-        return try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                if (arr.optString(i, "") == key) return true
-            }
-            false
-        } catch (_: Throwable) {
-            false
+        return synchronized(jsonCacheLock) {
+            loadLovedTracksLocked(context).contains(key)
         }
     }
 
     fun recordLovedTrack(context: Context, title: String, artist: String, boostWeight: Int = 2) {
         if (title.isBlank()) return
         val key = makeLovedTrackKey(title, artist)
-        val list = ArrayList<String>()
-        try {
-            val raw = prefs(context).getString(KEY_LOVED_TRACKS, null)
-            if (!raw.isNullOrBlank()) {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val s = arr.optString(i, "")
-                    if (s.isNotBlank() && s != key) list.add(s)
-                }
+        synchronized(jsonCacheLock) {
+            val set = loadLovedTracksLocked(context)
+            set.remove(key)
+            set.add(key)
+            while (set.size > MAX_LOVED_TRACKS) {
+                val it = set.iterator()
+                if (it.hasNext()) { it.next(); it.remove() } else break
             }
-        } catch (_: Throwable) {
+            val outArr = JSONArray()
+            for (s in set) outArr.put(s)
+            prefs(context).edit().putString(KEY_LOVED_TRACKS, outArr.toString()).apply()
         }
-        list.add(key)
-        val trimmed = if (list.size > MAX_LOVED_TRACKS) list.takeLast(MAX_LOVED_TRACKS) else list
-        val outArr = JSONArray()
-        for (s in trimmed) outArr.put(s)
-        prefs(context).edit().putString(KEY_LOVED_TRACKS, outArr.toString()).apply()
 
         if (artist.isNotBlank()) {
             boostLovedArtist(context, artist, boostWeight)
@@ -534,6 +545,9 @@ object SpotifyPrefsStore {
     fun migrateServedVaultForV31IfNeeded(context: Context) {
         val sp = prefs(context)
         if (!sp.getBoolean(KEY_SERVED_VAULT_MIGRATED_V31, false)) {
+            synchronized(jsonCacheLock) {
+                servedTrackCache = null
+            }
             sp.edit()
                 .remove(KEY_SERVED_VAULT)
                 .putBoolean(KEY_SERVED_VAULT_MIGRATED_V31, true)
@@ -541,33 +555,10 @@ object SpotifyPrefsStore {
         }
     }
 
-    /** BeatWall v31.0 — Real-Play Vault: entries store expireAtMs (3d breather for Silent-Liked tracks, 7d for fast-skipped/normal plays). */
-    fun getServedTrackIds(context: Context): Set<String> {
-        migrateServedVaultForV31IfNeeded(context)
-        val raw = prefs(context).getString(KEY_SERVED_VAULT, null) ?: return emptySet()
-        val now = System.currentTimeMillis()
-        val out = HashSet<String>()
-        try {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val id = keys.next()
-                val expireAt = obj.optLong(id, 0L)
-                if (expireAt > now) {
-                    out.add(id)
-                }
-            }
-        } catch (_: Throwable) {
-        }
-        return out
-    }
-
-    fun recordServedTrackIds(context: Context, ids: Collection<String>, cooldownMs: Long = SEVEN_DAYS_MS) {
-        migrateServedVaultForV31IfNeeded(context)
-        if (ids.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val expireAt = now + cooldownMs.coerceAtLeast(60_000L)
+    private fun loadServedTrackCacheLocked(context: Context): LinkedHashMap<String, Long> {
+        servedTrackCache?.let { return it }
         val map = LinkedHashMap<String, Long>()
+        val now = System.currentTimeMillis()
         try {
             val raw = prefs(context).getString(KEY_SERVED_VAULT, null)
             if (!raw.isNullOrBlank()) {
@@ -576,24 +567,46 @@ object SpotifyPrefsStore {
                 while (keys.hasNext()) {
                     val id = keys.next()
                     val exp = obj.optLong(id, 0L)
-                    if (exp > now) {
-                        map[id] = exp
-                    }
+                    if (exp > now) map[id] = exp
                 }
             }
         } catch (_: Throwable) {
         }
-        for (id in ids) {
-            if (id.isNotBlank()) map[id] = expireAt
+        servedTrackCache = map
+        return map
+    }
+
+    /** BeatWall v31.0 — Real-Play Vault: entries store expireAtMs (3d breather for Silent-Liked tracks, 7d for fast-skipped/normal plays). */
+    fun getServedTrackIds(context: Context): Set<String> {
+        migrateServedVaultForV31IfNeeded(context)
+        val now = System.currentTimeMillis()
+        return synchronized(jsonCacheLock) {
+            val map = loadServedTrackCacheLocked(context)
+            map.entries.removeAll { it.value <= now }
+            HashSet(map.keys)
         }
-        val trimmed = if (map.size > MAX_VAULT_ENTRIES) {
-            map.entries.sortedByDescending { it.value }.take(MAX_VAULT_ENTRIES)
-        } else {
-            map.entries.toList()
+    }
+
+    fun recordServedTrackIds(context: Context, ids: Collection<String>, cooldownMs: Long = SEVEN_DAYS_MS) {
+        migrateServedVaultForV31IfNeeded(context)
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val expireAt = now + cooldownMs.coerceAtLeast(60_000L)
+        synchronized(jsonCacheLock) {
+            val map = loadServedTrackCacheLocked(context)
+            map.entries.removeAll { it.value <= now }
+            for (id in ids) {
+                if (id.isNotBlank()) map[id] = expireAt
+            }
+            if (map.size > MAX_VAULT_ENTRIES) {
+                val trimmed = map.entries.sortedByDescending { it.value }.take(MAX_VAULT_ENTRIES)
+                map.clear()
+                for ((k, v) in trimmed) map[k] = v
+            }
+            val outObj = JSONObject()
+            for ((k, v) in map) outObj.put(k, v)
+            prefs(context).edit().putString(KEY_SERVED_VAULT, outObj.toString()).apply()
         }
-        val outObj = JSONObject()
-        for ((k, v) in trimmed) outObj.put(k, v)
-        prefs(context).edit().putString(KEY_SERVED_VAULT, outObj.toString()).apply()
     }
 
     /** BeatWall v31.0 — Silent Like (listened >= 45%): short 3-day breather so enjoyed tracks return soon. */
@@ -747,49 +760,58 @@ object SpotifyPrefsStore {
         }
     }
 
+    private fun loadBannedTracksCacheLocked(context: Context): HashMap<String, Long> {
+        bannedTracksCache?.let { return it }
+        val map = HashMap<String, Long>()
+        val now = System.currentTimeMillis()
+        try {
+            val raw = prefs(context).getString(KEY_BANNED_TRACKS, null)
+            if (!raw.isNullOrBlank()) {
+                val obj = JSONObject(raw)
+                val it = obj.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val ts = obj.optLong(k, 0L)
+                    if (now - ts <= SIXTY_DAYS_MS) map[k] = ts
+                }
+            }
+        } catch (_: Throwable) {}
+        bannedTracksCache = map
+        return map
+    }
+
     // BeatWall v26.5: 60-day One-Tap Dislike & Ban Blocklist
     fun banTrack(context: Context, title: String, artist: String) {
         val key = makeLovedTrackKey(title, artist)
         if (key.isBlank() || key == "|") return
         val now = System.currentTimeMillis()
-        val obj = try {
-            val raw = prefs(context).getString(KEY_BANNED_TRACKS, null)
-            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
-        } catch (_: Throwable) { JSONObject() }
-        val cleaned = JSONObject()
-        val it = obj.keys()
-        while (it.hasNext()) {
-            val k = it.next()
-            val ts = obj.optLong(k, 0L)
-            if (now - ts <= SIXTY_DAYS_MS) cleaned.put(k, ts)
+        synchronized(jsonCacheLock) {
+            val map = loadBannedTracksCacheLocked(context)
+            map.entries.removeAll { now - it.value > SIXTY_DAYS_MS }
+            map[key] = now
+            val cleaned = JSONObject()
+            for ((k, ts) in map) cleaned.put(k, ts)
+            prefs(context).edit().putString(KEY_BANNED_TRACKS, cleaned.toString()).apply()
         }
-        cleaned.put(key, now)
-        prefs(context).edit().putString(KEY_BANNED_TRACKS, cleaned.toString()).apply()
     }
 
     fun isTrackBanned(context: Context, title: String, artist: String): Boolean {
         val key = makeLovedTrackKey(title, artist)
         if (key.isBlank() || key == "|") return false
-        val raw = prefs(context).getString(KEY_BANNED_TRACKS, null) ?: return false
-        return try {
-            val ts = JSONObject(raw).optLong(key, 0L)
-            ts > 0L && (System.currentTimeMillis() - ts) <= SIXTY_DAYS_MS
-        } catch (_: Throwable) { false }
+        val now = System.currentTimeMillis()
+        return synchronized(jsonCacheLock) {
+            val ts = loadBannedTracksCacheLocked(context)[key] ?: return@synchronized false
+            ts > 0L && (now - ts) <= SIXTY_DAYS_MS
+        }
     }
 
     fun getBannedTracksCount(context: Context): Int {
-        val raw = prefs(context).getString(KEY_BANNED_TRACKS, null) ?: return 0
         val now = System.currentTimeMillis()
-        return try {
-            val obj = JSONObject(raw)
-            var count = 0
-            val it = obj.keys()
-            while (it.hasNext()) {
-                val k = it.next()
-                if (now - obj.optLong(k, 0L) <= SIXTY_DAYS_MS) count++
-            }
-            count
-        } catch (_: Throwable) { 0 }
+        return synchronized(jsonCacheLock) {
+            val map = loadBannedTracksCacheLocked(context)
+            map.entries.removeAll { now - it.value > SIXTY_DAYS_MS }
+            map.size
+        }
     }
 
     fun removeArtistFromMood(context: Context, moodId: String, artistName: String) {
@@ -823,6 +845,9 @@ object SpotifyPrefsStore {
     }
 
     fun clearAllNegativeSignals(context: Context) {
+        synchronized(jsonCacheLock) {
+            bannedTracksCache = null
+        }
         prefs(context).edit()
             .remove(KEY_BANNED_TRACKS)
             .remove(KEY_MUTED_ARTISTS)
@@ -831,6 +856,9 @@ object SpotifyPrefsStore {
     }
 
     fun clearTasteDna(context: Context) {
+        synchronized(jsonCacheLock) {
+            lovedTracksCache = null
+        }
         prefs(context).edit()
             .remove(KEY_LOVED_ARTISTS)
             .remove(KEY_MOOD_ARTISTS)
@@ -838,33 +866,54 @@ object SpotifyPrefsStore {
             .apply()
     }
 
+    private fun loadCachedMoodQueuesLocked(context: Context): HashMap<String, List<Triple<String, String, String>>> {
+        cachedMoodQueuesCache?.let { return it }
+        val map = HashMap<String, List<Triple<String, String, String>>>()
+        val raw = prefs(context).getString(KEY_CACHED_MOOD_QUEUES, null)
+        if (!raw.isNullOrBlank()) {
+            try {
+                val root = JSONObject(raw)
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val moodId = keys.next()
+                    val arr = root.optJSONArray(moodId) ?: continue
+                    val out = ArrayList<Triple<String, String, String>>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val u = o.optString("u", "")
+                        if (u.isNotBlank()) out.add(Triple(u, o.optString("t", ""), o.optString("a", "")))
+                    }
+                    map[moodId] = out
+                }
+            } catch (_: Throwable) {}
+        }
+        cachedMoodQueuesCache = map
+        return map
+    }
+
     // BeatWall v26.5: Per-Mood Dead-Zone Cache & Live Android Auto Queue Snapshot
     fun saveCachedMoodQueue(context: Context, moodId: String, items: List<Triple<String, String, String>>) {
         if (moodId.isBlank() || items.isEmpty()) return
-        val root = try {
-            val raw = prefs(context).getString(KEY_CACHED_MOOD_QUEUES, null)
-            if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
-        } catch (_: Throwable) { JSONObject() }
-        val arr = JSONArray()
-        for ((uri, title, artist) in items.take(36)) {
-            arr.put(JSONObject().put("u", uri).put("t", title).put("a", artist))
+        val trimmed = items.take(36)
+        synchronized(jsonCacheLock) {
+            val map = loadCachedMoodQueuesLocked(context)
+            map[moodId] = trimmed
+            val root = JSONObject()
+            for ((k, list) in map) {
+                val arr = JSONArray()
+                for ((uri, title, artist) in list) {
+                    arr.put(JSONObject().put("u", uri).put("t", title).put("a", artist))
+                }
+                root.put(k, arr)
+            }
+            prefs(context).edit().putString(KEY_CACHED_MOOD_QUEUES, root.toString()).apply()
         }
-        root.put(moodId, arr)
-        prefs(context).edit().putString(KEY_CACHED_MOOD_QUEUES, root.toString()).apply()
     }
 
     fun getCachedMoodQueue(context: Context, moodId: String): List<Triple<String, String, String>> {
-        val raw = prefs(context).getString(KEY_CACHED_MOOD_QUEUES, null) ?: return emptyList()
-        return try {
-            val arr = JSONObject(raw).optJSONArray(moodId) ?: return emptyList()
-            val out = ArrayList<Triple<String, String, String>>(arr.length())
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val u = o.optString("u", "")
-                if (u.isNotBlank()) out.add(Triple(u, o.optString("t", ""), o.optString("a", "")))
-            }
-            out
-        } catch (_: Throwable) { emptyList() }
+        return synchronized(jsonCacheLock) {
+            loadCachedMoodQueuesLocked(context)[moodId]?.toList() ?: emptyList()
+        }
     }
 
     fun saveActiveQueue(context: Context, queueLabel: String, items: List<Triple<String, String, String>>) {
