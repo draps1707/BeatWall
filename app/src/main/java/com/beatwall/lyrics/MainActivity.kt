@@ -803,30 +803,81 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSensoryExtras.setOnClickListener { showSensoryExtrasDialog() }
         btnCopyDriveLog.setOnClickListener {
             val allChannels = com.beatwall.lyrics.spotify.DiagChannel.values()
-            val labels = allChannels.map { it.label }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Copy Diagnostics Black-Box")
-                .setItems(labels) { _, which ->
-                    val picked = allChannels[which]
-                    btnCopyDriveLog.isEnabled = false
-                    moodUiScope.launch {
-                        val report = withContext(Dispatchers.IO) {
-                            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.buildShareableReport(applicationContext, picked)
+            val labels = arrayOf(
+                "Share Full Black-Box (.txt)",
+                "★ Mark Issue Now (Bookmark)"
+            ) + allChannels.map { it.label }.toTypedArray()
+
+            fun shareDiagFile(picked: com.beatwall.lyrics.spotify.DiagChannel?) {
+                btnCopyDriveLog.isEnabled = false
+                moodUiScope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.exportReportToTempFile(applicationContext, picked)
+                    }
+                    if (isDestroyed || isFinishing) return@launch
+                    btnCopyDriveLog.isEnabled = true
+                    if (file == null || !file.exists()) {
+                        Toast.makeText(this@MainActivity, "Could not export log file", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    try {
+                        val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+                        val title = if (picked == null) "BeatWall Full Black-Box Log" else "BeatWall ${picked.label} Log"
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, title)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        if (isDestroyed || isFinishing) return@launch
-                        btnCopyDriveLog.isEnabled = true
-                        try {
-                            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall ${picked.label}", report))
-                            Toast.makeText(this@MainActivity, "${picked.label} log copied — paste in Gemini", Toast.LENGTH_LONG).show()
-                        } catch (_: Throwable) {
-                            Toast.makeText(this@MainActivity, "Could not copy log", Toast.LENGTH_SHORT).show()
+                        startActivity(Intent.createChooser(shareIntent, "Share $title (.txt)"))
+                    } catch (_: Throwable) {
+                        Toast.makeText(this@MainActivity, "Could not open share sheet", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            fun copyCleanChannel(picked: com.beatwall.lyrics.spotify.DiagChannel) {
+                btnCopyDriveLog.isEnabled = false
+                moodUiScope.launch {
+                    val report = withContext(Dispatchers.IO) {
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.buildShareableReport(applicationContext, picked, forFileExport = false)
+                    }
+                    if (isDestroyed || isFinishing) return@launch
+                    btnCopyDriveLog.isEnabled = true
+                    try {
+                        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall ${picked.label}", report))
+                        Toast.makeText(this@MainActivity, "${picked.label} copied (clean, no cutoffs)", Toast.LENGTH_LONG).show()
+                    } catch (_: Throwable) {
+                        Toast.makeText(this@MainActivity, "Could not copy log", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("BeatWall Black-Box Logs")
+                .setItems(labels) { _, which ->
+                    when (which) {
+                        0 -> shareDiagFile(null)
+                        1 -> {
+                            com.beatwall.lyrics.spotify.DriveDiagnosticsLog.markIssueNow(applicationContext)
+                            Toast.makeText(this@MainActivity, "Issue moment bookmarked in all logs", Toast.LENGTH_SHORT).show()
+                        }
+                        else -> {
+                            val picked = allChannels[which - 2]
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(picked.label)
+                                .setItems(arrayOf("Copy Clean (fits chat)", "Share Full .txt")) { _, action ->
+                                    if (action == 0) copyCleanChannel(picked) else shareDiagFile(picked)
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
                         }
                     }
                 }
                 .setNeutralButton("Clear All Logs") { _, _ ->
                     com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
-                    Toast.makeText(this, "All 5 diagnostic logs cleared", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "All logs & temp exports cleared", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()

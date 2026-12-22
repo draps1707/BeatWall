@@ -33,58 +33,104 @@ enum class DiagChannel(val label: String, val fileName: String) {
 }
 
 /**
- * BeatWall v31.1.7 — 4-Channel Modular Diagnostics Black-Box.
+ * BeatWall v31.5.5 — Modular Diagnostics Black-Box 2.0.
  *
- * Isolates Drive/AA, Lyrics/Sync, Wallpaper/Biomes, and Spotify/Music Brain into 4 tiny
- * ring-buffers (120 events / ~12 KB each, async disk persistence on a MIN_PRIORITY thread)
- * so you can copy ONLY the relevant module to Gemini with zero noise and zero 120 FPS impact.
+ * - 350 events/channel, 500-char detail cap (no aggressive mid-message clipping).
+ * - Consecutive duplicate spam collapsing (x2, x3, ...).
+ * - Auto app-version stamp ([APP_START] vX.Y.Z) on process boot / upgrade.
+ * - 1-Tap issue bookmark (markIssueNow) across all channels.
+ * - Automatic Health Scorecard + Key Issues summary header.
+ * - Complete-line-safe Copy Clean (<= 15,000 chars, newest preserved) + Full .txt Export.
+ * - Noise-filtered System Logcat reader (keeps warnings/errors/BeatWall, never chops mid-word).
+ * - Full secret scrubbing (Bearer tokens, Gemini AIza keys, Groq gsk_ keys, URL key params).
  */
 object DriveDiagnosticsLog {
 
-    private const val MAX_EVENTS_PER_CHANNEL = 120
+    private const val MAX_EVENTS_PER_CHANNEL = 350
+    private const val MAX_DETAIL_CHARS = 500
+    private const val MAX_CRASH_BYTES = 32_768
+    private const val MAX_COPY_CHARS = 15_000
+    private const val DEDUP_WINDOW_MS = 60_000L
+    private const val EXPORT_DIR_NAME = "diag_logs"
+    private const val EXPORT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
     private val lock = Any()
     private val crashHandlerInstalled = AtomicBoolean(false)
+    private val appStartStamped = AtomicBoolean(false)
 
-    fun installCrashHandler(context: Context) {
-        if (!crashHandlerInstalled.compareAndSet(false, true)) return
-        val appCtx = context.applicationContext
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            try {
-                val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-                val sb = StringBuilder(2048)
-                sb.append("=== CRASH ").append(ts).append(" thread=").append(thread.name).append(" ===\n")
-                sb.append(throwable.javaClass.name).append(": ").append(throwable.message ?: "").append('\n')
-                val frames = throwable.stackTrace
-                val limit = minOf(frames.size, 25)
-                for (i in 0 until limit) {
-                    sb.append("  at ").append(frames[i].toString()).append('\n')
-                }
-                val cause = throwable.cause
-                if (cause != null) {
-                    sb.append("Caused by: ").append(cause.javaClass.name).append(": ").append(cause.message ?: "").append('\n')
-                    val cFrames = cause.stackTrace
-                    val cLimit = minOf(cFrames.size, 12)
-                    for (i in 0 until cLimit) {
-                        sb.append("  at ").append(cFrames[i].toString()).append('\n')
-                    }
-                }
-                sb.append('\n')
-                val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
-                val existing = if (f.exists()) try { f.readText() } catch (_: Throwable) { "" } else ""
-                val combined = (existing + sb.toString()).takeLast(16_384)
-                f.writeText(combined)
-            } catch (_: Throwable) {
-            }
-            prev?.uncaughtException(thread, throwable)
-        }
-    }
+    private val bearerScrubRegex = Regex("""Bearer\s+[A-Za-z0-9._\-~+/]+=*""", RegexOption.IGNORE_CASE)
+    private val geminiKeyScrubRegex = Regex("""AIza[0-9A-Za-z_\-]{20,}""")
+    private val groqKeyScrubRegex = Regex("""gsk_[0-9A-Za-z_\-]{16,}""")
+    private val urlKeyParamRegex = Regex("""([?&](?:key|api_key|token|client_secret)=)[^&\s]+""", RegexOption.IGNORE_CASE)
+    private val repeatSuffixRegex = Regex("""\s+\(x(\d+)\)$""")
+
+    private val noisyLogcatMarkers = listOf(
+        "VRI[",
+        "BLASTBufferQueue",
+        "InsetsController",
+        "InsetsSourceConsumer",
+        "ImeFocusController",
+        "BufferQueueProducer",
+        "SurfaceComposerClient",
+        "D/HWUI",
+        "I/HWUI",
+        "Choreographer",
+        "WindowOnBackDispatcher",
+        "NativeCustomFrequencyManager",
+        "ViewRootImpl",
+        "DecorView",
+        "ScrollView",
+        "AbsListView",
+        "InputTransport",
+        "WindowManagerGlobal",
+        "I/Toast",
+        "ViewPostIme",
+        "Access denied finding property",
+        "Creating surface for consumer",
+        "Relayout returned:"
+    )
+
+    private val signalLogcatMarkers = listOf(
+        "BeatWall",
+        "beatwall",
+        "Spotify",
+        "AiDj",
+        "AndroidRuntime",
+        "MediaSession",
+        "MediaBrowser",
+        "AudioTrack",
+        "AudioManager",
+        "Visualizer",
+        "OkHttp",
+        "FATAL EXCEPTION"
+    )
+
+    private val issueKeywords = listOf(
+        "[AI_ERR]",
+        "[CRASH]",
+        "[MARK]",
+        "[QUOTA_429]",
+        "[AUTH_EXPIRED]",
+        "ALL_FAILED",
+        "SKIP_4_BG",
+        "[OFFLINE_FALLBACK]",
+        "ok=false",
+        "_tooFew",
+        "tier=Skip",
+        "tier=Local_fallback"
+    )
+
+    private val rollDtRegex = Regex("""dt=(\d+)ms""")
 
     private class ChannelState {
         val ring = ArrayDeque<String>(MAX_EVENTS_PER_CHANNEL + 8)
         var loadedFromDisk = false
         var dirty = false
         var lastFlushMs = 0L
+        var lastTag = ""
+        var lastDetail = ""
+        var lastEventMs = 0L
+        var lastRepeatCount = 1
     }
 
     private val channels = EnumMap<DiagChannel, ChannelState>(DiagChannel::class.java).apply {
@@ -105,7 +151,88 @@ object DriveDiagnosticsLog {
             SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     }
 
-    private val bearerScrubRegex = Regex("""Bearer\s+[A-Za-z0-9._\-~+/]+=*""", RegexOption.IGNORE_CASE)
+    private fun scrubSecrets(text: String): String {
+        return text
+            .replace(bearerScrubRegex, "Bearer [REDACTED]")
+            .replace(geminiKeyScrubRegex, "AIza[REDACTED]")
+            .replace(groqKeyScrubRegex, "gsk_[REDACTED]")
+            .replace(urlKeyParamRegex, "$1[REDACTED]")
+    }
+
+    private fun sanitize(text: String): String =
+        scrubSecrets(text.replace('\n', ' ').replace('\r', ' '))
+
+    fun installCrashHandler(context: Context) {
+        val appCtx = context.applicationContext
+        stampAppStartIfNeeded(appCtx)
+        if (!crashHandlerInstalled.compareAndSet(false, true)) return
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val pkgInfo = try {
+                    appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
+                } catch (_: Throwable) {
+                    null
+                }
+                val verName = pkgInfo?.versionName ?: "?"
+                val verCode = try { pkgInfo?.longVersionCode ?: 0L } catch (_: Throwable) { 0L }
+                val sb = StringBuilder(3072)
+                sb.append("=== CRASH ").append(ts)
+                    .append(" v").append(verName).append(" (").append(verCode).append(")")
+                    .append(" thread=").append(thread.name).append(" ===\n")
+                sb.append(throwable.javaClass.name).append(": ")
+                    .append(sanitize(throwable.message ?: "")).append('\n')
+                val frames = throwable.stackTrace
+                val limit = minOf(frames.size, 40)
+                for (i in 0 until limit) {
+                    sb.append("  at ").append(frames[i].toString()).append('\n')
+                }
+                val cause = throwable.cause
+                if (cause != null) {
+                    sb.append("Caused by: ").append(cause.javaClass.name).append(": ")
+                        .append(sanitize(cause.message ?: "")).append('\n')
+                    val cFrames = cause.stackTrace
+                    val cLimit = minOf(cFrames.size, 15)
+                    for (i in 0 until cLimit) {
+                        sb.append("  at ").append(cFrames[i].toString()).append('\n')
+                    }
+                }
+                sb.append('\n')
+                val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
+                val existing = if (f.exists()) try { f.readText() } catch (_: Throwable) { "" } else ""
+                val combined = (existing + sb.toString()).takeLast(MAX_CRASH_BYTES)
+                f.writeText(combined)
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun stampAppStartIfNeeded(appCtx: Context) {
+        if (!appStartStamped.compareAndSet(false, true)) return
+        val pkgInfo = try {
+            appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
+        } catch (_: Throwable) {
+            null
+        }
+        val verName = pkgInfo?.versionName ?: "?"
+        val verCode = try { pkgInfo?.longVersionCode ?: 0L } catch (_: Throwable) { 0L }
+        val msg = "v$verName ($verCode) · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        record(appCtx, "APP_START", msg, flushNow = true, channel = DiagChannel.BRAIN)
+        record(appCtx, "APP_START", msg, flushNow = true, channel = DiagChannel.DRIVE)
+        ioExec.execute { cleanupOldExports(appCtx) }
+    }
+
+    fun markIssueNow(context: Context, note: String = "") {
+        val appCtx = context.applicationContext
+        val detail = if (note.isNotBlank()) ">>> $note" else ">>> User marked issue moment"
+        for (ch in DiagChannel.values()) {
+            if (ch != DiagChannel.CRASHES) {
+                record(appCtx, "MARK", detail, flushNow = true, channel = ch)
+            }
+        }
+    }
 
     fun record(
         context: Context?,
@@ -115,12 +242,9 @@ object DriveDiagnosticsLog {
         channel: DiagChannel = DiagChannel.DRIVE
     ) {
         val appCtx = context?.applicationContext
-        val ts = timeFmt.get()?.format(Date()) ?: ""
-        val safeDetail = detail
-            .replace('\n', ' ')
-            .replace('\r', ' ')
-            .replace(bearerScrubRegex, "Bearer [REDACTED]")
-            .take(220)
+        val now = System.currentTimeMillis()
+        val ts = timeFmt.get()?.format(Date(now)) ?: ""
+        val safeDetail = sanitize(detail).take(MAX_DETAIL_CHARS)
         val line = "$ts [$tag] $safeDetail"
         var shouldFlush = false
         synchronized(lock) {
@@ -128,12 +252,27 @@ object DriveDiagnosticsLog {
             if (!st.loadedFromDisk && appCtx != null) {
                 loadFromDiskLocked(appCtx, channel, st)
             }
-            if (st.ring.size >= MAX_EVENTS_PER_CHANNEL) {
-                st.ring.removeFirst()
+            // Collapse consecutive identical spam within DEDUP_WINDOW_MS into "(xN)"
+            if (st.ring.isNotEmpty() &&
+                st.lastTag == tag &&
+                st.lastDetail == safeDetail &&
+                (now - st.lastEventMs) in 0L..DEDUP_WINDOW_MS
+            ) {
+                st.lastRepeatCount += 1
+                st.lastEventMs = now
+                val base = st.ring.removeLast().replace(repeatSuffixRegex, "")
+                st.ring.addLast("$base (x${st.lastRepeatCount})")
+            } else {
+                if (st.ring.size >= MAX_EVENTS_PER_CHANNEL) {
+                    st.ring.removeFirst()
+                }
+                st.ring.addLast(line)
+                st.lastTag = tag
+                st.lastDetail = safeDetail
+                st.lastEventMs = now
+                st.lastRepeatCount = 1
             }
-            st.ring.addLast(line)
             st.dirty = true
-            val now = System.currentTimeMillis()
             if (appCtx != null && (flushNow || now - st.lastFlushMs >= 4_000L)) {
                 st.lastFlushMs = now
                 shouldFlush = true
@@ -153,6 +292,9 @@ object DriveDiagnosticsLog {
                 st.ring.clear()
                 st.loadedFromDisk = true
                 st.dirty = false
+                st.lastTag = ""
+                st.lastDetail = ""
+                st.lastRepeatCount = 1
             }
         }
         ioExec.execute {
@@ -162,28 +304,156 @@ object DriveDiagnosticsLog {
                 } catch (_: Throwable) {
                 }
             }
+            if (channel == null) {
+                try {
+                    val dir = File(appCtx.cacheDir, EXPORT_DIR_NAME)
+                    if (dir.exists()) dir.listFiles()?.forEach { it.delete() }
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
-    fun buildShareableReport(context: Context, channel: DiagChannel = DiagChannel.DRIVE): String {
+    fun buildShareableReport(
+        context: Context,
+        channel: DiagChannel = DiagChannel.DRIVE,
+        forFileExport: Boolean = false
+    ): String {
         val appCtx = context.applicationContext
-        val snapshot: List<String> = synchronized(lock) {
+        val snapshot: List<String> = readChannelSnapshot(appCtx, channel)
+        val sb = StringBuilder(8192)
+        appendCommonHeader(appCtx, sb, channel.label)
+        appendChannelStatusLine(appCtx, sb, channel)
+
+        if (channel == DiagChannel.CRASHES) {
+            val crashText = readCrashHistory(appCtx)
+            sb.append("\n--- Fatal Crash History ---\n")
+            if (crashText.isBlank()) {
+                sb.append("(No fatal crashes recorded — clean run!)\n")
+            } else {
+                sb.append(crashText).append('\n')
+            }
+        } else {
+            appendScorecardAndIssues(appCtx, sb, snapshot, includeCrashCount = true)
+            sb.append("\n--- ").append(channel.label).append(" Timeline (").append(snapshot.size).append(" events) ---\n")
+            if (snapshot.isEmpty()) {
+                sb.append("(No events recorded in this module yet)\n")
+            } else {
+                val linesText = snapshot.joinToString("\n")
+                sb.append(linesText).append('\n')
+            }
+        }
+
+        val logcatSnippet = captureOwnProcessLogcat(
+            maxLines = if (forFileExport) 150 else 50,
+            maxChars = if (forFileExport) 24_000 else 5_500
+        )
+        if (logcatSnippet.isNotBlank()) {
+            sb.append("\n--- Filtered System Logcat (warnings, errors & BeatWall) ---\n")
+            sb.append(logcatSnippet).append('\n')
+        }
+
+        val raw = scrubSecrets(sb.toString())
+        return if (forFileExport) raw else trimCompleteLinesTail(raw, MAX_COPY_CHARS)
+    }
+
+    fun buildFullBundleReport(context: Context): String {
+        val appCtx = context.applicationContext
+        val sb = StringBuilder(32_768)
+        appendCommonHeader(appCtx, sb, "FULL BLACK-BOX BUNDLE")
+        val brainLines = readChannelSnapshot(appCtx, DiagChannel.BRAIN)
+        val driveLines = readChannelSnapshot(appCtx, DiagChannel.DRIVE)
+        val combinedForScore = brainLines + driveLines
+        appendScorecardAndIssues(appCtx, sb, combinedForScore, includeCrashCount = true)
+
+        for (ch in DiagChannel.values()) {
+            sb.append("\n========================================\n")
+            sb.append("MODULE: ").append(ch.label).append('\n')
+            appendChannelStatusLine(appCtx, sb, ch)
+            if (ch == DiagChannel.CRASHES) {
+                val crashText = readCrashHistory(appCtx)
+                if (crashText.isBlank()) {
+                    sb.append("(No fatal crashes recorded — clean run!)\n")
+                } else {
+                    sb.append(crashText).append('\n')
+                }
+            } else {
+                val lines = readChannelSnapshot(appCtx, ch)
+                sb.append("Events: ").append(lines.size).append('\n')
+                if (lines.isEmpty()) {
+                    sb.append("(No events recorded in this module yet)\n")
+                } else {
+                    for (line in lines) sb.append(line).append('\n')
+                }
+            }
+        }
+
+        val logcatSnippet = captureOwnProcessLogcat(maxLines = 180, maxChars = 28_000)
+        sb.append("\n========================================\n")
+        sb.append("FILTERED SYSTEM LOGCAT (warnings, errors & BeatWall)\n")
+        if (logcatSnippet.isBlank()) {
+            sb.append("(Clean — no warnings or errors in own-process logcat)\n")
+        } else {
+            sb.append(logcatSnippet).append('\n')
+        }
+        return scrubSecrets(sb.toString())
+    }
+
+    fun exportReportToTempFile(context: Context, channel: DiagChannel? = null): File? {
+        val appCtx = context.applicationContext
+        return try {
+            cleanupOldExports(appCtx)
+            val dir = File(appCtx.cacheDir, EXPORT_DIR_NAME)
+            if (!dir.exists()) dir.mkdirs()
+            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val tag = channel?.name?.lowercase(Locale.US) ?: "full"
+            val file = File(dir, "BeatWall_BlackBox_${tag}_$ts.txt")
+            val content = if (channel == null) {
+                buildFullBundleReport(appCtx)
+            } else {
+                buildShareableReport(appCtx, channel, forFileExport = true)
+            }
+            file.writeText(content, Charsets.UTF_8)
+            file
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun cleanupOldExports(appCtx: Context) {
+        try {
+            val dir = File(appCtx.cacheDir, EXPORT_DIR_NAME)
+            if (!dir.exists()) return
+            val cutoff = System.currentTimeMillis() - EXPORT_MAX_AGE_MS
+            dir.listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoff) f.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun readChannelSnapshot(appCtx: Context, channel: DiagChannel): List<String> =
+        synchronized(lock) {
             val st = channels[channel] ?: ChannelState()
             if (!st.loadedFromDisk) loadFromDiskLocked(appCtx, channel, st)
             st.ring.toList()
         }
-        val sb = StringBuilder(6144)
+
+    private fun readCrashHistory(appCtx: Context): String = try {
+        val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
+        if (f.exists()) f.readText().trim() else ""
+    } catch (_: Throwable) {
+        ""
+    }
+
+    private fun appendCommonHeader(appCtx: Context, sb: StringBuilder, title: String) {
         val pkgInfo = try {
             appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
         } catch (_: Throwable) {
             null
         }
-        val verName = pkgInfo?.versionName ?: "31.2.1"
-        val verCode = try {
-            pkgInfo?.longVersionCode ?: 233L
-        } catch (_: Throwable) {
-            233L
-        }
+        val verName = pkgInfo?.versionName ?: "?"
+        val verCode = try { pkgInfo?.longVersionCode ?: 0L } catch (_: Throwable) { 0L }
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val screenOn = try { pm?.isInteractive == true } catch (_: Throwable) { true }
         val battUnrestricted = try { pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true } catch (_: Throwable) { false }
@@ -199,13 +469,8 @@ object DriveDiagnosticsLog {
             -1
         }
         val btDev = getConnectedBluetoothAudioDeviceName(appCtx)
-        val live = try {
-            MediaSessionTracker.getInstance(appCtx).getCurrentState()
-        } catch (_: Throwable) {
-            null
-        }
 
-        sb.append("=== BeatWall Black-Box [").append(channel.label).append("] ===\n")
+        sb.append("=== BeatWall Black-Box [").append(title).append("] ===\n")
         sb.append("App: v").append(verName).append(" (").append(verCode).append(")")
             .append(" · ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
             .append(" · Android ").append(Build.VERSION.RELEASE)
@@ -216,7 +481,14 @@ object DriveDiagnosticsLog {
             .append(" · batt=").append(battPct).append("%")
             .append(" · battUnrestricted=").append(battUnrestricted)
             .append(" · thermal=").append(thermal).append("\n")
+    }
 
+    private fun appendChannelStatusLine(appCtx: Context, sb: StringBuilder, channel: DiagChannel) {
+        val live = try {
+            MediaSessionTracker.getInstance(appCtx).getCurrentState()
+        } catch (_: Throwable) {
+            null
+        }
         when (channel) {
             DiagChannel.DRIVE -> {
                 val ui = appCtx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -233,14 +505,14 @@ object DriveDiagnosticsLog {
                     .append(" · carUi=").append(carUi)
                     .append(" · route=").append(SpotifyPrefsStore.getRecentAudioRouteContext(appCtx))
                     .append(" · playing=").append(live?.isPlaying == true)
-                    .append(" · title='").append(live?.title?.take(32) ?: "(none)").append("'\n")
+                    .append(" · title='").append(live?.title?.take(48) ?: "(none)").append("'\n")
             }
             DiagChannel.LYRICS -> {
                 val synced = live?.lyrics?.any { it.timeMs > 0L } == true
                 val posMs = try { live?.currentPositionMs() ?: 0L } catch (_: Throwable) { 0L }
                 val nlsEnabled = try { MediaListenerService.isEnabled(appCtx) } catch (_: Throwable) { false }
-                sb.append("Track: title='").append(live?.title?.take(42) ?: "(none)")
-                    .append("' · artist='").append(live?.artist?.take(32) ?: "")
+                sb.append("Track: title='").append(live?.title?.take(60) ?: "(none)")
+                    .append("' · artist='").append(live?.artist?.take(40) ?: "")
                     .append("' · pkg=").append(live?.packageName ?: "(none)")
                     .append(" · playing=").append(live?.isPlaying == true)
                     .append(" · pos=").append(posMs).append("/").append(live?.durationMs ?: 0L).append("ms")
@@ -285,37 +557,77 @@ object DriveDiagnosticsLog {
                 sb.append("CrashGuard: active=").append(crashHandlerInstalled.get()).append("\n")
             }
         }
+    }
 
-        if (channel == DiagChannel.CRASHES) {
-            val crashText = try {
-                val f = File(appCtx.filesDir, DiagChannel.CRASHES.fileName)
-                if (f.exists()) f.readText().trim() else ""
-            } catch (_: Throwable) {
-                ""
-            }
-            sb.append("\n--- Fatal Crash History ---\n")
-            if (crashText.isBlank()) {
-                sb.append("(No fatal crashes recorded — clean run!)\n")
-            } else {
-                sb.append(crashText).append('\n')
-            }
-        } else {
-            sb.append("\n--- ").append(channel.label).append(" Timeline (").append(snapshot.size).append(" events) ---\n")
-            if (snapshot.isEmpty()) {
-                sb.append("(No events recorded in this module yet)\n")
-            } else {
-                for (line in snapshot) {
-                    sb.append(line).append('\n')
+    private fun appendScorecardAndIssues(
+        appCtx: Context,
+        sb: StringBuilder,
+        lines: List<String>,
+        includeCrashCount: Boolean
+    ) {
+        var rollOk = 0
+        var rollFail = 0
+        var rollDtSum = 0L
+        var rollDtCount = 0
+        var instantHits = 0
+        var aiGemini = 0
+        var aiGroq = 0
+        var aiErr = 0
+        var aaResumes = 0
+
+        val issues = ArrayList<String>(12)
+        for (l in lines) {
+            if (l.contains("[ROLL]")) {
+                if (l.contains("ok=true")) rollOk++ else if (l.contains("ok=false")) rollFail++
+                if (l.contains("instant tracks")) instantHits++
+                val m = rollDtRegex.find(l)
+                val ms = m?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (ms != null && ms in 1L..120_000L) {
+                    rollDtSum += ms
+                    rollDtCount++
                 }
             }
+            if (l.contains("[AI_MOOD_PLAN]") || l.contains("[AI_CURATE]") || l.contains("[AI_PLAN]")) {
+                if (l.contains("tier=gemini")) aiGemini++
+                else if (l.contains("tier=Groq")) aiGroq++
+            }
+            if (l.contains("[AI_ERR]")) aiErr++
+            if (l.contains("Auto-resumed after Gemini/Voice")) aaResumes++
+
+            if (issueKeywords.any { l.contains(it) }) {
+                issues.add(l)
+            }
         }
 
-        val logcatSnippet = captureOwnProcessLogcat()
-        if (logcatSnippet.isNotBlank()) {
-            sb.append("\n--- Own-Process System Logcat (last 80 lines) ---\n")
-            sb.append(logcatSnippet)
+        val avgMsStr = if (rollDtCount > 0) "${rollDtSum / rollDtCount}ms" else "-"
+        val crashCount = if (includeCrashCount) {
+            val ct = readCrashHistory(appCtx)
+            if (ct.isBlank()) 0 else ct.split("=== CRASH ").size - 1
+        } else 0
+
+        sb.append("Scorecard: Rolls=").append(rollOk).append("ok/").append(rollFail).append("fail")
+            .append(" (avg ").append(avgMsStr).append(", instant=").append(instantHits).append(")")
+            .append(" · AI=Gemini:").append(aiGemini).append("/Groq:").append(aiGroq).append("/Err:").append(aiErr)
+            .append(" · AA_Resumes=").append(aaResumes)
+            .append(" · Crashes=").append(crashCount).append("\n")
+
+        if (issues.isNotEmpty()) {
+            val recentIssues = issues.takeLast(8)
+            sb.append("\n--- Key Issues & Marks (").append(recentIssues.size).append(") ---\n")
+            for (il in recentIssues) sb.append(il).append('\n')
         }
-        return sb.toString()
+    }
+
+    private fun trimCompleteLinesTail(text: String, maxChars: Int): String {
+        if (text.length <= maxChars) return text
+        val cut = text.length - maxChars
+        val nl = text.indexOf('\n', cut)
+        val header = "[... older lines trimmed for chat copy — use Share Full .txt for complete log ...]\n"
+        return if (nl in cut until text.length) {
+            header + text.substring(nl + 1)
+        } else {
+            text.takeLast(maxChars)
+        }
     }
 
     private fun getConnectedBluetoothAudioDeviceName(appCtx: Context): String {
@@ -363,36 +675,52 @@ object DriveDiagnosticsLog {
         }
     }
 
-    private fun captureOwnProcessLogcat(): String {
+    private fun isUsefulLogcatLine(line: String): Boolean {
+        if (line.isBlank()) return false
+        if (noisyLogcatMarkers.any { line.contains(it) }) return false
+        if (line.contains(" W/") || line.contains(" E/") || line.contains(" F/")) return true
+        return signalLogcatMarkers.any { line.contains(it) }
+    }
+
+    private fun captureOwnProcessLogcat(maxLines: Int = 50, maxChars: Int = 5_500): String {
         var proc: java.lang.Process? = null
         return try {
             val pid = Process.myPid().toString()
-            proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "80", "--pid=$pid")
+            proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", "300", "--pid=$pid")
                 .redirectErrorStream(true)
                 .start()
             val pRef = proc
             val killer = Thread({
                 try {
-                    Thread.sleep(1500L)
+                    Thread.sleep(2000L)
                     if (pRef.isAlive) pRef.destroyForcibly()
                 } catch (_: Throwable) {
                 }
             }, "BeatWall-LogcatGuard").apply { isDaemon = true }
             killer.start()
-            val sb = StringBuilder(4096)
-            val buf = CharArray(2048)
-            pRef.inputStream.bufferedReader().use { reader ->
-                var total = 0
-                while (total < 12_288) {
-                    val n = reader.read(buf)
-                    if (n <= 0) break
-                    val take = minOf(n, 12_288 - total)
-                    sb.append(buf, 0, take)
-                    total += take
+
+            // Always read to the END (newest lines) into a rolling line ring so the tail is never lost!
+            val kept = ArrayDeque<String>(maxLines + 4)
+            pRef.inputStream.bufferedReader().useLines { seq ->
+                for (rawLine in seq) {
+                    val clean = sanitize(rawLine)
+                    if (!isUsefulLogcatLine(clean)) continue
+                    if (kept.size >= maxLines) kept.removeFirst()
+                    kept.addLast(clean.take(400))
                 }
             }
             pRef.waitFor(300L, TimeUnit.MILLISECONDS)
-            sb.toString().replace(bearerScrubRegex, "Bearer [REDACTED]").takeLast(10_000)
+
+            // Trim from the front on complete line boundaries only
+            var totalChars = 0
+            val finalLines = ArrayDeque<String>(kept.size)
+            for (l in kept.asReversed()) {
+                val addLen = l.length + 1
+                if (totalChars + addLen > maxChars && finalLines.isNotEmpty()) break
+                finalLines.addFirst(l)
+                totalChars += addLen
+            }
+            finalLines.joinToString("\n")
         } catch (_: Throwable) {
             ""
         } finally {
