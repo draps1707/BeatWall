@@ -947,9 +947,17 @@ object SpotifyPrefsStore {
         AiDjBrain.clearCooldowns()
     }
 
-    fun getGeminiModelId(context: Context): String =
-        prefs(context).getString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
+    fun getGeminiModelId(context: Context): String {
+        val saved = prefs(context).getString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL)
             .orEmpty().trim().ifBlank { DEFAULT_GEMINI_MODEL }
+        if (saved.equals("gemini-3.1-flash-lite", ignoreCase = true) ||
+            saved.equals("gemini-3.1-flash-lite-preview", ignoreCase = true)
+        ) {
+            prefs(context).edit().putString(KEY_GEMINI_MODEL_ID, DEFAULT_GEMINI_MODEL).apply()
+            return DEFAULT_GEMINI_MODEL
+        }
+        return saved
+    }
 
     fun setGeminiModelId(context: Context, model: String) {
         val clean = model.trim().ifBlank { DEFAULT_GEMINI_MODEL }

@@ -78,7 +78,7 @@ object AiDjBrain {
         val timeWin = MoodDialMatrix.detectLiveWindow(context).label
         val prompt = buildPlannerPrompt(rawQuery, modeFilter, nowTitle, nowArtist, route, timeWin)
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_300, groqBudgetMs = 1_050)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
         val jsonText = aiRes?.second
         val usedTier = aiRes?.first ?: "Local"
         if (jsonText.isNullOrBlank()) {
@@ -168,7 +168,7 @@ TASK:
 Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_450, groqBudgetMs = 950)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_200, groqBudgetMs = 2_200)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -245,7 +245,7 @@ Generate 2 fresh, non-repetitive Spotify search queries for this mood emphasizin
 Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_050, groqBudgetMs = 850)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -303,7 +303,7 @@ Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 1_100, groqBudgetMs = 900)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -485,7 +485,7 @@ Return ONLY valid JSON:
             .filter { it.isNotBlank() }
             .distinct()
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (isHealthTest) 2_600 else 1_050
+        val perAttemptCap = if (isHealthTest) 3_000 else 2_600
         for (model in ordered) {
             if (isModelCooledDown("gemini:$model")) continue
             val remaining = (deadline - System.currentTimeMillis()).toInt()
@@ -535,7 +535,7 @@ Return ONLY valid JSON:
                 ))
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.25)
-                    put("maxOutputTokens", 768)
+                    put("maxOutputTokens", 1024)
                     put("responseMimeType", "application/json")
                     if (cleanModel.startsWith("gemini-3", ignoreCase = true)) {
                         put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
@@ -544,7 +544,7 @@ Return ONLY valid JSON:
             }
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = if (isHealthTest) minOf(timeoutMs, 2_000) else minOf(timeoutMs, 800)
+                connectTimeout = if (isHealthTest) minOf(timeoutMs, 2_000) else minOf(timeoutMs, 1_500)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -593,7 +593,7 @@ Return ONLY valid JSON:
             val payload = JSONObject().apply {
                 put("model", cleanModel)
                 put("temperature", 0.2)
-                put("max_completion_tokens", 700)
+                put("max_completion_tokens", 1200)
                 if (cleanModel.contains("gpt-oss", ignoreCase = true)) {
                     put("reasoning_effort", "low")
                 }
@@ -605,7 +605,7 @@ Return ONLY valid JSON:
             }
             val conn = (URL(GROQ_CHAT_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = minOf(timeoutMs, 550)
+                connectTimeout = minOf(timeoutMs, 1_000)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
