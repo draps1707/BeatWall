@@ -55,6 +55,13 @@ object WeatherClient {
     private val inFlight = AtomicBoolean(false)
     @Volatile private var cachedState: WeatherState? = null
     @Volatile private var lastCheckMs = 0L
+    @Volatile private var consecutiveFailures = 0
+
+    private fun computeRetryBackoffMs(): Long = when (consecutiveFailures) {
+        1 -> 5 * 60 * 1000L
+        2 -> 15 * 60 * 1000L
+        else -> 30 * 60 * 1000L
+    }
 
     fun getCachedOrRefresh(context: Context, lat: Double, lon: Double): WeatherState {
         val now = System.currentTimeMillis()
@@ -117,6 +124,7 @@ object WeatherClient {
                             gusts, wdir, cLow, cHigh, temp, vis, precip, code
                         )
                         cachedState = st
+                        consecutiveFailures = 0
                         lastCheckMs = System.currentTimeMillis()
                         com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
                             context.applicationContext,
@@ -148,7 +156,8 @@ object WeatherClient {
                             "ok=false http=${conn.responseCode}",
                             channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                         )
-                        lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
+                        consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(3)
+                        lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - computeRetryBackoffMs())
                     }
                 } catch (e: Exception) {
                     com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
@@ -157,7 +166,8 @@ object WeatherClient {
                         "ok=false err=${e.javaClass.simpleName}",
                         channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
                     )
-                    lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - 5 * 60 * 1000L)
+                    consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(3)
+                    lastCheckMs = System.currentTimeMillis() - (CACHE_TTL_MS - computeRetryBackoffMs())
                 } finally {
                     try { conn?.disconnect() } catch (_: Exception) {}
                     inFlight.set(false)

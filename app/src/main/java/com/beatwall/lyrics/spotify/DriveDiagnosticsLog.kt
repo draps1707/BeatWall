@@ -176,7 +176,7 @@ object DriveDiagnosticsLog {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                val ts = (timeFmt.get() ?: SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)).format(Date())
                 val pkgInfo = try {
                     appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
                 } catch (_: Throwable) {

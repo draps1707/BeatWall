@@ -28,9 +28,18 @@ object ReccoBeatsClient {
 
     private const val BASE_URL = "https://api.reccobeats.com/v1"
     private const val MAX_CACHE_ENTRIES = 600
-    private val physicsCache = ConcurrentHashMap<String, TrackAudioPhysics>()
+    private const val FAILURE_COOLDOWN_MS = 60_000L
+    private val cacheLock = Any()
+    private val physicsCache = object : LinkedHashMap<String, TrackAudioPhysics>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackAudioPhysics>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
+        }
+    }
+    @Volatile private var cooldownUntilMs: Long = 0L
 
-    fun getCachedPhysics(spotifyId: String): TrackAudioPhysics? = physicsCache[spotifyId]
+    fun getCachedPhysics(spotifyId: String): TrackAudioPhysics? = synchronized(cacheLock) {
+        physicsCache[spotifyId]
+    }
 
     fun fetchAudioFeaturesBatch(
         spotifyIds: List<String>,
@@ -41,11 +50,13 @@ object ReccoBeatsClient {
 
         val result = HashMap<String, TrackAudioPhysics>(unique.size)
         val missing = ArrayList<String>()
-        for (id in unique) {
-            val cached = physicsCache[id]
-            if (cached != null) result[id] = cached else missing.add(id)
+        synchronized(cacheLock) {
+            for (id in unique) {
+                val cached = physicsCache[id]
+                if (cached != null) result[id] = cached else missing.add(id)
+            }
         }
-        if (missing.isEmpty()) return result
+        if (missing.isEmpty() || System.currentTimeMillis() < cooldownUntilMs) return result
 
         // ReccoBeats accepts CSV ?ids=... up to ~40 IDs per request
         val batch = missing.take(40)
@@ -79,13 +90,17 @@ object ReccoBeatsClient {
                         instrumentalness = o.optDouble("instrumentalness", 0.0).toFloat().coerceIn(0f, 1f),
                         key = o.optInt("key", -1)
                     )
-                    if (physicsCache.size > MAX_CACHE_ENTRIES) physicsCache.clear()
-                    physicsCache[spId] = phys
+                    synchronized(cacheLock) {
+                        physicsCache[spId] = phys
+                    }
                     result[spId] = phys
                 }
+                cooldownUntilMs = 0L
+            } else if (code == 429 || code >= 500) {
+                cooldownUntilMs = System.currentTimeMillis() + FAILURE_COOLDOWN_MS
             }
         } catch (_: Throwable) {
-            // Silent fail-open — BeatWall continues seamlessly without audio physics
+            cooldownUntilMs = System.currentTimeMillis() + FAILURE_COOLDOWN_MS
         } finally {
             try { conn?.disconnect() } catch (_: Throwable) {}
         }

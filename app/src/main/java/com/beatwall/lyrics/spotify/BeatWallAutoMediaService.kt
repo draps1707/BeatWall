@@ -820,7 +820,8 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     )
                 }
             }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                DriveDiagnosticsLog.record(applicationContext, "AA_CHILDREN_ERR", "parent=$parentId err=${t.javaClass.simpleName}")
             } finally {
                 try {
                     result.sendResult(items)
