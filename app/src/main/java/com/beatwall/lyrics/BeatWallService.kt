@@ -312,6 +312,8 @@ class BeatWallService : WallpaperService() {
         private val density = resources.displayMetrics.density
 
         private var visible = false
+        private var lastWpVisLogSig = ""
+        private var lastWpVisLogMs = 0L
         private var pendingScreenWakeSync = false
         private var cachedCarAudioMode = false
         private var lastCarModeCheckMs = 0L
@@ -1143,12 +1145,19 @@ class BeatWallService : WallpaperService() {
                 val prevVis = this.visible
                 this.visible = visible
                 if (visible != prevVis) {
-                    com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
-                        applicationContext,
-                        "WP_VIS",
-                        "vis=$visible mode=${auraConfig.mode.name} playing=${activeState?.isPlaying == true} hot=${deviceSense.isHot} car=${refreshCarAudioModeIfStale()}",
-                        channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
-                    )
+                    val carNow = refreshCarAudioModeIfStale()
+                    val sig = "${auraConfig.mode.name}|${activeState?.isPlaying == true}|${deviceSense.isHot}|$carNow"
+                    val nowMs = System.currentTimeMillis()
+                    if (sig != lastWpVisLogSig || nowMs - lastWpVisLogMs >= 5L * 60L * 1000L) {
+                        lastWpVisLogSig = sig
+                        lastWpVisLogMs = nowMs
+                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
+                            applicationContext,
+                            "WP_VIS",
+                            "vis=$visible mode=${auraConfig.mode.name} playing=${activeState?.isPlaying == true} hot=${deviceSense.isHot} car=$carNow",
+                            channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
+                        )
+                    }
                 }
                 if (visible) {
                     renderHandler.removeCallbacks(trimIdleBackdropsRunnable)

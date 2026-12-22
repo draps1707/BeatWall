@@ -863,13 +863,31 @@
                                 app:cornerRadius="14dp" />
                         </LinearLayout>
 
-                        <!-- Clean Uniform One UI Control Rows (Zero Rainbow Clutter) -->
+                        <!-- Collapsible Devices, Car & DJ Brain Drawer (Clean Default View) -->
                         <View
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
-                            android:layout_marginTop="16dp"
-                            android:layout_marginBottom="12dp"
+                            android:layout_marginTop="14dp"
+                            android:layout_marginBottom="8dp"
                             android:background="#18FFFFFF" />
+
+                        <TextView
+                            android:id="@+id/headerDevicesBrainAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="6dp"
+                            android:text="Devices, Car &amp; DJ Brain ▸"
+                            android:textColor="#A1A1AA"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/bodyDevicesBrainAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -950,6 +968,7 @@
                                 android:textSize="11.5sp"
                                 app:backgroundTint="#1E222D"
                                 app:cornerRadius="13dp" />
+                        </LinearLayout>
                         </LinearLayout>
 
                         <LinearLayout
@@ -1500,11 +1519,24 @@
                             android:textColor="#A1A1AA"
                             android:textSize="12sp" />
 
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/headerPulseActionsAccordion"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="horizontal">
+                            android:layout_marginTop="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="Lyric Card Actions ▸"
+                            android:textColor="#A1A1AA"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/bodyPulseActionsAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal"
+                            android:visibility="gone">
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnSaveLyricLine"
@@ -1580,10 +1612,28 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:layout_marginBottom="14dp"
+                            android:layout_marginBottom="8dp"
                             android:text="Live weather &amp; seasonal atmosphere"
                             android:textColor="#8E8E93"
                             android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/headerWeatherAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="4dp"
+                            android:text="Weather Controls ▸"
+                            android:textColor="#A1A1AA"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/bodyWeatherAccordion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -1698,6 +1748,7 @@
                             android:textSize="13sp"
                             app:backgroundTint="#2C2C2E"
                             app:cornerRadius="14dp" />
+                        </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 

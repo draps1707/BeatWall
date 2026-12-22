@@ -72,6 +72,7 @@ object SpotifyPrefsStore {
     private const val KEY_LAST_AI_CURATE_REASON = "last_ai_curate_reason_v1"
     private const val KEY_LAST_AI_CURATE_PRESET = "last_ai_curate_preset_v1"
     private const val KEY_CUSTOM_VIBE_QUERY = "custom_vibe_query_v1"
+    private const val KEY_SPOTIFY_QUOTA_UNTIL_MS = "spotify_quota_until_ms_v1"
 
     private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
     private const val THREE_DAYS_MS = 3L * 24L * 60L * 60L * 1000L
@@ -1029,5 +1030,12 @@ object SpotifyPrefsStore {
 
     fun setCustomVibeQuery(context: Context, query: String) {
         prefs(context).edit().putString(KEY_CUSTOM_VIBE_QUERY, query.trim().take(120)).apply()
+    }
+
+    fun getSpotifyQuotaCooldownUntilMs(context: Context): Long =
+        prefs(context).getLong(KEY_SPOTIFY_QUOTA_UNTIL_MS, 0L)
+
+    fun setSpotifyQuotaCooldownUntilMs(context: Context, untilMs: Long) {
+        prefs(context).edit().putLong(KEY_SPOTIFY_QUOTA_UNTIL_MS, untilMs).apply()
     }
 }

@@ -208,13 +208,40 @@ object SpotifyMoodEngine {
     // BeatWall v31.1 — Real-RTT Soft Network Guard + Dec 2026 Personal-Tier Quota Shield
     private val consecutiveSlowOrFailedCalls = AtomicInteger(0)
     @Volatile private var chokedUntilMs: Long = 0L
+    @Volatile private var appContextRef: Context? = null
+    @Volatile private var quotaHydratedFromDisk: Boolean = false
     @Volatile private var quotaExceededUntilMs: Long = 0L
     @Volatile private var playlistFieldsSupported: Boolean = true
     @Volatile private var personalTierGenresStripped: Boolean = false
     private val consecutiveEmptyGenreBatches = AtomicInteger(0)
 
     fun isNetworkChoked(): Boolean = System.currentTimeMillis() < chokedUntilMs
-    fun isQuotaExceededCooldown(): Boolean = System.currentTimeMillis() < quotaExceededUntilMs
+    fun isQuotaExceededCooldown(context: Context? = null): Boolean {
+        val ctx = context?.applicationContext ?: appContextRef
+        if (ctx != null) {
+            appContextRef = ctx
+            if (!quotaHydratedFromDisk) {
+                quotaHydratedFromDisk = true
+                val persisted = SpotifyPrefsStore.getSpotifyQuotaCooldownUntilMs(ctx)
+                if (persisted > quotaExceededUntilMs) {
+                    quotaExceededUntilMs = persisted
+                }
+            }
+        }
+        return System.currentTimeMillis() < quotaExceededUntilMs
+    }
+
+    private fun recordQuotaCooldown(coolSec: Long, methodTag: String, rawRetryHdr: Long) {
+        val until = System.currentTimeMillis() + coolSec * 1000L
+        quotaExceededUntilMs = maxOf(quotaExceededUntilMs, until)
+        quotaHydratedFromDisk = true
+        val ctx = appContextRef
+        if (ctx != null) {
+            SpotifyPrefsStore.setSpotifyQuotaCooldownUntilMs(ctx, quotaExceededUntilMs)
+        }
+        val coolMin = (coolSec + 59L) / 60L
+        DriveDiagnosticsLog.record(ctx, "QUOTA_429", "$methodTag retryAfter=${rawRetryHdr}s cooldown=${coolMin}m", flushNow = true, channel = DiagChannel.BRAIN)
+    }
 
     private fun recordNetworkOutcome(elapsedMs: Long, failed: Boolean) {
         if (failed || elapsedMs > 1_800L) {
@@ -1410,8 +1437,11 @@ object SpotifyMoodEngine {
                 "Open BeatWall Settings → Spotify MoodDial to connect once"
             )
         }
-        // BeatWall v31.1 — Instant dead-zone / captive-portal offline fallback (< 5 ms)
-        if (!hasValidatedInternet(context)) {
+        appContextRef = context.applicationContext
+        // BeatWall v31.5.9 — Instant dead-zone / Spotify-429 cached fallback (< 5 ms, zero wasted AI/API calls)
+        val noNetNow = !hasValidatedInternet(context)
+        val quotaCooldownNow = !noNetNow && isQuotaExceededCooldown(context)
+        if (noNetNow || quotaCooldownNow) {
             val curWin = MoodDialMatrix.detectLiveWindow(context)
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                 .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
@@ -1419,21 +1449,28 @@ object SpotifyMoodEngine {
             val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                 ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
             if (!fallbackUri.isNullOrBlank()) {
+                val badgePrefix = if (quotaCooldownNow) "Cached" else "Offline"
                 if (cached.isNotEmpty()) {
                     publishActiveQueue(
                         context,
-                        "Offline · ${preset.shortLabel}",
+                        "$badgePrefix · ${preset.shortLabel}",
                         cached.map { QueueTrackItem(it.first, it.second, it.third) }
                     )
                 }
                 val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                     sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                 if (woke) {
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=noNet", flushNow = true, channel = DiagChannel.BRAIN)
-                    return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
+                    val reason = if (quotaCooldownNow) "quota429" else "noNet"
+                    val msg = if (quotaCooldownNow) "Cached Mix (Spotify cooldown) · ${preset.shortLabel}" else "Offline Cache · ${preset.shortLabel}"
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=$reason", flushNow = true, channel = DiagChannel.BRAIN)
+                    return MoodLaunchResult(true, msg, preset.shortLabel, cached.size)
                 }
             }
-            return MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+            return if (quotaCooldownNow) {
+                MoodLaunchResult(false, "Spotify rate-limit cooldown active — open Spotify directly or retry later")
+            } else {
+                MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+            }
         }
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
@@ -3202,12 +3239,14 @@ object SpotifyMoodEngine {
      */
     fun scheduleBackgroundPreWarm(context: Context, delayMs: Long = 3000L) {
         val appCtx = context.applicationContext
+        appContextRef = appCtx
         if (!SpotifyPrefsStore.isConnected(appCtx)) return
         if (isLowBatteryOrPowerSaver(appCtx)) return
-        if (isQuotaExceededCooldown() || isNetworkChoked() || !hasValidatedInternet(appCtx)) return
-        val topIds = (listOf(MoodPreset.AUTO_PILOT.id) + SpotifyPrefsStore.getTopUsedMoodIds(appCtx, limit = 3)).distinct().take(3)
+        if (isQuotaExceededCooldown(appCtx) || isNetworkChoked() || !hasValidatedInternet(appCtx)) return
+        // BeatWall v31.5.8: Prewarm BeatFlow only at a calm 5-min cadence to stay well under Spotify API limits
+        val topIds = listOf(MoodPreset.AUTO_PILOT.id)
         val nowMs = System.currentTimeMillis()
-        if (nowMs - lastPreWarmAttemptAtMs < 30_000L) return
+        if (nowMs - lastPreWarmAttemptAtMs < 5L * 60L * 1000L) return
         if (nowMs - lastLiveRollAtMs < 20_000L && delayMs < 10_000L) return
         val liveWinName = MoodDialMatrix.detectMicroSlot(appCtx).name
         val staleId = topIds.firstOrNull { id ->
@@ -3222,7 +3261,7 @@ object SpotifyMoodEngine {
                 val isCarEarly = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
                 val effectiveDelay = if (isCarEarly) maxOf(delayMs, 12_000L) else delayMs
                 if (effectiveDelay > 0L) delay(effectiveDelay)
-                if (isLowBatteryOrPowerSaver(appCtx)) return@launch
+                if (isLowBatteryOrPowerSaver(appCtx) || isQuotaExceededCooldown()) return@launch
                 val token = SpotifyAuthManager.getValidAccessToken(appCtx) ?: return@launch
                 val preset = MoodPreset.fromId(staleId)
                 var plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
@@ -3292,6 +3331,7 @@ object SpotifyMoodEngine {
                 }
 
                 val pwVerifiedIds = (miningRes.tracks + albumFound).map { it.id }.toHashSet()
+                if (isQuotaExceededCooldown()) return@launch
                 val candidates = (miningRes.tracks + albumFound + searchFound).distinctBy { it.id }
                 if (candidates.isEmpty()) return@launch
                 fetchArtistGenresBatch(token, candidates.map { it.primaryArtistId }.distinct().take(50))
@@ -3804,6 +3844,7 @@ object SpotifyMoodEngine {
     }
 
     private fun apiGet(token: String, urlStr: String): String? {
+        if (isQuotaExceededCooldown()) return null
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -3824,8 +3865,7 @@ object SpotifyMoodEngine {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
-                        quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
-                        DriveDiagnosticsLog.record(null, "QUOTA_429", "GET retryAfter=${hdr}s cooldown=15m", channel = DiagChannel.BRAIN)
+                        recordQuotaCooldown(hdr.coerceIn(60L, 3600L), "GET", hdr)
                         return null
                     }
                     if (attempt == 0) {
@@ -3850,6 +3890,7 @@ object SpotifyMoodEngine {
     }
 
     private fun apiSend(token: String, method: String, urlStr: String, jsonBody: String): Pair<Int, String?> {
+        if (isQuotaExceededCooldown()) return Pair(429, null)
         for (attempt in 0..1) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
@@ -3880,8 +3921,7 @@ object SpotifyMoodEngine {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
-                        quotaExceededUntilMs = System.currentTimeMillis() + 15L * 60L * 1000L
-                        DriveDiagnosticsLog.record(null, "QUOTA_429", "$method retryAfter=${hdr}s cooldown=15m", channel = DiagChannel.BRAIN)
+                        recordQuotaCooldown(hdr.coerceIn(60L, 3600L), method, hdr)
                         return Pair(429, errBody)
                     }
                     if (attempt == 0) {

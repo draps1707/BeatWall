@@ -80,7 +80,7 @@ object AiDjBrain {
         val timeWin = MoodDialMatrix.detectLiveWindow(context).label
         val prompt = buildPlannerPrompt(rawQuery, modeFilter, nowTitle, nowArtist, route, timeWin)
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_500, groqBudgetMs = 1_800)
         val jsonText = aiRes?.second
         val usedTier = aiRes?.first ?: "Local"
         if (jsonText.isNullOrBlank()) {
@@ -170,7 +170,7 @@ TASK:
 Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_200, groqBudgetMs = 2_200)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 5_500, groqBudgetMs = 2_200)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -247,7 +247,7 @@ Generate 2 fresh, non-repetitive Spotify search queries for this mood emphasizin
 Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_500, groqBudgetMs = 1_800)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -305,7 +305,7 @@ Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
 """.trimIndent()
 
-        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 3_200, groqBudgetMs = 1_800)
+        val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_500, groqBudgetMs = 1_800)
         val usedTier = aiRes?.first ?: "Skip"
         val rawJson = aiRes?.second
         val dt = System.currentTimeMillis() - t0
@@ -341,7 +341,7 @@ Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","qu
         val gKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val gModel = SpotifyPrefsStore.getGeminiModelId(context)
         if (gKey.isNotBlank()) {
-            val res = callGeminiWaterfall(gKey, gModel, "Return JSON {\"ok\":true}", totalBudgetMs = 6_000, isHealthTest = true)
+            val res = callGeminiWaterfall(gKey, gModel, "Return JSON {\"ok\":true}", totalBudgetMs = 8_000, isHealthTest = true)
             if (res != null) {
                 parts.add("Gemini (${res.first}) ✓")
             } else {
@@ -496,7 +496,7 @@ Return ONLY valid JSON:
             .filter { it.isNotBlank() }
             .distinct()
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (isHealthTest) 3_000 else 2_600
+        val perAttemptCap = 3_500
         for (model in ordered) {
             if (isModelCooledDown("gemini:$model")) continue
             val remaining = (deadline - System.currentTimeMillis()).toInt()

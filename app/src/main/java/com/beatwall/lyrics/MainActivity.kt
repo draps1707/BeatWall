@@ -689,6 +689,24 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             "Wallpaper API Keys (Saved) ▾",
             "Wallpaper API Keys (Saved) ▴"
         )
+        wireAccordion(
+            R.id.headerDevicesBrainAccordion,
+            R.id.bodyDevicesBrainAccordion,
+            "Devices, Car & DJ Brain ▸",
+            "Devices, Car & DJ Brain ▾"
+        )
+        wireAccordion(
+            R.id.headerPulseActionsAccordion,
+            R.id.bodyPulseActionsAccordion,
+            "Lyric Card Actions ▸",
+            "Lyric Card Actions ▾"
+        )
+        wireAccordion(
+            R.id.headerWeatherAccordion,
+            R.id.bodyWeatherAccordion,
+            "Weather Controls ▸",
+            "Weather Controls ▾"
+        )
         val headerSpotifySetup = findViewById<TextView>(R.id.headerSpotifySetupAccordion)
         val bodySpotifySetup = findViewById<View>(R.id.bodySpotifySetupAccordion)
         val spotifyConnectedInitially = SpotifyPrefsStore.isConnected(this)
@@ -803,11 +821,11 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         btnSensoryExtras.setOnClickListener { showSensoryExtrasDialog() }
         btnCopyDriveLog.setOnClickListener {
             val allChannels = com.beatwall.lyrics.spotify.DiagChannel.values()
-            val labels = arrayOf(
+            val topActions = arrayOf(
                 "Save Full Black-Box (.txt) to Downloads",
-                "Share Full Black-Box (.txt)",
-                "★ Mark Issue Now (Bookmark)"
-            ) + allChannels.map { it.label }.toTypedArray()
+                "★ Mark Issue Now (Bookmark)",
+                "Copy Single Module…"
+            )
 
             fun saveDiagToDownloads(picked: com.beatwall.lyrics.spotify.DiagChannel?) {
                 btnCopyDriveLog.isEnabled = false
@@ -825,34 +843,6 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 }
             }
 
-            fun shareDiagFile(picked: com.beatwall.lyrics.spotify.DiagChannel?) {
-                btnCopyDriveLog.isEnabled = false
-                moodUiScope.launch {
-                    val file = withContext(Dispatchers.IO) {
-                        com.beatwall.lyrics.spotify.DriveDiagnosticsLog.exportReportToTempFile(applicationContext, picked)
-                    }
-                    if (isDestroyed || isFinishing) return@launch
-                    btnCopyDriveLog.isEnabled = true
-                    if (file == null || !file.exists()) {
-                        Toast.makeText(this@MainActivity, "Could not export log file", Toast.LENGTH_SHORT).show()
-                        return@launch
-                    }
-                    try {
-                        val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
-                        val title = if (picked == null) "BeatWall Full Black-Box Log" else "BeatWall ${picked.label} Log"
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, title)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        startActivity(Intent.createChooser(shareIntent, "Share $title (.txt)"))
-                    } catch (_: Throwable) {
-                        Toast.makeText(this@MainActivity, "Could not open share sheet", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
             fun copyCleanChannel(picked: com.beatwall.lyrics.spotify.DiagChannel) {
                 btnCopyDriveLog.isEnabled = false
                 moodUiScope.launch {
@@ -864,7 +854,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                     try {
                         val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("BeatWall ${picked.label}", report))
-                        Toast.makeText(this@MainActivity, "${picked.label} copied (clean, no cutoffs)", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, "${picked.label} copied (clean)", Toast.LENGTH_LONG).show()
                     } catch (_: Throwable) {
                         Toast.makeText(this@MainActivity, "Could not copy log", Toast.LENGTH_SHORT).show()
                     }
@@ -873,24 +863,19 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
 
             AlertDialog.Builder(this)
                 .setTitle("BeatWall Black-Box Logs")
-                .setItems(labels) { _, which ->
+                .setItems(topActions) { _, which ->
                     when (which) {
                         0 -> saveDiagToDownloads(null)
-                        1 -> shareDiagFile(null)
-                        2 -> {
+                        1 -> {
                             com.beatwall.lyrics.spotify.DriveDiagnosticsLog.markIssueNow(applicationContext)
                             Toast.makeText(this@MainActivity, "Issue moment bookmarked in all logs", Toast.LENGTH_SHORT).show()
                         }
-                        else -> {
-                            val picked = allChannels[which - 3]
+                        2 -> {
+                            val modLabels = allChannels.map { it.label }.toTypedArray()
                             AlertDialog.Builder(this@MainActivity)
-                                .setTitle(picked.label)
-                                .setItems(arrayOf("Copy Clean (fits chat)", "Save .txt to Downloads", "Share .txt")) { _, action ->
-                                    when (action) {
-                                        0 -> copyCleanChannel(picked)
-                                        1 -> saveDiagToDownloads(picked)
-                                        else -> shareDiagFile(picked)
-                                    }
+                                .setTitle("Copy Module Log")
+                                .setItems(modLabels) { _, idx ->
+                                    copyCleanChannel(allChannels[idx])
                                 }
                                 .setNegativeButton("Cancel", null)
                                 .show()
@@ -899,7 +884,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 }
                 .setNeutralButton("Clear All Logs") { _, _ ->
                     com.beatwall.lyrics.spotify.DriveDiagnosticsLog.clear(applicationContext)
-                    Toast.makeText(this, "All logs & temp exports cleared", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "All logs cleared", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()

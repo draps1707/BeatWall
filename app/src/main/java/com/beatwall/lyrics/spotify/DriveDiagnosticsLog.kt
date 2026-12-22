@@ -91,7 +91,10 @@ object DriveDiagnosticsLog {
         "ViewPostIme",
         "Access denied finding property",
         "Creating surface for consumer",
-        "Relayout returned:"
+        "Relayout returned:",
+        "Kumiho",
+        "ImeTracker",
+        "WallpaperService"
     )
 
     private val signalLogcatMarkers = listOf(
