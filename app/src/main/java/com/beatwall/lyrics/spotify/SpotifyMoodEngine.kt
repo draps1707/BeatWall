@@ -646,24 +646,34 @@ object SpotifyMoodEngine {
             return@withContext MoodLaunchResult(false, "Connect Spotify inside BeatWall first")
         }
 
-        // BeatWall v31.1 — Instant dead-zone / captive-portal offline fallback (< 5 ms)
-        if (!hasValidatedInternet(context)) {
+        appContextRef = context.applicationContext
+        // BeatWall v31.5.10 — Instant dead-zone / Spotify-429 cached fallback (< 5 ms, zero wasted AI/API calls)
+        val csNoNet = !hasValidatedInternet(context)
+        val csQuotaCooldown = !csNoNet && isQuotaExceededCooldown(context)
+        if (csNoNet || csQuotaCooldown) {
             val cachedCustom = SpotifyPrefsStore.getCachedMoodQueue(context, "custom_last")
             val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
             val fallbackUri = cachedCustom.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                 ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
             if (!fallbackUri.isNullOrBlank()) {
+                val label = if (csQuotaCooldown) "Cached · Last Search" else "Offline · Last Search"
                 if (cachedCustom.isNotEmpty()) {
-                    publishActiveQueue(context, "Offline · Last Search", cachedCustom.map { QueueTrackItem(it.first, it.second, it.third) })
+                    publishActiveQueue(context, label, cachedCustom.map { QueueTrackItem(it.first, it.second, it.third) })
                 }
                 val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
                     sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                 if (woke) {
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=CustomSearch tracks=${cachedCustom.size} reason=noNet", flushNow = true, channel = DiagChannel.BRAIN)
-                    return@withContext MoodLaunchResult(true, "Offline Cache · Resumed last search", "Offline", cachedCustom.size)
+                    val reason = if (csQuotaCooldown) "quota429" else "noNet"
+                    val msg = if (csQuotaCooldown) "Cached Mix (Spotify cooldown) · Last Search" else "Offline Cache · Resumed last search"
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=CustomSearch tracks=${cachedCustom.size} reason=$reason", flushNow = true, channel = DiagChannel.BRAIN)
+                    return@withContext MoodLaunchResult(true, msg, if (csQuotaCooldown) "Cached" else "Offline", cachedCustom.size)
                 }
             }
-            return@withContext MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+            return@withContext if (csQuotaCooldown) {
+                MoodLaunchResult(false, "Spotify rate-limit cooldown active — open Spotify directly or retry later")
+            } else {
+                MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+            }
         }
 
         val myGen = launchGeneration.incrementAndGet()

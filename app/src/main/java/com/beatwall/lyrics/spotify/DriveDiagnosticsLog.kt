@@ -630,7 +630,7 @@ object DriveDiagnosticsLog {
                     .append(" · slot=").append(curSlot.name)
                     .append(" · connected=").append(SpotifyPrefsStore.isConnected(appCtx))
                     .append(" · online=").append(online)
-                    .append(" · quota429=").append(SpotifyMoodEngine.isQuotaExceededCooldown())
+                    .append(" · quota429=").append(SpotifyMoodEngine.isQuotaExceededCooldown(appCtx))
                     .append(" · netChoked=").append(SpotifyMoodEngine.isNetworkChoked())
                     .append(" · lastDNA=").append(SpotifyPrefsStore.getLastDnaLabel(appCtx).ifBlank { "(none)" }).append("\n")
             }
