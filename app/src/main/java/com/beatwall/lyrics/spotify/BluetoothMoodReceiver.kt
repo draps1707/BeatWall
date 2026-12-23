@@ -65,7 +65,7 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         val devLower = devName.lowercase(Locale.US)
         val matched = allowedDevices.any { saved ->
             val s = saved.trim().lowercase(Locale.US)
-            s.isNotEmpty() && (devLower == s || devLower.contains(s) || s.contains(devLower))
+            s.isNotEmpty() && (devLower == s || (devLower.length >= 4 && s.length >= 4 && (devLower.contains(s) || s.contains(devLower))))
         }
         if (!matched) return
 

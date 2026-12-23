@@ -131,14 +131,18 @@ object SpotifyMoodEngine {
         }
         pendingBgWakeContextUri = ""
         pendingBgWakeAtMs = 0L
-        val token = SpotifyAuthManager.getValidAccessToken(context) ?: return@withContext false
         var ok = false
-        for (attempt in 0 until 4) {
-            if (tryStartPlaybackWithDeviceDiscovery(token, uri, null)) {
-                ok = true
-                break
+        if (isQuotaExceededCooldown(context)) {
+            ok = wakeSpotifyViaMediaBrowser(context, uri, null)
+        } else {
+            val token = SpotifyAuthManager.getValidAccessToken(context) ?: return@withContext false
+            for (attempt in 0 until 4) {
+                if (tryStartPlaybackWithDeviceDiscovery(token, uri, null)) {
+                    ok = true
+                    break
+                }
+                delay(900L)
             }
-            delay(900L)
         }
         DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=AA_PENDING_RESUME ok=$ok", flushNow = true, channel = DiagChannel.BRAIN)
         DriveDiagnosticsLog.record(context, "AA_AUTOPLAY", "Completed pending BT roll handoff ok=$ok", flushNow = true, channel = DiagChannel.DRIVE)
@@ -281,6 +285,7 @@ object SpotifyMoodEngine {
 
     @Volatile private var cachedTasteProfile: UserTasteProfile? = null
     @Volatile private var cachedTasteAtMs: Long = 0L
+    private val isFetchingTaste = AtomicBoolean(false)
     private const val TASTE_CACHE_MS = 12L * 60L * 60L * 1000L
     @Volatile private var cachedRecentIds: Set<String> = emptySet()
     @Volatile private var cachedRecentAtMs: Long = 0L
@@ -1528,21 +1533,29 @@ object SpotifyMoodEngine {
                 val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                     .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
-                val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
+                    .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
+                val rotatedCached = if (cached.size > 1) {
+                    val diff = cached.filter { it.second.trim().lowercase(Locale.US) != nowTitleNorm }.shuffled()
+                    val same = cached.filter { it.second.trim().lowercase(Locale.US) == nowTitleNorm }
+                    diff + same
+                } else cached
+                val fallbackUri = rotatedCached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                     ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
                 if (!fallbackUri.isNullOrBlank()) {
-                    if (cached.isNotEmpty()) {
+                    if (rotatedCached.isNotEmpty()) {
                         publishActiveQueue(
                             context,
                             "Cached · ${preset.shortLabel}",
-                            cached.map { QueueTrackItem(it.first, it.second, it.third) }
+                            rotatedCached.map { QueueTrackItem(it.first, it.second, it.third) }
                         )
                     }
-                    val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
-                        sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                    val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
+                    val woke = switchedViaBrowser || sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                     if (woke) {
-                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=weakSignal", flushNow = true, channel = DiagChannel.BRAIN)
-                        return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, cached.size)
+                        val msg = if (switchedViaBrowser) "Offline Cache · ${preset.shortLabel}" else "Offline — resumed current track"
+                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
+                        return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
                     }
                 }
                 return MoodLaunchResult(false, "Weak mobile signal — tap again to roll")
@@ -2731,10 +2744,14 @@ object SpotifyMoodEngine {
         if (cached != null && now - cachedTasteAtMs < TASTE_CACHE_MS) {
             return cached
         }
+        if (isQuotaExceededCooldown() || !isFetchingTaste.compareAndSet(false, true)) {
+            return cached ?: UserTasteProfile(emptySet(), emptyList())
+        }
 
         val affinityArtists = HashSet<String>()
         val personalTracks = ArrayList<SpotifyTrackCandidate>()
 
+        try {
         coroutineScope {
             val followedDef = async(Dispatchers.IO) {
                 val out = HashSet<String>()
@@ -2845,6 +2862,9 @@ object SpotifyMoodEngine {
             cachedTasteAtMs = now
         }
         return profile
+        } finally {
+            isFetchingTaste.set(false)
+        }
     }
 
     private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): Pair<String?, String> {
