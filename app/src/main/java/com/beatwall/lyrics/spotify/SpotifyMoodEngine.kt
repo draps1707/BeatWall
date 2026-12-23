@@ -1475,24 +1475,36 @@ object SpotifyMoodEngine {
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
                 .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
             val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
-            val fallbackUri = cached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
+            val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
+                .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
+            val rotatedCached = if (cached.size > 1) {
+                val diff = cached.filter { it.second.trim().lowercase(Locale.US) != nowTitleNorm }.shuffled()
+                val same = cached.filter { it.second.trim().lowercase(Locale.US) == nowTitleNorm }
+                diff + same
+            } else cached
+            val fallbackUri = rotatedCached.firstOrNull()?.first?.takeIf { it.isNotBlank() }
                 ?: savedPlId.takeIf { it.isNotBlank() }?.let { "spotify:playlist:$it" }
             if (!fallbackUri.isNullOrBlank()) {
                 val badgePrefix = if (quotaCooldownNow) "Cached" else "Offline"
-                if (cached.isNotEmpty()) {
+                if (rotatedCached.isNotEmpty()) {
                     publishActiveQueue(
                         context,
                         "$badgePrefix · ${preset.shortLabel}",
-                        cached.map { QueueTrackItem(it.first, it.second, it.third) }
+                        rotatedCached.map { QueueTrackItem(it.first, it.second, it.third) }
                     )
                 }
-                val woke = wakeSpotifyViaMediaBrowser(context, fallbackUri, null) ||
-                    sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
+                val woke = switchedViaBrowser || sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
                 if (woke) {
                     val reason = if (quotaCooldownNow) "quota429" else "noNet"
-                    val msg = if (quotaCooldownNow) "Cached Mix (Spotify cooldown) · ${preset.shortLabel}" else "Offline Cache · ${preset.shortLabel}"
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached.size} reason=$reason", flushNow = true, channel = DiagChannel.BRAIN)
-                    return MoodLaunchResult(true, msg, preset.shortLabel, cached.size)
+                    val msg = when {
+                        quotaCooldownNow && switchedViaBrowser -> "Cached Mix (Spotify cooldown) · ${preset.shortLabel}"
+                        quotaCooldownNow -> "Spotify cooldown — resumed current track"
+                        switchedViaBrowser -> "Offline Cache · ${preset.shortLabel}"
+                        else -> "Offline — resumed current track"
+                    }
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=$reason switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
+                    return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
                 }
             }
             return if (quotaCooldownNow) {
@@ -1993,6 +2005,18 @@ object SpotifyMoodEngine {
             val fallbackStarted = wakeAndPlaySpotifyContext(context, token, "spotify:playlist:$playlistId", playlistId)
             if (fallbackStarted) {
                 return MoodLaunchResult(true, "Resumed BeatWall Mix (weak signal)", plan.dnaSummary, ordered.size)
+            }
+            val is429 = repErr.contains("429") || isQuotaExceededCooldown(context)
+            if (is429) {
+                val cached429 = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
+                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window) }
+                val uri429 = cached429.shuffled().firstOrNull()?.first?.takeIf { it.isNotBlank() }
+                    ?: "spotify:playlist:$playlistId"
+                if (wakeSpotifyViaMediaBrowser(context, uri429, null)) {
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${cached429.size} reason=quota429_postReplace switched=true", flushNow = true, channel = DiagChannel.BRAIN)
+                    return MoodLaunchResult(true, "Cached Mix (Spotify cooldown) · ${preset.shortLabel}", plan.dnaSummary, cached429.size)
+                }
+                return MoodLaunchResult(false, "Spotify rate-limit cooldown — try again shortly")
             }
             return MoodLaunchResult(false, "Weak mobile signal ($repErr) — tap Play to retry")
         }
@@ -3902,7 +3926,7 @@ object SpotifyMoodEngine {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
-                        recordQuotaCooldown(hdr.coerceIn(60L, 3600L), "GET", hdr)
+                        recordQuotaCooldown(hdr.coerceIn(60L, 14400L), "GET", hdr)
                         return null
                     }
                     if (!rateRetried) {
@@ -3981,7 +4005,7 @@ object SpotifyMoodEngine {
                     val errBody = try { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Throwable) { "" }
                     val hdr = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 1L
                     if (errBody.contains("QUOTA_EXCEEDED", ignoreCase = true) || hdr > 4L) {
-                        recordQuotaCooldown(hdr.coerceIn(60L, 3600L), method, hdr)
+                        recordQuotaCooldown(hdr.coerceIn(60L, 14400L), method, hdr)
                         return Pair(429, errBody)
                     }
                     if (!rateRetried) {
