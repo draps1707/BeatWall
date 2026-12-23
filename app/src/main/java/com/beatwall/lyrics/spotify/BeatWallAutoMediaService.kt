@@ -72,6 +72,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     @Volatile private var wasPlayingBeforeLastPause: Boolean = false
     @Volatile private var assistantAudioActive: Boolean = false
     @Volatile private var assistantAudioStartedAtMs: Long = 0L
+    @Volatile private var lastRealAssistantReplyEndedAtMs: Long = 0L
     @Volatile private var assistantMicRecording: Boolean = false
     @Volatile private var playbackCallbackRegistered: Boolean = false
     @Volatile private var recordingCallbackRegistered: Boolean = false
@@ -166,6 +167,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         wasPlayingBeforeLastPause = false
         assistantAudioActive = false
         assistantAudioStartedAtMs = 0L
+        lastRealAssistantReplyEndedAtMs = 0L
         assistantMicRecording = false
         assistantResumeJob?.cancel()
         autoConnectJob?.cancel()
@@ -515,22 +517,29 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 val durMs = if (assistantAudioStartedAtMs > 0L) {
                     (SystemClock.elapsedRealtime() - assistantAudioStartedAtMs).coerceAtLeast(0L)
                 } else 0L
+                val nowElapsed = SystemClock.elapsedRealtime()
                 val isShortChime = durMs in 1L..1_299L
+                if (!isShortChime && durMs >= 1_300L) {
+                    lastRealAssistantReplyEndedAtMs = nowElapsed
+                }
+                val isClosingChime = isShortChime &&
+                    lastRealAssistantReplyEndedAtMs > 0L &&
+                    (nowElapsed - lastRealAssistantReplyEndedAtMs) in 0L..5_000L
                 val micNow = isAssistantMicRecordingNow()
                 DriveDiagnosticsLog.record(
                     applicationContext,
                     "ASSISTANT_AUDIO",
-                    "Gemini/Voice reply ENDED (dur=${durMs}ms chime=$isShortChime mic=$micNow wasPlaying=$wasPlayingBeforeLastPause)"
+                    "Gemini/Voice reply ENDED (dur=${durMs}ms chime=$isShortChime closing=$isClosingChime mic=$micNow wasPlaying=$wasPlayingBeforeLastPause)"
                 )
                 if (!micNow &&
                     wasPlayingBeforeLastPause &&
                     SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(applicationContext) &&
                     !isRollingCommand
                 ) {
-                    // BeatWall v31.2.6: Short (<1.3s) USAGE_ASSISTANT burst is almost always the
-                    // steering-wheel "ding / mic open" chime — wait 6.5s so the user can speak
-                    // without Spotify grabbing audio focus and cancelling Gemini.
-                    val resumeDelayMs = if (isShortChime) 6_500L else 1_500L
+                    // BeatWall v31.7.2: Car head-unit mic isn't visible to phone AudioRecordingCallback.
+                    // Give a full 20s after an opening chime so the driver can finish speaking & Gemini
+                    // can think without Spotify cutting in; resume in 1.5s after a real reply or closing chime.
+                    val resumeDelayMs = if (isShortChime && !isClosingChime) 20_000L else 1_500L
                     schedulePostAssistantResume(delayMs = resumeDelayMs)
                 }
             }

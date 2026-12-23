@@ -31,7 +31,8 @@ object AiDjBrain {
     private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
     private const val BAD_REQUEST_COOLDOWN_MS = 5L * 60L * 1000L
-    private const val TIMEOUT_COOLDOWN_MS = 90L * 1000L
+    private const val TIMEOUT_COOLDOWN_MS = 3L * 60L * 1000L
+    private const val GEMINI_ENDPOINT_COOLDOWN_KEY = "gemini:__all__"
     private const val DECOMMISSIONED_COOLDOWN_MS = 24L * 60L * 60L * 1000L
     private val GEMINI_WATERFALL = listOf(
         "gemini-3.5-flash-lite",
@@ -496,9 +497,11 @@ Return ONLY valid JSON:
         val ordered = (listOf(preferredModel.trim()) + GEMINI_WATERFALL)
             .filter { it.isNotBlank() }
             .distinct()
+        if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) return null
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (isHealthTest) 4_000 else 2_800
+        val perAttemptCap = if (isHealthTest) 4_000 else 2_000
         for (model in ordered) {
+            if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) break
             if (isModelCooledDown("gemini:$model")) continue
             val remaining = (deadline - System.currentTimeMillis()).toInt()
             if (remaining < 250) break
@@ -594,6 +597,7 @@ Return ONLY valid JSON:
         } catch (t: Throwable) {
             if (!isHealthTest && (t is java.net.SocketTimeoutException || t is java.net.ConnectException)) {
                 coolDownModel(healthKey, TIMEOUT_COOLDOWN_MS)
+                coolDownModel(GEMINI_ENDPOINT_COOLDOWN_KEY, TIMEOUT_COOLDOWN_MS)
             }
             val tag = t.javaClass.simpleName.replace("Exception", "")
             lastGeminiError = "$tag ($cleanModel)"
@@ -637,7 +641,6 @@ Return ONLY valid JSON:
                 when (code) {
                     429 -> coolDownModel(healthKey, RATE_LIMIT_COOLDOWN_MS)
                     404 -> coolDownModel(healthKey, DECOMMISSIONED_COOLDOWN_MS)
-                    400 -> coolDownModel(healthKey, BAD_REQUEST_COOLDOWN_MS)
                 }
                 if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
