@@ -282,6 +282,10 @@ object SpotifyMoodEngine {
     @Volatile private var cachedTasteProfile: UserTasteProfile? = null
     @Volatile private var cachedTasteAtMs: Long = 0L
     private const val TASTE_CACHE_MS = 12L * 60L * 60L * 1000L
+    @Volatile private var cachedRecentIds: Set<String> = emptySet()
+    @Volatile private var cachedRecentAtMs: Long = 0L
+    private const val RECENTLY_PLAYED_CACHE_MS = 5L * 60L * 1000L
+    @Volatile private var lastUpdatedPlaylistDesc: String = ""
 
     /** BeatWall v28.2 — Sub-Second Instant Launch Standby Pre-Warm Cache (20 min fresh). */
     private data class PreWarmedRoll(
@@ -301,11 +305,15 @@ object SpotifyMoodEngine {
     private val preWarmedRolls = ConcurrentHashMap<String, PreWarmedRoll>()
     private val isPreWarming = AtomicBoolean(false)
     private const val PREWARM_TTL_MS = 20L * 60L * 1000L
+    private const val ENABLE_BG_PREWARM = false
 
     /** BeatWall v28.3 — Flushes 12h Taste Graph & Standby Pre-Warm caches immediately on Spotify reconnect. */
     fun invalidateTasteAndPreWarmCache() {
         cachedTasteProfile = null
         cachedTasteAtMs = 0L
+        cachedRecentIds = emptySet()
+        cachedRecentAtMs = 0L
+        lastUpdatedPlaylistDesc = ""
         preWarmedRolls.clear()
         personalTierGenresStripped = false
         consecutiveEmptyGenreBatches.set(0)
@@ -2050,15 +2058,24 @@ object SpotifyMoodEngine {
     }
 
     private fun fetchRecentlyPlayedIds(token: String): Set<String> {
+        val now = System.currentTimeMillis()
+        val cached = cachedRecentIds
+        if (cached.isNotEmpty() && now - cachedRecentAtMs < RECENTLY_PLAYED_CACHE_MS) {
+            return cached
+        }
         val out = HashSet<String>()
-        val body = apiGet(token, "https://api.spotify.com/v1/me/player/recently-played?limit=50") ?: return out
+        val body = apiGet(token, "https://api.spotify.com/v1/me/player/recently-played?limit=50") ?: return cached
         try {
-            val items = JSONObject(body).optJSONArray("items") ?: return out
+            val items = JSONObject(body).optJSONArray("items") ?: return cached
             for (i in 0 until items.length()) {
                 val id = items.optJSONObject(i)?.optJSONObject("track")?.optString("id", "").orEmpty()
                 if (id.isNotBlank()) out.add(id)
             }
         } catch (_: Throwable) {
+        }
+        if (out.isNotEmpty()) {
+            cachedRecentIds = out
+            cachedRecentAtMs = now
         }
         return out
     }
@@ -2833,14 +2850,20 @@ object SpotifyMoodEngine {
     private fun ensureMoodDialPlaylist(context: Context, token: String, dnaSummary: String): Pair<String?, String> {
         val savedId = SpotifyPrefsStore.getPlaylistId(context)
         if (savedId.isNotBlank()) {
-            // BeatWall v28.9 — Update description asynchronously so it never blocks music launch!
-            appIoScope.launch {
-                try {
-                    val descBody = JSONObject()
-                        .put("description", "BeatWall 9-Axis MoodDial · $dnaSummary")
-                        .toString()
-                    apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody)
-                } catch (_: Throwable) {}
+            // BeatWall v31.7.4 — Skip redundant PUT /playlists/{id} when description is unchanged (saves Spotify quota).
+            val newDesc = "BeatWall 9-Axis MoodDial · $dnaSummary"
+            if (newDesc != lastUpdatedPlaylistDesc) {
+                appIoScope.launch {
+                    try {
+                        val descBody = JSONObject()
+                            .put("description", newDesc)
+                            .toString()
+                        val (putCode, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/playlists/$savedId", descBody)
+                        if (putCode in 200..299) {
+                            lastUpdatedPlaylistDesc = newDesc
+                        }
+                    } catch (_: Throwable) {}
+                }
             }
             return Pair(savedId, "OK")
         }
@@ -3302,6 +3325,9 @@ object SpotifyMoodEngine {
      * widget or Android Auto tap starts playing in < 1 second even in highway dead zones.
      */
     fun scheduleBackgroundPreWarm(context: Context, delayMs: Long = 3000L) {
+        // BeatWall v31.7.4 — Disabled automatic background PREWARM to protect Spotify Development Mode quota
+        // (live logs showed 7 background prewarms burning ~100+ API calls with 0 instant hits, triggering HTTP 429).
+        if (!ENABLE_BG_PREWARM) return
         val appCtx = context.applicationContext
         appContextRef = appCtx
         if (!SpotifyPrefsStore.isConnected(appCtx)) return
