@@ -715,12 +715,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             try {
             when (parentId) {
                 ROOT_ID -> {
+                    // BeatWall v31.7.8 — Flat 4-Tab Highway Cockpit (6-6-6-4), ZERO nested folders!
                     items.add(buildBrowsableTab(TAB_DRIVE, "Drive", R.drawable.ic_auto_tab_drive, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
-                    items.add(buildBrowsableTab(TAB_MOODS, "Moods", R.drawable.ic_auto_tab_moods, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                    items.add(buildBrowsableTab(TAB_MIX, "Mix", R.drawable.ic_auto_tab_moods, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
+                    items.add(buildBrowsableTab(TAB_CHILL, "Chill", R.drawable.ic_auto_tab_chill, CONTENT_STYLE_GRID_ITEM_HINT_VALUE))
                     items.add(buildBrowsableTab(TAB_AI_DJ, "Vibe", R.drawable.ic_auto_tab_ai, CONTENT_STYLE_LIST_ITEM_HINT_VALUE))
                 }
                 TAB_DRIVE -> {
-                    // BeatWall v30.7 — ZERO-SCROLL 80–100 km/h Cockpit: Strictly 3 giant tiles, 1 row, 0 scrolling.
+                    // Tab 1 (6 tiles): Row 1 (BeatFlow, Sambalpuri, Energetic) · Row 2 (English, Odia, Hindi)
                     val slot = MoodDialMatrix.detectMicroSlot(applicationContext)
                     lastNotifiedDriveSlot = slot.name
                     val curPref = SpotifyPrefsStore.getPlayerPref(applicationContext)
@@ -739,6 +741,33 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             secondaryColor = 0xFF0D9488.toInt()
                         )
                     )
+                    for (entry in TAB1_DRIVE_MOODS) {
+                        items.add(
+                            buildPlayableItem(
+                                mediaId = "$PREFIX_MOOD${entry.preset.id}",
+                                title = entry.preset.shortLabel,
+                                subtitle = entry.subtitle,
+                                monogram = entry.monogram,
+                                accentColor = entry.accentColor,
+                                secondaryColor = entry.secondaryColor
+                            )
+                        )
+                    }
+                }
+                TAB_MIX -> {
+                    // Tab 2 (6 tiles): Row 1 (Shakti Tandav, Mashups, DJ & EDM) · Row 2 (Sacred, Drive Together, Family & Classics)
+                    for (entry in TAB2_MIX_MOODS) {
+                        items.add(
+                            buildPlayableItem(
+                                mediaId = "$PREFIX_MOOD${entry.preset.id}",
+                                title = entry.preset.shortLabel,
+                                subtitle = entry.subtitle,
+                                monogram = entry.monogram,
+                                accentColor = entry.accentColor,
+                                secondaryColor = entry.secondaryColor
+                            )
+                        )
+                    }
                     items.add(
                         buildPlayableItem(
                             mediaId = ACTION_DRIVE_TOGETHER,
@@ -760,33 +789,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                         )
                     )
                 }
-                TAB_MOODS -> {
-                    // BeatWall v30.7 — Exact 3x3 Grid (8 core driving moods + 1 "More Moods" folder) = ZERO orphan rows, ZERO section headers!
-                    for (entry in CORE_DRIVE_MOODS) {
-                        items.add(
-                            buildPlayableItem(
-                                mediaId = "$PREFIX_MOOD${entry.preset.id}",
-                                title = entry.preset.shortLabel,
-                                subtitle = entry.subtitle,
-                                monogram = entry.monogram,
-                                accentColor = entry.accentColor,
-                                secondaryColor = entry.secondaryColor
-                            )
-                        )
-                    }
-                    items.add(
-                        buildBrowsableTile(
-                            mediaId = TAB_MORE_MOODS,
-                            title = "More Moods",
-                            subtitle = "South · Eng · Calm · DJ",
-                            monogram = "＋",
-                            accentColor = 0xFF475569.toInt(),
-                            secondaryColor = 0xFF1E293B.toInt()
-                        )
-                    )
-                }
-                TAB_MORE_MOODS -> {
-                    for (entry in EXTRA_DRIVE_MOODS) {
+                TAB_CHILL -> {
+                    // Tab 3 (6 tiles): Row 1 (Monsoon Drive, Gold 2000s, Unplugged) · Row 2 (Soothing, Classical, South Folk)
+                    for (entry in TAB3_CHILL_MOODS) {
                         items.add(
                             buildPlayableItem(
                                 mediaId = "$PREFIX_MOOD${entry.preset.id}",
@@ -1649,9 +1654,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
         private const val ROOT_ID = "beatwall_root"
         private const val TAB_DRIVE = "tab_drive"
-        private const val TAB_MOODS = "tab_moods"
+        private const val TAB_MIX = "tab_mix"
+        private const val TAB_CHILL = "tab_chill"
         private const val TAB_AI_DJ = "tab_ai_dj"
-        private const val TAB_MORE_MOODS = "tab_more_moods"
         private const val ACTION_DRIVE_TOGETHER = "action:drive_together"
         private const val ACTION_FAMILY_CLASSICS = "action:family_classics"
         private const val ACTION_AI_UPBEAT = "action:ai_upbeat"
@@ -1679,30 +1684,30 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         private const val CONTENT_STYLE_GROUP_TITLE_HINT = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
         private const val BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
 
-        private val CORE_DRIVE_MOODS = listOf(
-            // Row 1: Daily Staples
-            MoodCardSpec(MoodPreset.SACRED, "Morning Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), "Core"),
-            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "🥁", 0xFFBE185D.toInt(), 0xFFE11D48.toInt(), "Core"),
-            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s Classics", "00s", 0xFFB45309.toInt(), 0xFFCA8A04.toInt(), "Core"),
-            // Row 2: Drive Vibes
-            MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Highway & Rain", "🛣", 0xFF0369A1.toInt(), 0xFF1D4ED8.toInt(), "Core"),
-            MoodCardSpec(MoodPreset.ENERGETIC, "Energetic Hits", "⚡", 0xFFDC2626.toInt(), 0xFFEA580C.toInt(), "Core"),
-            MoodCardSpec(MoodPreset.ODIA, "Odia Melodies", "ଓ", 0xFF0284C7.toInt(), 0xFF0891B2.toInt(), "Core"),
-            // Row 3 (+ More Moods folder = exact 3x3)
-            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra & Power", "🔱", 0xFFB91C1C.toInt(), 0xFFD97706.toInt(), "Core"),
-            MoodCardSpec(MoodPreset.HINDI, "Hindi Melodies", "हिं", 0xFFEA580C.toInt(), 0xFFD97706.toInt(), "Core")
+        private val TAB1_DRIVE_MOODS = listOf(
+            MoodCardSpec(MoodPreset.SAMBALPURI, "Western Odisha", "🥁", 0xFFBE185D.toInt(), 0xFFE11D48.toInt(), "Drive"),
+            MoodCardSpec(MoodPreset.ENERGETIC, "Energetic Hits", "⚡", 0xFFDC2626.toInt(), 0xFFEA580C.toInt(), "Drive"),
+            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0284C7.toInt(), "Drive"),
+            MoodCardSpec(MoodPreset.ODIA, "Odia Melodies", "ଓ", 0xFF0284C7.toInt(), 0xFF0891B2.toInt(), "Drive"),
+            MoodCardSpec(MoodPreset.HINDI, "Hindi Melodies", "हिं", 0xFFEA580C.toInt(), 0xFFD97706.toInt(), "Drive")
         )
 
-        private val EXTRA_DRIVE_MOODS = listOf(
-            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFEA580C.toInt(), "More"),
-            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF059669.toInt(), "More"),
-            MoodCardSpec(MoodPreset.ENGLISH, "Global Pop & Rock", "EN", 0xFF1D4ED8.toInt(), 0xFF0284C7.toInt(), "More"),
-            MoodCardSpec(MoodPreset.MASHUPS, "Bollywood Mixes", "🎛", 0xFFC2410C.toInt(), 0xFFBE123C.toInt(), "More"),
-            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass", "DJ", 0xFF7C3AED.toInt(), 0xFFDB2777.toInt(), "More"),
-            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFF7C3AED.toInt(), "More"),
-            MoodCardSpec(MoodPreset.SOOTHING, "Night Calm", "☾", 0xFF312E81.toInt(), 0xFF4F46E5.toInt(), "More")
+        private val TAB2_MIX_MOODS = listOf(
+            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra & Power", "🔱", 0xFFB91C1C.toInt(), 0xFFD97706.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.MASHUPS, "Bollywood Mixes", "🎛", 0xFFC2410C.toInt(), 0xFFBE123C.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass", "DJ", 0xFF7C3AED.toInt(), 0xFFDB2777.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.SACRED, "Divine & Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), "Mix")
         )
 
-        private val MOOD_CARDS = CORE_DRIVE_MOODS + EXTRA_DRIVE_MOODS
+        private val TAB3_CHILL_MOODS = listOf(
+            MoodCardSpec(MoodPreset.MONSOON_DRIVE, "Highway & Rain", "🛣", 0xFF0369A1.toInt(), 0xFF1D4ED8.toInt(), "Chill"),
+            MoodCardSpec(MoodPreset.GOLD_2000S, "2000s Classics", "00s", 0xFFB45309.toInt(), 0xFFCA8A04.toInt(), "Chill"),
+            MoodCardSpec(MoodPreset.UNPLUGGED, "Acoustic & Live", "AC", 0xFF0D9488.toInt(), 0xFF059669.toInt(), "Chill"),
+            MoodCardSpec(MoodPreset.SOOTHING, "Night Calm", "☾", 0xFF312E81.toInt(), 0xFF4F46E5.toInt(), "Chill"),
+            MoodCardSpec(MoodPreset.CLASSICAL, "Ragas & Masters", "♪", 0xFF4F46E5.toInt(), 0xFF7C3AED.toInt(), "Chill"),
+            MoodCardSpec(MoodPreset.SOUTH_FOLK, "Telugu & Tamil", "SF", 0xFFE11D48.toInt(), 0xFFEA580C.toInt(), "Chill")
+        )
+
+        private val MOOD_CARDS = TAB1_DRIVE_MOODS + TAB2_MIX_MOODS + TAB3_CHILL_MOODS
     }
 }
