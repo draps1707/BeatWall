@@ -609,16 +609,41 @@ object SpotifyPrefsStore {
         }
     }
 
-    /** BeatWall v31.0 — Silent Like (listened >= 45%): short 3-day breather so enjoyed tracks return soon. */
-    fun recordSilentLikedTrackId(context: Context, id: String) {
-        if (id.isBlank()) return
-        recordServedTrackIds(context, listOf(id), cooldownMs = THREE_DAYS_MS)
+    /** BeatWall v31.7.9 — Normalized song-title key so re-releases/compilations with different Spotify IDs never repeat. */
+    fun normalizeTitleKey(title: String): String {
+        val cleaned = title.trim().lowercase(java.util.Locale.US)
+            .replace(Regex("\\([^)]*\\)"), " ")
+            .replace(Regex("\\[[^\\]]*\\]"), " ")
+            .replace(Regex("\\s[-–—]\\s.*$"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+        return if (cleaned.length >= 3) "t:$cleaned" else ""
     }
 
-    /** BeatWall v31.0 — Fast-skipped (< 25s) or partial play: 7-day cooldown. */
-    fun recordPlayedTrackId(context: Context, id: String) {
-        if (id.isBlank()) return
-        recordServedTrackIds(context, listOf(id), cooldownMs = SEVEN_DAYS_MS)
+    fun isServedTrack(servedSet: Set<String>, id: String, title: String): Boolean {
+        if (id.isNotBlank() && id in servedSet) return true
+        val tKey = normalizeTitleKey(title)
+        return tKey.isNotEmpty() && tKey in servedSet
+    }
+
+    /** BeatWall v31.7.9 — Silent Like (listened >= 45%): 5-day breather on BOTH trackId and normalized title. */
+    fun recordSilentLikedTrackId(context: Context, id: String, title: String = "") {
+        val keys = ArrayList<String>(2)
+        if (id.isNotBlank()) keys.add(id)
+        val tKey = normalizeTitleKey(title)
+        if (tKey.isNotEmpty()) keys.add(tKey)
+        if (keys.isEmpty()) return
+        recordServedTrackIds(context, keys, cooldownMs = 5L * 24L * 60L * 60L * 1000L)
+    }
+
+    /** BeatWall v31.7.9 — Fast-skipped (< 25s) or partial play: 7-day cooldown on BOTH trackId and normalized title. */
+    fun recordPlayedTrackId(context: Context, id: String, title: String = "") {
+        val keys = ArrayList<String>(2)
+        if (id.isNotBlank()) keys.add(id)
+        val tKey = normalizeTitleKey(title)
+        if (tKey.isNotEmpty()) keys.add(tKey)
+        if (keys.isEmpty()) return
+        recordServedTrackIds(context, keys, cooldownMs = SEVEN_DAYS_MS)
     }
 
     fun getAutoPlayBtDevices(context: Context): Set<String> =
@@ -663,12 +688,14 @@ object SpotifyPrefsStore {
         return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
     }
 
-    fun recordOpenerId(context: Context, trackId: String) {
+    fun recordOpenerId(context: Context, trackId: String, title: String = "") {
         val clean = trackId.trim()
-        if (clean.isBlank()) return
-        val cur = getRecentOpenerIds(context).filter { it != clean }.toMutableList()
-        cur.add(0, clean)
-        val trimmed = cur.take(12).joinToString(",")
+        val tKey = normalizeTitleKey(title)
+        val toAdd = listOf(clean, tKey).filter { it.isNotBlank() }
+        if (toAdd.isEmpty()) return
+        val cur = getRecentOpenerIds(context).filter { it !in toAdd }.toMutableList()
+        for (k in toAdd.reversed()) cur.add(0, k)
+        val trimmed = cur.take(24).joinToString(",")
         prefs(context).edit().putString(KEY_RECENT_OPENERS, trimmed).apply()
     }
 

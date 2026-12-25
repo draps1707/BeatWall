@@ -69,14 +69,18 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
         }
         if (!matched) return
 
-        // Safety Guard 1: Per-device 15-minute cooldown so brief bud removal never re-rolls,
-        // while switching from Mahindra Car -> Galaxy Buds2 Pro works immediately.
+        // Safety Guard 1 (BeatWall v31.7.9):
+        // - 0..45s: Hard duplicate-broadcast debounce (Mahindra fires 2 BT broadcasts ~6.7s apart; Buds fire 3-4).
+        // - 45s..15m: Short stop (petrol pump / ATM / chai break) -> auto-resume paused song instead of staying silent!
+        // - > 15m: Fresh BeatFlow roll.
         val now = System.currentTimeMillis()
-        val lastForThisDevice = perDeviceLastTriggerMs[devLower] ?: 0L
-        if (now - lastForThisDevice < COOLDOWN_MS) {
-            DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' action=SKIP_COOLDOWN", channel = DiagChannel.DRIVE)
+        val lastEventForDevice = perDeviceLastEventMs[devLower] ?: 0L
+        if (now - lastEventForDevice < DUPLICATE_DEBOUNCE_MS) {
+            DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' action=SKIP_DEBOUNCE", channel = DiagChannel.DRIVE)
             return
         }
+        val lastRollForDevice = perDeviceLastTriggerMs[devLower] ?: 0L
+        val isShortStopReconnect = (lastRollForDevice > 0L && now - lastRollForDevice < COOLDOWN_MS)
 
         // Safety Guard 2: Never interrupt phone calls or already-playing music/podcasts
         val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -95,8 +99,11 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
             }
         }
 
-        perDeviceLastTriggerMs[devLower] = now
-        SpotifyPrefsStore.setLastBtAutoTriggerMs(appCtx, now)
+        perDeviceLastEventMs[devLower] = now
+        if (!isShortStopReconnect) {
+            perDeviceLastTriggerMs[devLower] = now
+            SpotifyPrefsStore.setLastBtAutoTriggerMs(appCtx, now)
+        }
         val isCarDevice = listOf("car", "auto", "toyota", "honda", "hyundai", "kia", "suzuki", "maruti", "tata", "mahindra", "bmw", "audi", "ford", "vw", "skoda", "mg", "handsfree")
             .any { devLower.contains(it) }
         val isBudsDevice = listOf("bud", "ear", "headphone", "airpod", "pod", "sony", "bose", "jbl", "sennheiser")
@@ -134,7 +141,8 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
 
                 val tracker = com.beatwall.lyrics.MediaSessionTracker.getInstance(appCtx)
                 val curSlot = MoodDialMatrix.detectMicroSlot(appCtx)
-                val recentlyPlaying = (System.currentTimeMillis() - tracker.getLastActivePlayMs()) in 1L..(3L * 60L * 1000L)
+                val recentlyPlaying = isShortStopReconnect ||
+                    ((System.currentTimeMillis() - tracker.getLastActivePlayMs()) in 1L..(3L * 60L * 1000L))
                 if (recentlyPlaying) {
                     val live = tracker.getCurrentState()
                     val pausedTitle = live?.title?.trim().orEmpty().ifBlank {
@@ -146,13 +154,18 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                     val sacredSafe = !curSlot.isSacredLocked ||
                         (pausedTitle.isNotBlank() && MoodDialMatrix.isMorningSacredVerified(pausedTitle, pausedArtist, ""))
                     if (sacredSafe) {
-                        DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=RESUME_RECENT", flushNow = true, channel = DiagChannel.DRIVE)
+                        val actionLabel = if (isShortStopReconnect) "RESUME_SHORT_STOP" else "RESUME_RECENT"
+                        DriveDiagnosticsLog.record(appCtx, "BT_CONNECT", "dev='$devName' car=$isCarDevice buds=$isBudsDevice action=$actionLabel", flushNow = true, channel = DiagChannel.DRIVE)
                         val resumed = tracker.resumePlayback() || SpotifyMoodEngine.resumePausedSpotifyPlayback(appCtx)
                         if (resumed) {
                             MoodDialWidgetProvider.refreshAllWidgets(appCtx)
                             return@launch
                         }
                     }
+                }
+                if (isShortStopReconnect) {
+                    perDeviceLastTriggerMs[devLower] = now
+                    SpotifyPrefsStore.setLastBtAutoTriggerMs(appCtx, now)
                 }
 
                 val rawPreset = when {
@@ -183,7 +196,9 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val DUPLICATE_DEBOUNCE_MS = 45L * 1000L
         private const val COOLDOWN_MS = 15L * 60L * 1000L
+        private val perDeviceLastEventMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private val perDeviceLastTriggerMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     }
 }

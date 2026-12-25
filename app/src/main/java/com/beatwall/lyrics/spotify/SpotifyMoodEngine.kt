@@ -367,7 +367,7 @@ object SpotifyMoodEngine {
         var bestIdx = -1
         if (isCarRoute) {
             for (i in 0 until searchLimit) {
-                if (list[i].id !in recentOpeners && isIdealCarOpener(list[i])) {
+                if (!SpotifyPrefsStore.isServedTrack(recentOpeners, list[i].id, list[i].name) && isIdealCarOpener(list[i])) {
                     bestIdx = i
                     break
                 }
@@ -375,7 +375,7 @@ object SpotifyMoodEngine {
         }
         if (bestIdx < 0) {
             for (i in 0 until searchLimit) {
-                if (list[i].id !in recentOpeners) {
+                if (!SpotifyPrefsStore.isServedTrack(recentOpeners, list[i].id, list[i].name)) {
                     bestIdx = i
                     break
                 }
@@ -438,11 +438,11 @@ object SpotifyMoodEngine {
                 qt.isNotBlank() && (qt.contains(lowT) || lowT.contains(qt))
             }?.uri
         val trackId = matchedUri?.substringAfterLast(":")?.trim().orEmpty()
-        if (trackId.isBlank()) return
+        if (trackId.isBlank() && SpotifyPrefsStore.normalizeTitleKey(title).isEmpty()) return
         if (isSilentLike) {
-            SpotifyPrefsStore.recordSilentLikedTrackId(context, trackId)
+            SpotifyPrefsStore.recordSilentLikedTrackId(context, trackId, title)
         } else {
-            SpotifyPrefsStore.recordPlayedTrackId(context, trackId)
+            SpotifyPrefsStore.recordPlayedTrackId(context, trackId, title)
         }
     }
 
@@ -949,7 +949,7 @@ object SpotifyMoodEngine {
             for (t in scoredCandidates) {
                 if (chosen.size >= targetSize) break
                 if (t.id in usedIds || t.id in recentIds) continue
-                if (enforceVault && t.id in localVaultIds) continue
+                if (enforceVault && SpotifyPrefsStore.isServedTrack(localVaultIds, t.id, t.name)) continue
                 val isTargetArtist = matchedArtistId != null && t.primaryArtistId == matchedArtistId
                 val artistCap = if (isTargetArtist || blueprint.intent == "ALBUM") 6 else defaultMaxPerArtist
                 if (t.primaryArtistId.isNotBlank() && (artistCounts[t.primaryArtistId] ?: 0) >= artistCap) continue
@@ -1032,7 +1032,7 @@ object SpotifyMoodEngine {
         if (playlistId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (replaced, repErr) = replacePlaylistItems(validToken, playlistId, chosen.map { it.uri })
         if (!replaced) return@withContext MoodLaunchResult(false, "Could not queue '$cleanQ' ($repErr)")
-        chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
+        chosen.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
         activeCustomRefillQuery = cleanQ
@@ -1187,7 +1187,7 @@ object SpotifyMoodEngine {
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                 if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
-                if (enforceVault && (t.id in recentIds || t.id in localVaultIds)) continue
+                if (enforceVault && (t.id in recentIds || SpotifyPrefsStore.isServedTrack(localVaultIds, t.id, t.name))) continue
                 if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = true, allowRemixes = false)) continue
                 if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName)) continue
                 if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
@@ -1241,7 +1241,7 @@ object SpotifyMoodEngine {
                     }
                 }
                 if (queuedCount >= 4) {
-                    queuedList.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
+                    queuedList.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
                     SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
                     val queueItems = queuedList.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     publishActiveQueue(context, "Up Next · ∞ Radio", queueItems, backedByPlaylist = false)
@@ -1267,7 +1267,7 @@ object SpotifyMoodEngine {
         if (!replaced) {
             return@withContext MoodLaunchResult(false, "Could not load radio ($repErr)")
         }
-        chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
+        chosen.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
         SpotifyPrefsStore.setLastDnaLabel(context, dnaLabel)
 
         val queueItems = chosen.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
@@ -1595,7 +1595,7 @@ object SpotifyMoodEngine {
             if (!plId.isNullOrBlank()) {
                 val (repOk, _) = replacePlaylistItems(token, plId, orderedWarm.map { it.uri })
                 if (repOk) {
-                    orderedWarm.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
+                    orderedWarm.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
                     val qItems = orderedWarm.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), qItems.map { Triple(it.uri, it.title, it.artist) })
                     publishActiveQueue(context, "Up Next · ${preset.shortLabel}", qItems)
@@ -1776,7 +1776,7 @@ object SpotifyMoodEngine {
             if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) return false
             if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) return false
             if (t.id in recentIds) return false
-            if (enforceLocalVault && t.id in hardExclude) return false
+            if (enforceLocalVault && SpotifyPrefsStore.isServedTrack(hardExclude, t.id, t.name)) return false
             if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
             if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedSourceIds))) return false
             val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
@@ -1970,7 +1970,7 @@ object SpotifyMoodEngine {
                 chosen.clear()
                 chosen.addAll(spaced)
             }
-            chosen.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(context, it) }
+            chosen.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
         }
 
         if (chosen.isEmpty()) {
@@ -3170,7 +3170,7 @@ object SpotifyMoodEngine {
         if (plId.isNullOrBlank()) return@withContext MoodLaunchResult(false, "Playlist error ($plErr)")
         val (ok, repErr) = replacePlaylistItems(token, plId, finalTracks.map { it.uri })
         if (!ok) return@withContext MoodLaunchResult(false, "Could not pivot ($repErr)")
-        finalTracks.firstOrNull()?.id?.let { SpotifyPrefsStore.recordOpenerId(appCtx, it) }
+        finalTracks.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(appCtx, it.id, it.name) }
         SpotifyPrefsStore.setLastDnaLabel(appCtx, "DJ · Pivoted Vibe")
         publishActiveQueue(appCtx, "DJ · Pivoted Vibe", finalTracks.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) })
         wakeAndPlaySpotifyContext(appCtx, token, "spotify:playlist:$plId", plId)
@@ -3461,7 +3461,7 @@ object SpotifyMoodEngine {
                 val pwHeadroomTarget = if (SpotifyPrefsStore.isAiDjEnabled(appCtx)) minOf(30, targetCount + 10) else targetCount
                 for (t in ranked) {
                     if (picked.size >= pwHeadroomTarget) break
-                    if (t.id in usedIds || t.id in recentIds || t.id in localVaultIds) continue
+                    if (t.id in usedIds || t.id in recentIds || SpotifyPrefsStore.isServedTrack(localVaultIds, t.id, t.name)) continue
                     if (pureExplorer && t.id in likedIds) continue
                     if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
