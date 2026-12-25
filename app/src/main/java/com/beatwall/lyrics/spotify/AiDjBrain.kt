@@ -133,6 +133,7 @@ object AiDjBrain {
         physics: Map<String, TrackAudioPhysics>,
         isMorningSacred: Boolean = false,
         saveNote: Boolean = true,
+        isCustomSearch: Boolean = false,
         onNote: ((String) -> Unit)? = null
     ): List<SpotifyTrackCandidate> {
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return candidates
@@ -194,6 +195,17 @@ Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
                 }
             }
             if (picked.size < 4) {
+                if (isCustomSearch && picked.isNotEmpty()) {
+                    val dropped = (slice.size - picked.size).coerceAtLeast(0)
+                    val aiNote = obj.optString("reason", "").trim().take(120)
+                        .ifBlank { "Kept ${picked.size} exact match${if (picked.size == 1) "" else "es"} · dropped $dropped off-vibe ($usedTier)" }
+                    onNote?.invoke(aiNote)
+                    if (saveNote) {
+                        SpotifyPrefsStore.setLastAiCurateReason(context, presetTag, aiNote)
+                    }
+                    DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=${usedTier}_exact preset=$presetTag in=${slice.size} kept=${picked.size} dropped=$dropped dt=${dt}ms", channel = DiagChannel.BRAIN)
+                    return picked
+                }
                 DriveDiagnosticsLog.record(context, "AI_CURATE", "tier=${usedTier}_tooFew preset=$presetTag in=${slice.size} kept=${picked.size} dt=${dt}ms", channel = DiagChannel.BRAIN)
                 return candidates
             }
@@ -499,7 +511,7 @@ Return ONLY valid JSON:
             .distinct()
         if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) return null
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (isHealthTest) 4_000 else 2_000
+        val perAttemptCap = if (isHealthTest) 4_000 else 2_600
         for (model in ordered) {
             if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) break
             if (isModelCooledDown("gemini:$model")) continue

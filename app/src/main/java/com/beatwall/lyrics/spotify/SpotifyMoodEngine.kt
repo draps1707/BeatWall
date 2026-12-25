@@ -998,7 +998,7 @@ object SpotifyMoodEngine {
         }
 
         // Pass 2 — Groq Tracklist Curator (skipped when network is choked so playback starts fast)
-        val curated = if (isNetworkChoked()) chosen else AiDjBrain.curateTracklistWithGroq(context, blueprint, chosen, audioPhysics)
+        val curated = if (isNetworkChoked()) chosen else AiDjBrain.curateTracklistWithGroq(context, blueprint, chosen, audioPhysics, isCustomSearch = true)
 
         // Real DJ Energy-Curve & BPM Sequencing + Zero Back-to-Back Same Artist (28-track full queue)
         val isSleep = SleepFadeController.getRemainingMinutes(context) > 0
