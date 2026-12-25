@@ -3604,8 +3604,9 @@ object SpotifyMoodEngine {
         }
         val bodyStr = json.toString()
 
-        // Fast-path: 1-shot PUT using cached S23 Ultra device ID (~250ms, skips GET /devices!)
-        val cachedId = lastKnownPhoneDeviceId
+        val allowHomeSpeakerFollow = shouldAllowActiveHomeSpeakerFollow()
+        // Fast-path (Car / Buds / AA): 1-shot PUT using cached S23 Ultra device ID (~250ms, skips GET /devices!)
+        val cachedId = if (!allowHomeSpeakerFollow) lastKnownPhoneDeviceId else null
         if (!cachedId.isNullOrBlank()) {
             val encCached = try { URLEncoder.encode(cachedId, "UTF-8") } catch (_: Exception) { cachedId }
             val (fastCode, _) = apiSend(
@@ -3625,9 +3626,12 @@ object SpotifyMoodEngine {
             lastKnownPhoneDeviceId = null
         }
 
-        // Strictly target this Smartphone ONLY — never call bare /me/player/play which can hijack Echo/Alexa!
-        val phoneId = findSmartphoneDeviceId(token) ?: return false
-        lastKnownPhoneDeviceId = phoneId
+        // BeatWall v31.7.10 — Smart Follow Active Home Alexa when at home (Car/Buds/Hostel Echo strictly locked to Phone)
+        val targetDevice = findTargetPlaybackDevice(token, allowHomeSpeakerFollow) ?: return false
+        val phoneId = targetDevice.first
+        if (!targetDevice.second) {
+            lastKnownPhoneDeviceId = phoneId
+        }
         val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
         val (devCode, _) = apiSend(
             token,
@@ -3881,10 +3885,38 @@ object SpotifyMoodEngine {
         }
     }
 
-    private fun findSmartphoneDeviceId(token: String): String? {
+    /**
+     * BeatWall v31.7.10 — Smart Follow Active Home Alexa gate:
+     * True ONLY when phone is NOT in Android Auto / Car mode and NOT connected to Bluetooth audio (Buds/Car).
+     */
+    private fun shouldAllowActiveHomeSpeakerFollow(): Boolean {
+        if (BeatWallAutoMediaService.isAndroidAutoConnectedNow) return false
+        val ctx = appCtxRef ?: return false
+        val route = SpotifyPrefsStore.getRecentAudioRouteContext(ctx)
+        if (route == "CAR" || route == "BUDS") return false
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return true
+        val hasExternalAudio = try {
+            am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        return !hasExternalAudio
+    }
+
+    /** Returns Pair(deviceId, isHomeSpeaker). Never targets Hostel Echo, TVs, or Computers. */
+    private fun findTargetPlaybackDevice(token: String, allowActiveHomeSpeaker: Boolean): Pair<String, Boolean>? {
         val body = apiGet(token, "https://api.spotify.com/v1/me/player/devices") ?: return null
         return try {
             val devices = JSONObject(body).optJSONArray("devices") ?: return null
+            var activeHomeSpeakerId: String? = null
+            var activeHomeSpeakerName = ""
             var activePhoneId: String? = null
             var anyPhoneId: String? = null
             for (i in 0 until devices.length()) {
@@ -3893,28 +3925,51 @@ object SpotifyMoodEngine {
                 val id = d.optString("id", "")
                 if (id.isBlank()) continue
                 val type = d.optString("type", "")
-                val name = d.optString("name", "").lowercase(Locale.US)
-                // Explicitly reject Echo / Alexa / smart speakers / TVs / computers
-                if (name.contains("echo") || name.contains("alexa") ||
-                    type.equals("Speaker", ignoreCase = true) ||
-                    type.equals("CastAudio", ignoreCase = true) ||
+                val rawName = d.optString("name", "")
+                val name = rawName.lowercase(Locale.US)
+                val isActive = d.optBoolean("is_active", false)
+
+                // Always hard-block Hostel Echo, TVs, and Computers
+                if (name.contains("hostel") ||
                     type.equals("TV", ignoreCase = true) ||
                     type.equals("Computer", ignoreCase = true)
                 ) continue
+
+                val isSmartSpeaker = type.equals("Speaker", ignoreCase = true) ||
+                    type.equals("CastAudio", ignoreCase = true) ||
+                    name.contains("echo") || name.contains("alexa") ||
+                    name.contains("all rooms") || name.contains("everywhere")
+                if (isSmartSpeaker) {
+                    if (allowActiveHomeSpeaker && isActive && activeHomeSpeakerId == null) {
+                        activeHomeSpeakerId = id
+                        activeHomeSpeakerName = rawName
+                    }
+                    continue
+                }
 
                 val isPhone = type.equals("Smartphone", ignoreCase = true) ||
                     type.equals("Automobile", ignoreCase = true) ||
                     name.contains("galaxy") || name.contains("samsung") || name.contains("s23")
                 if (isPhone) {
-                    if (d.optBoolean("is_active", false)) activePhoneId = id
+                    if (isActive) activePhoneId = id
                     if (anyPhoneId == null) anyPhoneId = id
                 }
             }
-            activePhoneId ?: anyPhoneId
+            if (!activeHomeSpeakerId.isNullOrBlank()) {
+                appCtxRef?.let {
+                    DriveDiagnosticsLog.record(it, "SMART_FOLLOW", "speaker='$activeHomeSpeakerName'", channel = DiagChannel.BRAIN)
+                }
+                return Pair(activeHomeSpeakerId, true)
+            }
+            val phone = activePhoneId ?: anyPhoneId ?: return null
+            Pair(phone, false)
         } catch (_: Throwable) {
             null
         }
     }
+
+    private fun findSmartphoneDeviceId(token: String): String? =
+        findTargetPlaybackDevice(token, shouldAllowActiveHomeSpeakerFollow())?.first
 
     private fun launchSpotifyPlaylist(context: Context, playlistId: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:playlist:$playlistId")).apply {
