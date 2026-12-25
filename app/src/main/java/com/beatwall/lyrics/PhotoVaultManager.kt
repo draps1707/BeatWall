@@ -162,6 +162,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
     private val seenFile = File(appContext.filesDir, "gallery_seen_ids_v19.txt")
     private val seenHashesFile = File(appContext.filesDir, "gallery_seen_dhash_v20.txt")
     private val bannedFile = File(appContext.filesDir, "gallery_banned_ids_v19.txt")
+    private val recentFilesFile = File(appContext.filesDir, "gallery_recent_shown_v31.txt")
 
     private val syncExecutor = Executors.newSingleThreadExecutor { r ->
         Thread({
@@ -205,6 +206,10 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
 
     @Volatile
     private var lastAutoSyncAtMs: Long = 0L
+
+    @Volatile
+    var lastSyncDetail: String = "idle"
+        private set
 
     init {
         loadState()
@@ -393,14 +398,16 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             recentSources.addLast(chosen.source)
             while (recentSources.size > 4) recentSources.removeFirst()
             recentFileNames.addLast(chosen.fileName)
-            val maxRecentFiles = minOf(24, (pool.size - 1).coerceAtLeast(1))
+            val maxRecentFiles = minOf(120, (pool.size - 1).coerceAtLeast(1))
             while (recentFileNames.size > maxRecentFiles) recentFileNames.removeFirst()
+            scheduleDebouncedSaveState()
             return chosen
         }
     }
 
     fun markSeen(fileName: String) {
         var shouldTriggerRefill = false
+        var useMobileEmergency = false
         synchronized(lock) {
             val old = metaMap[fileName] ?: return
             if (!old.seen) {
@@ -418,23 +425,28 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     }
                 }
                 pruneVaultLocked()
-                scheduleDebouncedSaveState()
             }
+            scheduleDebouncedSaveState()
 
             val unseenNow = metaMap.values.count { !it.seen }
             val activeBucket = currentTargetBucket()
             val activeBucketUnseen = metaMap.values.count { !it.seen && (it.timeBucket == activeBucket || (activeBucket == "NIGHT" && it.isDark)) }
 
             val now = System.currentTimeMillis()
-            // Battery-friendly auto-refill: only trigger when truly running low (<60 total unseen or <10 in current bucket),
-            // with a 3-hour cooldown (15 min if critically low <12) instead of waking radio every 5 minutes!
-            val cooldownMs = if (unseenNow < 12) 15L * 60L * 1000L else 3L * 60L * 60L * 1000L
-            if ((unseenNow < 60 || activeBucketUnseen < 10) && (now - lastAutoSyncAtMs > cooldownMs)) {
+            val onWifi = isUnmeteredWifiNetwork()
+            if (onWifi) {
+                val cooldownMs = if (unseenNow < 25) 15L * 60L * 1000L else 2L * 60L * 60L * 1000L
+                if ((unseenNow < 120 || activeBucketUnseen < 20) && (now - lastAutoSyncAtMs > cooldownMs)) {
+                    shouldTriggerRefill = true
+                }
+            } else if (unseenNow < 25 && (now - lastAutoSyncAtMs > 2L * 60L * 60L * 1000L)) {
+                // Emergency light 5G/Mobile refill (25 photos) when unseen runs critically low
                 shouldTriggerRefill = true
+                useMobileEmergency = true
             }
         }
         if (shouldTriggerRefill) {
-            triggerSync(force = false)
+            triggerSync(force = false, mobileEmergency = useMobileEmergency)
         }
     }
 
@@ -541,47 +553,87 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         }
     }
 
-    private fun canRunBackgroundAutoSync(): Boolean {
+    private fun isAnyOnlineNetwork(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun canRunBackgroundAutoSync(allowMobileEmergency: Boolean = false): Boolean {
         if (isBatteryTooLowForBackgroundSync()) return false
-        if (!isUnmeteredWifiNetwork()) return false
         if (isThermallyWarmForBackgroundSync()) return false
-        return true
+        if (isUnmeteredWifiNetwork()) return true
+        return allowMobileEmergency && isAnyOnlineNetwork()
     }
 
     fun getSyncNetworkSummary(): String {
         return when {
             isBatteryTooLowForBackgroundSync() -> "Paused (Low Battery)"
             isThermallyWarmForBackgroundSync() -> "Paused (Warm)"
-            !isUnmeteredWifiNetwork() -> "Paused on 5G/Mobile"
+            !isUnmeteredWifiNetwork() -> "5G Emergency Mode"
             else -> "Wi-Fi Ready"
         }
     }
 
     fun syncBlockingForWorker(): Boolean {
-        if (!canRunBackgroundAutoSync()) return true
-        if (!syncing.compareAndSet(false, true)) return true
+        val (unseenBefore, totalBefore) = synchronized(lock) {
+            metaMap.values.count { !it.seen } to metaMap.size
+        }
+        val onWifi = isUnmeteredWifiNetwork()
+        val mobileEmergency = !onWifi && unseenBefore < 25
+        if (!onWifi && !mobileEmergency) {
+            lastSyncDetail = "skipped=mobile_ok unseen=$unseenBefore total=$totalBefore"
+            return true
+        }
+        if (onWifi && unseenBefore >= 160) {
+            lastSyncDetail = "skipped=full unseen=$unseenBefore total=$totalBefore"
+            return true
+        }
+        if (!canRunBackgroundAutoSync(allowMobileEmergency = mobileEmergency)) {
+            val reason = when {
+                isBatteryTooLowForBackgroundSync() -> "low_batt"
+                isThermallyWarmForBackgroundSync() -> "warm"
+                else -> "offline"
+            }
+            lastSyncDetail = "skipped=$reason unseen=$unseenBefore total=$totalBefore"
+            return true
+        }
+        if (!syncing.compareAndSet(false, true)) {
+            lastSyncDetail = "skipped=busy unseen=$unseenBefore total=$totalBefore"
+            return true
+        }
         lastAutoSyncAtMs = System.currentTimeMillis()
-        lastStatusMsg = "Auto-syncing on Wi-Fi..."
+        lastStatusMsg = if (mobileEmergency) "Refilling 25 photos on 5G..." else "Auto-syncing on Wi-Fi..."
         notifyListeners()
-        runSyncInternal(force = false, deepBatch = false)
+        runSyncInternal(force = false, deepBatch = false, mobileEmergency = mobileEmergency)
         return !lastStatusMsg.contains("offline", ignoreCase = true) &&
             !lastStatusMsg.contains("error", ignoreCase = true) &&
             !lastStatusMsg.contains("failed", ignoreCase = true)
     }
 
-    fun triggerSync(force: Boolean = false, deepBatch: Boolean = false) {
-        if (!force && !canRunBackgroundAutoSync()) return
+    fun triggerSync(force: Boolean = false, deepBatch: Boolean = false, mobileEmergency: Boolean = false) {
+        if (!force && !canRunBackgroundAutoSync(allowMobileEmergency = mobileEmergency)) return
         if (!syncing.compareAndSet(false, true)) return
         lastAutoSyncAtMs = System.currentTimeMillis()
-        lastStatusMsg = if (deepBatch) "Fetching +200 batch..." else "Refreshing photos..."
+        lastStatusMsg = when {
+            deepBatch -> "Fetching +200 batch..."
+            mobileEmergency -> "Refilling 25 photos on 5G..."
+            else -> "Refreshing photos..."
+        }
         notifyListeners()
 
         syncExecutor.execute {
-            runSyncInternal(force = force, deepBatch = deepBatch)
+            runSyncInternal(force = force, deepBatch = deepBatch, mobileEmergency = mobileEmergency)
         }
     }
 
-    private fun runSyncInternal(force: Boolean, deepBatch: Boolean) {
+    private fun runSyncInternal(force: Boolean, deepBatch: Boolean, mobileEmergency: Boolean = false) {
         try {
             val cfg = GalleryPreferences.load(appContext)
             val (targetW, targetH) = getScreenSize()
@@ -595,7 +647,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                 if (list.isNotEmpty()) bySource.getOrPut(name) { ArrayList() }.addAll(list.shuffled())
             }
 
-            val pages = if (deepBatch) 3 else 1
+            val pages = when { deepBatch -> 3; mobileEmergency -> 1; else -> 2 }
 
             if (cfg.srcBing) addPool("Bing", fetchBingCandidates())
             if (cfg.srcSpotlight) addPool("Spotlight", fetchSpotlightCandidates())
@@ -667,16 +719,20 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             }
 
             val currentUnseen = synchronized(lock) { metaMap.values.count { !it.seen } }
-            val autoNeeded = (180 - currentUnseen).coerceIn(16, 28)
-            val manualNeeded = (260 - currentUnseen).coerceIn(30, 120)
+            val onWifiNow = isUnmeteredWifiNetwork()
+            val autoNeeded = (240 - currentUnseen).coerceIn(60, 100)
+            val manualNeeded = (260 - currentUnseen).coerceIn(40, 120)
             val targetGoal = when {
                 deepBatch -> 200
                 force -> maxOf(60, manualNeeded)
+                mobileEmergency && !onWifiNow -> 25
                 else -> autoNeeded
             }
-            val toDownload = interleaved.take(targetGoal + if (force || deepBatch) 40 else 16) // extra buffer for sharpness/duplicate rejections
+            val toDownload = interleaved.take(targetGoal + if (force || deepBatch) 40 else 28) // extra buffer for sharpness/duplicate rejections
 
             if (toDownload.isEmpty()) {
+                val (uNow, tNow) = synchronized(lock) { metaMap.values.count { !it.seen } to metaMap.size }
+                lastSyncDetail = "added=0 unseen=$uNow total=$tNow reason=no_new_cands"
                 lastStatusMsg = "Up to date"
                 return
             }
@@ -686,7 +742,7 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
             try {
                 for (cand in toDownload) {
                     if (savedCount >= targetGoal) break
-                    if (!force && !canRunBackgroundAutoSync()) break
+                    if (!force && !canRunBackgroundAutoSync(allowMobileEmergency = mobileEmergency)) break
                     val saved = downloadAndProcessCandidate(cand, targetW, targetH)
                     if (saved != null) {
                         var duplicate = false
@@ -720,8 +776,12 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     synchronized(lock) { saveStateLocked() }
                 }
             }
+            val (uAfter, tAfter) = synchronized(lock) { metaMap.values.count { !it.seen } to metaMap.size }
+            val netTag = if (onWifiNow) "wifi" else if (mobileEmergency) "5g_emg" else "manual"
+            lastSyncDetail = "added=$savedCount unseen=$uAfter total=$tAfter net=$netTag"
             lastStatusMsg = if (savedCount > 0) "Added $savedCount crisp photos" else "Ready"
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            lastSyncDetail = "err=${t.javaClass.simpleName}"
             lastStatusMsg = "Sync paused"
         } finally {
             syncing.set(false)
@@ -1527,6 +1587,17 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
                     }
                 }
             } catch (_: Throwable) {}
+            try {
+                if (recentFilesFile.exists()) {
+                    recentFilesFile.readLines().forEach { line ->
+                        val fn = line.trim()
+                        if (fn.isNotBlank() && metaMap.containsKey(fn)) {
+                            recentFileNames.addLast(fn)
+                        }
+                    }
+                    while (recentFileNames.size > 120) recentFileNames.removeFirst()
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -1568,5 +1639,6 @@ class PhotoVaultManager private constructor(private val appContext: Context) {
         writeTextAtomic(seenFile, seenIds.joinToString("\n"))
         writeTextAtomic(seenHashesFile, seenHashes.joinToString("\n"))
         writeTextAtomic(bannedFile, bannedIds.joinToString("\n"))
+        writeTextAtomic(recentFilesFile, recentFileNames.joinToString("\n"))
     }
 }

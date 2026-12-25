@@ -35,7 +35,7 @@ class InfiniteGalleryEngine private constructor(context: Context) {
 
     companion object {
         private const val MANUAL_CROSSFADE_SEC = 0.45f
-        private const val SCREEN_OFF_DEBOUNCE_MS = 1500L
+        private const val SCREEN_OFF_DEBOUNCE_MS = 30_000L
         private const val MANUAL_DEBOUNCE_MS = 350L
 
         @Volatile

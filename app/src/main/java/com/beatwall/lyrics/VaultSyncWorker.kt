@@ -22,11 +22,12 @@ class VaultSyncWorker(
 
     override fun doWork(): Result {
         return try {
-            val ok = PhotoVaultManager.getInstance(applicationContext).syncBlockingForWorker()
+            val vault = PhotoVaultManager.getInstance(applicationContext)
+            val ok = vault.syncBlockingForWorker()
             com.beatwall.lyrics.spotify.DriveDiagnosticsLog.record(
                 applicationContext,
                 "VAULT_SYNC",
-                "ok=$ok",
+                "ok=$ok ${vault.lastSyncDetail}",
                 channel = com.beatwall.lyrics.spotify.DiagChannel.WALLPAPER
             )
             if (ok) Result.success() else Result.retry()
@@ -47,10 +48,10 @@ class VaultSyncWorker(
         fun schedulePeriodicSync(context: Context) {
             try {
                 val constraints = Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.UNMETERED)
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
                     .setRequiresBatteryNotLow(true)
                     .build()
-                val req = PeriodicWorkRequestBuilder<VaultSyncWorker>(12, TimeUnit.HOURS)
+                val req = PeriodicWorkRequestBuilder<VaultSyncWorker>(6, TimeUnit.HOURS)
                     .setConstraints(constraints)
                     .build()
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
