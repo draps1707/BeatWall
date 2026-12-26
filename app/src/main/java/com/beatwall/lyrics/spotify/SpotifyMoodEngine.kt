@@ -123,6 +123,8 @@ object SpotifyMoodEngine {
     @Volatile private var pendingWeakSignalPreset: MoodPreset = MoodPreset.AUTO_PILOT
     @Volatile private var activeNetCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var netRecoveryTimeoutJob: Job? = null
+    private val netRecoveryAttempts = AtomicInteger(0)
+    @Volatile private var netRecoveryWindowStartMs: Long = 0L
     private val netCallbackLock = Any()
 
     fun hasPendingWeakSignalRetry(maxAgeMs: Long = 90_000L): Boolean {
@@ -130,8 +132,12 @@ object SpotifyMoodEngine {
         return ts > 0L && (System.currentTimeMillis() - ts) in 0L..maxAgeMs
     }
 
-    fun clearPendingWeakSignalRetry(context: Context? = null) {
+    fun clearPendingWeakSignalRetry(context: Context? = null, resetAttempts: Boolean = false) {
         pendingWeakSignalRetryAtMs = 0L
+        if (resetAttempts) {
+            netRecoveryAttempts.set(0)
+            netRecoveryWindowStartMs = 0L
+        }
         cancelNetworkRecoveryWatcher(context ?: appCtxRef)
     }
 
@@ -159,7 +165,24 @@ object SpotifyMoodEngine {
     private fun armNetworkRecoveryRetry(context: Context, preset: MoodPreset) {
         val appCtx = context.applicationContext
         appCtxRef = appCtx
-        pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - netRecoveryWindowStartMs > 120_000L) {
+            netRecoveryWindowStartMs = nowMs
+            netRecoveryAttempts.set(0)
+        }
+        val attemptNum = netRecoveryAttempts.incrementAndGet()
+        if (attemptNum > 3) {
+            cancelNetworkRecoveryWatcher(appCtx)
+            pendingWeakSignalRetryAtMs = 0L
+            DriveDiagnosticsLog.record(
+                appCtx,
+                "NET_RECOVERY",
+                "Cap reached (3 retries in 2m) — pausing auto-retry",
+                channel = DiagChannel.DRIVE
+            )
+            return
+        }
+        pendingWeakSignalRetryAtMs = nowMs
         pendingWeakSignalPreset = preset
         lastRollStartedAtMs = 0L
 
@@ -170,6 +193,7 @@ object SpotifyMoodEngine {
             null
         } ?: return
 
+        val failedNetHandle = try { cm.activeNetwork?.networkHandle ?: 0L } catch (_: Throwable) { 0L }
         val fired = AtomicBoolean(false)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -177,9 +201,11 @@ object SpotifyMoodEngine {
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (!validated) return
                 if (!fired.compareAndSet(false, true)) return
+                val sameDyingNet = (failedNetHandle != 0L && network.networkHandle == failedNetHandle)
                 cancelNetworkRecoveryWatcher(appCtx)
                 appIoScope.launch {
-                    delay(1_400L)
+                    // New network (Wi-Fi -> 5G switch) fires fast in 1.4s; same network waits 4.5s to avoid dying-Wi-Fi spin
+                    delay(if (sameDyingNet) 4_500L else 1_400L)
                     if (!hasPendingWeakSignalRetry(95_000L)) return@launch
                     val am = try {
                         appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -1594,9 +1620,10 @@ object SpotifyMoodEngine {
         val noNetNow = !hasValidatedInternet(context)
         val quotaCooldownNow = !noNetNow && isQuotaExceededCooldown(context)
         if (noNetNow || quotaCooldownNow) {
-            val curWin = MoodDialMatrix.detectLiveWindow(context)
+            val curSlotOff1 = MoodDialMatrix.detectMicroSlot(context)
+            val curWin = curSlotOff1.parentWindow
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
+                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff1) }
             val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
             val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
                 .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
@@ -1649,9 +1676,10 @@ object SpotifyMoodEngine {
         val token = SpotifyAuthManager.getValidAccessToken(context)
         if (token == null) {
             if (SpotifyAuthManager.lastTokenFailureWasNetwork) {
-                val curWin = MoodDialMatrix.detectLiveWindow(context)
+                val curSlotOff2 = MoodDialMatrix.detectMicroSlot(context)
+                val curWin = curSlotOff2.parentWindow
                 val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin) }
+                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff2) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
                 val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
                     .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
@@ -1688,7 +1716,7 @@ object SpotifyMoodEngine {
         }
 
         activeCustomRefillQuery = null
-        clearPendingWeakSignalRetry(context)
+        clearPendingWeakSignalRetry(context, resetAttempts = true)
         SpotifyPrefsStore.recordMoodUsage(context, preset.id)
         // BeatWall v29.0 — Sub-Second Instant Launch from 3-Mood Standby Pre-Warm Cache!
         lastLiveRollAtMs = System.currentTimeMillis()
@@ -2105,7 +2133,7 @@ object SpotifyMoodEngine {
                 channel = DiagChannel.BRAIN
             )
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window) }
+                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window, microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain) }
             if (cached.isNotEmpty()) {
                 val cachedItems = cached.map { QueueTrackItem(it.first, it.second, it.third) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
