@@ -13,8 +13,11 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.Job
 import android.net.Uri
 import android.util.LruCache
 import android.provider.MediaStore
@@ -117,14 +120,111 @@ object SpotifyMoodEngine {
     @Volatile private var pendingBgWakeContextUri: String = ""
     @Volatile private var pendingBgWakeAtMs: Long = 0L
     @Volatile private var pendingWeakSignalRetryAtMs: Long = 0L
+    @Volatile private var pendingWeakSignalPreset: MoodPreset = MoodPreset.AUTO_PILOT
+    @Volatile private var activeNetCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var netRecoveryTimeoutJob: Job? = null
+    private val netCallbackLock = Any()
 
     fun hasPendingWeakSignalRetry(maxAgeMs: Long = 90_000L): Boolean {
         val ts = pendingWeakSignalRetryAtMs
         return ts > 0L && (System.currentTimeMillis() - ts) in 0L..maxAgeMs
     }
 
-    fun clearPendingWeakSignalRetry() {
+    fun clearPendingWeakSignalRetry(context: Context? = null) {
         pendingWeakSignalRetryAtMs = 0L
+        cancelNetworkRecoveryWatcher(context ?: appCtxRef)
+    }
+
+    private fun cancelNetworkRecoveryWatcher(context: Context?) {
+        synchronized(netCallbackLock) {
+            netRecoveryTimeoutJob?.cancel()
+            netRecoveryTimeoutJob = null
+            val cb = activeNetCallback
+            activeNetCallback = null
+            if (cb != null && context != null) {
+                try {
+                    val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    cm?.unregisterNetworkCallback(cb)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /**
+     * BeatWall v31.7.12 — True ConnectivityManager Network-Ready Auto-Recovery Watcher.
+     * Survives driveway Wi-Fi -> 5G + Wireless Android Auto handovers cleanly: waits up to 90s for
+     * Android to confirm NET_CAPABILITY_VALIDATED, then auto-rolls the pending mood once without a tap.
+     */
+    private fun armNetworkRecoveryRetry(context: Context, preset: MoodPreset) {
+        val appCtx = context.applicationContext
+        appCtxRef = appCtx
+        pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+        pendingWeakSignalPreset = preset
+        lastRollStartedAtMs = 0L
+
+        cancelNetworkRecoveryWatcher(appCtx)
+        val cm = try {
+            appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        } catch (_: Throwable) {
+            null
+        } ?: return
+
+        val fired = AtomicBoolean(false)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (!validated) return
+                if (!fired.compareAndSet(false, true)) return
+                cancelNetworkRecoveryWatcher(appCtx)
+                appIoScope.launch {
+                    delay(1_400L)
+                    if (!hasPendingWeakSignalRetry(95_000L)) return@launch
+                    val am = try {
+                        appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (am != null) {
+                        val mode = am.mode
+                        if (mode == AudioManager.MODE_IN_CALL ||
+                            mode == AudioManager.MODE_IN_COMMUNICATION ||
+                            mode == AudioManager.MODE_RINGTONE
+                        ) {
+                            return@launch
+                        }
+                        if (am.isMusicActive) {
+                            clearPendingWeakSignalRetry(appCtx)
+                            return@launch
+                        }
+                    }
+                    if (isRollInFlightOrRecent(10_000L)) return@launch
+                    val targetPreset = pendingWeakSignalPreset
+                    clearPendingWeakSignalRetry(appCtx)
+                    DriveDiagnosticsLog.record(
+                        appCtx,
+                        "NET_RECOVERY",
+                        "Validated 5G/Wi-Fi restored — auto-rolling ${targetPreset.shortLabel}",
+                        flushNow = true,
+                        channel = DiagChannel.DRIVE
+                    )
+                    triggerMood(appCtx, targetPreset)
+                }
+            }
+        }
+        synchronized(netCallbackLock) {
+            try {
+                cm.registerDefaultNetworkCallback(cb)
+                activeNetCallback = cb
+                netRecoveryTimeoutJob = appIoScope.launch {
+                    delay(90_000L)
+                    cancelNetworkRecoveryWatcher(appCtx)
+                }
+            } catch (_: Throwable) {
+                activeNetCallback = null
+            }
+        }
     }
 
     fun hasPendingBgWake(maxAgeMs: Long = 90_000L): Boolean {
@@ -1517,48 +1617,33 @@ object SpotifyMoodEngine {
                     )
                 }
                 val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
-                val curSlotOffline = MoodDialMatrix.detectMicroSlot(context)
-                val curPausedState = com.beatwall.lyrics.MediaSessionTracker.getInstance(context).getCurrentState()
-                val blindResumeSafe = !curSlotOffline.isSacredLocked || (
-                    !curPausedState?.title.isNullOrBlank() &&
-                        MoodDialMatrix.isMorningSacredVerified(
-                            curPausedState?.title.orEmpty(),
-                            curPausedState?.artist.orEmpty(),
-                            ""
-                        )
-                    )
-                val woke = switchedViaBrowser || (blindResumeSafe && sendTargetedMediaPlayButton(context, PKG_SPOTIFY))
                 val reason = if (quotaCooldownNow) "quota429" else "noNet"
-                if (woke) {
-                    if (!switchedViaBrowser && !quotaCooldownNow) {
-                        pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                        lastRollStartedAtMs = 0L
-                    } else if (switchedViaBrowser) {
-                        pendingWeakSignalRetryAtMs = 0L
-                    }
-                    val msg = when {
-                        quotaCooldownNow && switchedViaBrowser -> "Cached Mix (Spotify cooldown) · ${preset.shortLabel}"
-                        quotaCooldownNow -> "Spotify cooldown — resumed current track"
-                        switchedViaBrowser -> "Offline Cache · ${preset.shortLabel}"
-                        else -> "Offline — resumed current track"
-                    }
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=$reason switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
+                if (switchedViaBrowser) {
+                    clearPendingWeakSignalRetry(context)
+                    val msg = if (quotaCooldownNow) "Cached Mix (Spotify cooldown) · ${preset.shortLabel}" else "Offline Cache · ${preset.shortLabel}"
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=$reason switched=true", flushNow = true, channel = DiagChannel.BRAIN)
                     return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
                 }
-                if (!quotaCooldownNow) {
-                    pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                    lastRollStartedAtMs = 0L
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=noNet switched=false sacredGuard=${!blindResumeSafe}", flushNow = true, channel = DiagChannel.BRAIN)
+                if (quotaCooldownNow) {
+                    if (sendTargetedMediaPlayButton(context, PKG_SPOTIFY)) {
+                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=quota429 switched=false", flushNow = true, channel = DiagChannel.BRAIN)
+                        return MoodLaunchResult(true, "Spotify cooldown — resumed current track", preset.shortLabel, rotatedCached.size)
+                    }
+                } else {
+                    // BeatWall v31.7.12: Never blindly resume a stale wrong-slot song or fake ok=true!
+                    // Arm the ConnectivityManager NetworkCallback watcher to auto-roll fresh the second 5G locks in.
+                    armNetworkRecoveryRetry(context, preset)
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=noNet switched=false armedNetWatch=true", flushNow = true, channel = DiagChannel.BRAIN)
+                    return MoodLaunchResult(false, "Waiting for 5G — will auto-play as soon as signal returns")
                 }
             }
             if (!quotaCooldownNow) {
-                pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                lastRollStartedAtMs = 0L
+                armNetworkRecoveryRetry(context, preset)
             }
             return if (quotaCooldownNow) {
                 MoodLaunchResult(false, "Spotify rate-limit cooldown active — open Spotify directly or retry later")
             } else {
-                MoodLaunchResult(false, "No internet connection — will retry on car connect")
+                MoodLaunchResult(false, "Waiting for 5G — will auto-play as soon as signal returns")
             }
         }
         val token = SpotifyAuthManager.getValidAccessToken(context)
@@ -1586,42 +1671,24 @@ object SpotifyMoodEngine {
                         )
                     }
                     val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
-                    val curSlotWeak = MoodDialMatrix.detectMicroSlot(context)
-                    val curPausedWeak = com.beatwall.lyrics.MediaSessionTracker.getInstance(context).getCurrentState()
-                    val blindResumeSafe = !curSlotWeak.isSacredLocked || (
-                        !curPausedWeak?.title.isNullOrBlank() &&
-                            MoodDialMatrix.isMorningSacredVerified(
-                                curPausedWeak?.title.orEmpty(),
-                                curPausedWeak?.artist.orEmpty(),
-                                ""
-                            )
-                        )
-                    val woke = switchedViaBrowser || (blindResumeSafe && sendTargetedMediaPlayButton(context, PKG_SPOTIFY))
-                    if (woke) {
-                        if (!switchedViaBrowser) {
-                            pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                            lastRollStartedAtMs = 0L
-                        } else {
-                            pendingWeakSignalRetryAtMs = 0L
-                        }
-                        val msg = if (switchedViaBrowser) "Offline Cache · ${preset.shortLabel}" else "Offline — resumed current track"
-                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
-                        return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
+                    if (switchedViaBrowser) {
+                        clearPendingWeakSignalRetry(context)
+                        DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=true", flushNow = true, channel = DiagChannel.BRAIN)
+                        return MoodLaunchResult(true, "Offline Cache · ${preset.shortLabel}", preset.shortLabel, rotatedCached.size)
                     }
-                    pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                    lastRollStartedAtMs = 0L
-                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=false sacredGuard=${!blindResumeSafe}", flushNow = true, channel = DiagChannel.BRAIN)
+                    armNetworkRecoveryRetry(context, preset)
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=false armedNetWatch=true", flushNow = true, channel = DiagChannel.BRAIN)
+                    return MoodLaunchResult(false, "Waiting for 5G — will auto-play as soon as signal returns")
                 }
-                pendingWeakSignalRetryAtMs = System.currentTimeMillis()
-                lastRollStartedAtMs = 0L
-                return MoodLaunchResult(false, "Weak mobile signal — will auto-retry when connected")
+                armNetworkRecoveryRetry(context, preset)
+                return MoodLaunchResult(false, "Waiting for 5G — will auto-play as soon as signal returns")
             }
             DriveDiagnosticsLog.record(context, "AUTH_EXPIRED", "preset=${preset.shortLabel} token=null", flushNow = true, channel = DiagChannel.BRAIN)
             return MoodLaunchResult(false, "Spotify session expired — reconnect once in BeatWall Settings")
         }
 
         activeCustomRefillQuery = null
-        pendingWeakSignalRetryAtMs = 0L
+        clearPendingWeakSignalRetry(context)
         SpotifyPrefsStore.recordMoodUsage(context, preset.id)
         // BeatWall v29.0 — Sub-Second Instant Launch from 3-Mood Standby Pre-Warm Cache!
         lastLiveRollAtMs = System.currentTimeMillis()
@@ -1835,7 +1902,7 @@ object SpotifyMoodEngine {
             if (t.id in recentIds) return false
             if (enforceLocalVault && SpotifyPrefsStore.isServedTrack(hardExclude, t.id, t.name)) return false
             if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
-            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedSourceIds))) return false
+            if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedSourceIds), microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain)) return false
             val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
             if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, aGenres)) return false
             val root = MoodDialMatrix.normalizeTitleRoot(t.name)
@@ -1875,7 +1942,7 @@ object SpotifyMoodEngine {
                     fg.primaryArtistName.trim().lowercase(Locale.US) !in mutedArtists &&
                     MoodDialMatrix.isCleanArtist(fg.primaryArtistName) &&
                     MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes) &&
-                    MoodDialMatrix.isTrackAllowedForPreset(preset, fg.name, fg.primaryArtistName, fg.albumName, plan.window) &&
+                    MoodDialMatrix.isTrackAllowedForPreset(preset, fg.name, fg.primaryArtistName, fg.albumName, plan.window, microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain) &&
                     MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.primaryArtistName, fg.albumName)
             }.shuffled().take(4)
             for (fg in matchedFavs) {
@@ -1895,7 +1962,7 @@ object SpotifyMoodEngine {
         val validCandidates = rawCandidates.filter {
             !SpotifyPrefsStore.isTrackBanned(context, it.name, it.primaryArtistName) &&
                 MoodDialMatrix.isCleanArtist(it.primaryArtistName) &&
-                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName, plan.window, fromVerifiedSource = (it.id in verifiedSourceIds)) &&
+                MoodDialMatrix.isTrackAllowedForPreset(preset, it.name, it.primaryArtistName, it.albumName, plan.window, fromVerifiedSource = (it.id in verifiedSourceIds), microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain) &&
                 MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(it.primaryArtistId) ?: emptySet())
         }
         val popsSorted = validCandidates.map { it.popularity }.sorted()
@@ -2080,14 +2147,10 @@ object SpotifyMoodEngine {
 
         val (replaced, repErr) = replacePlaylistItems(token, playlistId, ordered.map { it.uri })
         if (!replaced) {
-            val fallbackStarted = wakeAndPlaySpotifyContext(context, token, "spotify:playlist:$playlistId", playlistId)
-            if (fallbackStarted) {
-                return MoodLaunchResult(true, "Resumed BeatWall Mix (weak signal)", plan.dnaSummary, ordered.size)
-            }
             val is429 = repErr.contains("429") || isQuotaExceededCooldown(context)
             if (is429) {
                 val cached429 = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window) }
+                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", plan.window, microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain) }
                 val uri429 = cached429.shuffled().firstOrNull()?.first?.takeIf { it.isNotBlank() }
                     ?: "spotify:playlist:$playlistId"
                 if (wakeSpotifyViaMediaBrowser(context, uri429, null)) {
@@ -2096,7 +2159,10 @@ object SpotifyMoodEngine {
                 }
                 return MoodLaunchResult(false, "Spotify rate-limit cooldown — try again shortly")
             }
-            return MoodLaunchResult(false, "Weak mobile signal ($repErr) — tap Play to retry")
+            // BeatWall v31.7.12: Mid-roll Wi-Fi -> 5G drop during playlist replace — do NOT resume stale afternoon playlist!
+            armNetworkRecoveryRetry(context, preset)
+            DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${ordered.size} reason=replaceNetDrop switched=false err=$repErr armedNetWatch=true", flushNow = true, channel = DiagChannel.BRAIN)
+            return MoodLaunchResult(false, "Signal dropped mid-roll — will auto-play when 5G settles")
         }
 
         // BeatWall v31.0: Real-Play History — unplayed queued tracks are NOT burned on launch (MediaSessionTracker records actually-played tracks).
@@ -2542,7 +2608,8 @@ object SpotifyMoodEngine {
                             if (id.isBlank() || total < 5) continue
                             if (ownerId.equals("spotify", ignoreCase = true)) continue
                             if (plName.contains("beatwall", ignoreCase = true)) continue
-                            if (presetFilter != null && !MoodDialMatrix.isPlaylistTitleRelevantForPreset(presetFilter, plName, isMorningSacred)) continue
+                            val activeSlotPl = appCtxRef?.let { MoodDialMatrix.detectMicroSlot(it) }
+                            if (presetFilter != null && !MoodDialMatrix.isPlaylistTitleRelevantForPreset(presetFilter, plName, isMorningSacred, microSlot = activeSlotPl)) continue
                             found.add(Pair(id, total))
                         }
                     } catch (_: Throwable) {
@@ -3324,7 +3391,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
                     if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, preset)) continue
                     if (customQ.isNullOrBlank()) {
-                        if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds))) continue
+                        if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
                         if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     } else {
                         if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
@@ -3524,7 +3591,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds))) continue
+                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in usedRoots) continue

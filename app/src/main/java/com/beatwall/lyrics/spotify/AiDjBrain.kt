@@ -98,13 +98,27 @@ object AiDjBrain {
     private fun moodPurityRuleFor(
         preset: MoodPreset?,
         isMorningSacred: Boolean,
-        isMorningDutyCar: Boolean = false
+        isMorningDutyCar: Boolean = false,
+        activeSlot: MicroSlot? = null,
+        isCarRoute: Boolean = false
     ): String {
         if (isMorningSacred && isMorningDutyCar && (preset == null || preset == MoodPreset.AUTO_PILOT)) {
             return "8 AM DUTY DRIVE ENERGETIC DIVINE (80% SHAKTI TANDAV + 20% UPBEAT BHAKTI): Keep ONLY high-energy Hindu devotional power tracks — 80% fierce Shakti Tandav (Shiv Tandav, Rudrashtakam, Agam Aggarwal, Mahishasura Mardini, Kalabhairava Ashtakam, powerful Hanuman Chalisa/Bajrang Baan) + 20% upbeat rhythmic divine (Hansraj Raghuwanshi, Kailash Kher, Shankar Mahadevan, energetic Odia Jagannath/Shiv bhakti). Track #1 OPENER MUST be a 100% pure high-energy Shakti Tandav anthem! DROP slow sleepy temple bhajans, calm acoustic ballads, romantic/movie songs, and Christmas/Gospel/Sufi/Ghazal."
         }
         if (isMorningSacred && (preset == null || preset == MoodPreset.AUTO_PILOT || preset == MoodPreset.SACRED)) {
             return "STRICT MORNING SACRED LOCK: Keep ONLY genuine Hindu/Sanatan devotional bhajans, aartis, stotrams, mantras, or morning classical ragas (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhakti). DROP EVERY romantic, movie, or Odia/Hindi pop album song EVEN IF sung by Namita Agrawal, Udit Narayan, Kumar Bapi, Humane Sagar, Anuradha Paudwal, or Jubin Nautiyal. DROP Christmas/Gospel/Sufi/Ghazal."
+        }
+        if (preset == MoodPreset.AUTO_PILOT) {
+            when (activeSlot) {
+                MicroSlot.EVENING_SAMBALPURI_5PM ->
+                    return "5 PM SAMBALPURI PULSE PURITY: Keep ONLY authentic Western Odisha Sambalpuri dance/folk hits (~80%: Mantu Chhuria, Umakanta Barik, Jitendra Haripal, Shantanu Sahu, Rukshana, Rangabati, Dalkhai) & upbeat Odia hits (~20%). Track #1 OPENER MUST be a real high-energy Sambalpuri hit! Ruthlessly DROP ALL Hindi/Bollywood songs, Marathi/Punjabi/South tracks, devotional/Shiva bhajans (e.g. Bolo Har Har Har), and non-Odisha leaks!"
+                MicroSlot.POST_DINNER_UNPLUGGED ->
+                    return "POST-DINNER UNPLUGGED PURITY: Keep ONLY soulful acoustic, unplugged, and soft Hindi/Odia melodies. DROP loud EDM/club remixes, aggressive rock, and devotional chants."
+                MicroSlot.DEEP_NIGHT_SLEEP, MicroSlot.LATE_EVENING_CALM -> if (!isCarRoute) {
+                    return "NIGHT CALM / SLEEP SANCTUARY PURITY: Keep ONLY genuinely soothing, gentle acoustic, flute, piano, or soft calm tracks. DROP loud beats, aggressive rap/EDM, and jolting vocals."
+                }
+                else -> {}
+            }
         }
         return when (preset) {
             MoodPreset.SACRED -> "TEMPLE BHAKTI PURITY: Keep ONLY serene, soulful devotional bhajans, aartis, stotrams, and chants (45% classics + 55% new-gen 2018-2026 Odia & pan-India). DROP all romantic/movie album songs (even by dual-genre singers) and DROP aggressive rock/rap."
@@ -164,9 +178,10 @@ object AiDjBrain {
         val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "none" }
         val avoided = (SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context))
             .distinct().take(4).joinToString(", ").ifBlank { "none" }
-        val isMorningDutyCar = MoodDialMatrix.detectMicroSlot(context) == MicroSlot.MORNING_SHAKTI_8AM &&
-            SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
-        val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred, isMorningDutyCar)
+        val curSlotAi = MoodDialMatrix.detectMicroSlot(context)
+        val isCarAi = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val isMorningDutyCar = curSlotAi == MicroSlot.MORNING_SHAKTI_8AM && isCarAi
+        val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred, isMorningDutyCar, curSlotAi, isCarAi)
 
         val prompt = """
 You are a sharp Indian & global music DJ curating a Spotify queue for a listener in Odisha, India.

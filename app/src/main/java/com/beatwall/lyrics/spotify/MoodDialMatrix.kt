@@ -96,7 +96,9 @@ data class MoodRollPlan(
     val playlistQueries: List<String> = emptyList(),
     val dnaSummary: String,
     val allowLongPieces: Boolean,
-    val allowRemixes: Boolean = false
+    val allowRemixes: Boolean = false,
+    val microSlot: MicroSlot = MicroSlot.MID_MORNING_CLARITY,
+    val isRain: Boolean = false
 )
 
 /**
@@ -942,7 +944,9 @@ object MoodDialMatrix {
             playlistQueries = plQueries,
             dnaSummary = dna,
             allowLongPieces = allowLong,
-            allowRemixes = allowRemixes
+            allowRemixes = allowRemixes,
+            microSlot = microSlot,
+            isRain = isRain
         )
     }
 
@@ -1181,7 +1185,10 @@ object MoodDialMatrix {
         artistName: String,
         albumName: String,
         window: CircadianWindow? = null,
-        fromVerifiedSource: Boolean = false
+        fromVerifiedSource: Boolean = false,
+        microSlot: MicroSlot? = null,
+        isCar: Boolean = false,
+        isRain: Boolean = false
     ): Boolean {
         val hay = "$trackName $artistName $albumName"
         if (!isGloballyCleanTrack(trackName, artistName, albumName, preset)) return false
@@ -1206,12 +1213,31 @@ object MoodDialMatrix {
             MoodPreset.GOLD_2000S -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !GOLD2000S_STRAY_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.MONSOON_DRIVE -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.MASHUPS -> MASHUP_POSITIVE_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
-            MoodPreset.AUTO_PILOT -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            MoodPreset.AUTO_PILOT -> when {
+                // BeatWall v31.7.12: BeatFlow inherits strict slot-specific purity gates!
+                microSlot == MicroSlot.EVENING_SAMBALPURI_5PM && !isRain ->
+                    !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) &&
+                        !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay) &&
+                        !ODIA_BHAJAN_BLOCK_REGEX.containsMatchIn(hay) &&
+                        !UNPLUGGED_DEVOTIONAL_BLOCK_REGEX.containsMatchIn(hay) &&
+                        (fromVerifiedSource || SAMBALPURI_VALID_REGEX.containsMatchIn(hay) || ODIA_POSITIVE_REGEX.containsMatchIn(hay))
+                microSlot == MicroSlot.POST_DINNER_UNPLUGGED ->
+                    !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !UNPLUGGED_DEVOTIONAL_BLOCK_REGEX.containsMatchIn(hay)
+                !isCar && (microSlot == MicroSlot.DEEP_NIGHT_SLEEP || microSlot == MicroSlot.LATE_EVENING_CALM) ->
+                    !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay) && !SOOTHING_BLOCK_REGEX.containsMatchIn(hay)
+                else -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay)
+            }
         }
     }
 
-    /** BeatWall v28.6 — Preset Playlist-Title Relevance Gate (stops generic Indian/Bollywood playlists from poisoning regional, English, DJ, Power, and Night Calm moods). */
-    fun isPlaylistTitleRelevantForPreset(preset: MoodPreset, playlistTitle: String, isMorningSacred: Boolean = false): Boolean {
+    /** BeatWall v28.6 + v31.7.12 — Preset & BeatFlow-Slot Playlist-Title Relevance Gate. */
+    fun isPlaylistTitleRelevantForPreset(
+        preset: MoodPreset,
+        playlistTitle: String,
+        isMorningSacred: Boolean = false,
+        microSlot: MicroSlot? = null,
+        isRain: Boolean = false
+    ): Boolean {
         val low = playlistTitle.lowercase(Locale.US)
         if (SACRED_EXCLUDED_REGEX.containsMatchIn(low) || HOLIDAY_REGEX.containsMatchIn(low) ||
             UNIVERSAL_FOREIGN_SCRIPT_REGEX.containsMatchIn(playlistTitle) ||
@@ -1234,6 +1260,12 @@ object MoodDialMatrix {
             MoodPreset.SOOTHING -> Regex("""(sleep|calm|rain|ocean|sea|forest|nature|bird|ambient|piano|peaceful|relax|meditation|zen|soothing|instrumental)""").containsMatchIn(low) &&
                 !Regex("""(raga|raag|classical|hindustani|carnatic|bollywood|hindi|devotional|bhajan)""").containsMatchIn(low)
             MoodPreset.MASHUPS -> Regex("""(mashup|medley|megamix|chetas|kiran\s*kamath|dj\s*nyk|non[- ]?stop)""").containsMatchIn(low)
+            MoodPreset.AUTO_PILOT -> when {
+                microSlot == MicroSlot.EVENING_SAMBALPURI_5PM && !isRain ->
+                    Regex("""(sambalpuri|western\s*odisha|odia|mantu|umakanta|rangabati|dalkhai)""").containsMatchIn(low) &&
+                        !Regex("""(bollywood|hindi|punjabi|bhajan|devotional)""").containsMatchIn(low)
+                else -> true
+            }
             else -> true
         }
     }

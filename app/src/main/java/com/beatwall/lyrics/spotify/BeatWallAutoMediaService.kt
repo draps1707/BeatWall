@@ -661,7 +661,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
 
             val isWeakRetryNow = pendingWeakRetry || SpotifyMoodEngine.hasPendingWeakSignalRetry()
             if (isWeakRetryNow) {
-                SpotifyMoodEngine.clearPendingWeakSignalRetry()
+                SpotifyMoodEngine.clearPendingWeakSignalRetry(appCtx)
                 DriveDiagnosticsLog.record(appCtx, "AA_AUTOPLAY", "Retrying fresh BeatFlow after BT weak-signal handover", flushNow = true)
                 triggerDriveMood(MoodPreset.AUTO_PILOT)
                 return@launch
