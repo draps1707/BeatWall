@@ -636,8 +636,9 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
         if (!SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(appCtx)) return
         val now = System.currentTimeMillis()
-        // BeatWall v31.1.4: 90s anti-double-trigger debounce (down from 10m so new drives always roll fresh BeatFlow)
-        if (now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 90_000L) return
+        val pendingWeakRetry = SpotifyMoodEngine.hasPendingWeakSignalRetry()
+        // BeatWall v31.1.4 + v31.7.11: 90s anti-double-trigger debounce (bypassed if BT hit Wi-Fi->5G weak-signal drop)
+        if (!pendingWeakRetry && now - SpotifyPrefsStore.getLastAndroidAutoTriggerMs(appCtx) < 90_000L) return
         if (isPhoneCallActive() || isRollingCommand || SpotifyMoodEngine.isRollInFlightOrRecent()) return
         val curLive = tracker.getCurrentState()
         if (curLive != null && curLive.isPlaying) return
@@ -657,6 +658,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             }
             val liveAfter = tracker.getCurrentState()
             if (liveAfter != null && liveAfter.isPlaying) return@launch
+
+            val isWeakRetryNow = pendingWeakRetry || SpotifyMoodEngine.hasPendingWeakSignalRetry()
+            if (isWeakRetryNow) {
+                SpotifyMoodEngine.clearPendingWeakSignalRetry()
+                DriveDiagnosticsLog.record(appCtx, "AA_AUTOPLAY", "Retrying fresh BeatFlow after BT weak-signal handover", flushNow = true)
+                triggerDriveMood(MoodPreset.AUTO_PILOT)
+                return@launch
+            }
 
             if (shouldResumeRecentTrackInCar(appCtx, liveAfter)) {
                 if (tracker.resumePlayback()) return@launch
@@ -1440,7 +1449,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         return when (slot) {
             MicroSlot.PRE_DAWN -> "PRE-DAWN"
             MicroSlot.SUNRISE_BHAKTI -> "SUNRISE"
-            MicroSlot.MORNING_SHAKTI_8AM -> "8 AM SACRED"
+            MicroSlot.MORNING_SHAKTI_8AM -> "8 AM SHAKTI"
             MicroSlot.LATE_MORNING_SACRED -> "SACRED"
             MicroSlot.MID_MORNING_CLARITY -> "MORNING"
             MicroSlot.MIDDAY_HOME_1PM -> "1 PM HOME"

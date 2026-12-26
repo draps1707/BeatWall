@@ -139,7 +139,13 @@ object SpotifyAuthManager {
         val form = "grant_type=refresh_token" +
             "&refresh_token=${enc(refresh)}" +
             "&client_id=${enc(clientId)}"
-        val (httpCode, body) = postForm(TOKEN_URL, form)
+        var (httpCode, body) = postForm(TOKEN_URL, form)
+        if (httpCode == -1 || httpCode >= 500) {
+            try { Thread.sleep(1_000L) } catch (_: InterruptedException) {}
+            val retry = postForm(TOKEN_URL, form)
+            httpCode = retry.first
+            body = retry.second
+        }
         if (httpCode != 200 || body.isNullOrBlank()) {
             lastTokenFailureWasNetwork = (httpCode == -1 || httpCode >= 500)
             DriveDiagnosticsLog.record(context, "AUTH_REFRESH", "ok=false http=$httpCode net=$lastTokenFailureWasNetwork force=true", flushNow = true, channel = DiagChannel.BRAIN)
@@ -179,8 +185,11 @@ object SpotifyAuthManager {
                 "&refresh_token=${enc(refresh)}" +
                 "&client_id=${enc(clientId)}"
             var (httpCode, body) = postForm(TOKEN_URL, form)
-            if (httpCode == -1 || httpCode >= 500) {
-                delay(900L)
+            // BeatWall v31.7.11: 2 progressive retries (1.2s + 2.2s) survive Wi-Fi -> 5G driveway handovers cleanly
+            val retryBackoffs = longArrayOf(1_200L, 2_200L)
+            for (waitMs in retryBackoffs) {
+                if (httpCode != -1 && httpCode < 500) break
+                delay(waitMs)
                 val retry = postForm(TOKEN_URL, form)
                 httpCode = retry.first
                 body = retry.second

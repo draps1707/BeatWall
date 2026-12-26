@@ -183,6 +183,9 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                 MoodDialWidgetProvider.refreshAllWidgets(appCtx, statusOverride = "${targetPreset.shortLabel} · $devName")
 
                 val res = SpotifyMoodEngine.triggerMood(appCtx, targetPreset)
+                if (!res.success) {
+                    perDeviceLastTriggerMs.remove(devLower, now)
+                }
                 mainHandler.post {
                     Toast.makeText(appCtx, "$devName · ${res.message}", Toast.LENGTH_LONG).show()
                 }

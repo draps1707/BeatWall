@@ -95,7 +95,14 @@ object AiDjBrain {
     }
 
     /** BeatWall v31.4 — Mood-specific purity & era-balance charter injected into Universal AI Curator. */
-    private fun moodPurityRuleFor(preset: MoodPreset?, isMorningSacred: Boolean): String {
+    private fun moodPurityRuleFor(
+        preset: MoodPreset?,
+        isMorningSacred: Boolean,
+        isMorningDutyCar: Boolean = false
+    ): String {
+        if (isMorningSacred && isMorningDutyCar && (preset == null || preset == MoodPreset.AUTO_PILOT)) {
+            return "8 AM DUTY DRIVE ENERGETIC DIVINE (80% SHAKTI TANDAV + 20% UPBEAT BHAKTI): Keep ONLY high-energy Hindu devotional power tracks — 80% fierce Shakti Tandav (Shiv Tandav, Rudrashtakam, Agam Aggarwal, Mahishasura Mardini, Kalabhairava Ashtakam, powerful Hanuman Chalisa/Bajrang Baan) + 20% upbeat rhythmic divine (Hansraj Raghuwanshi, Kailash Kher, Shankar Mahadevan, energetic Odia Jagannath/Shiv bhakti). Track #1 OPENER MUST be a 100% pure high-energy Shakti Tandav anthem! DROP slow sleepy temple bhajans, calm acoustic ballads, romantic/movie songs, and Christmas/Gospel/Sufi/Ghazal."
+        }
         if (isMorningSacred && (preset == null || preset == MoodPreset.AUTO_PILOT || preset == MoodPreset.SACRED)) {
             return "STRICT MORNING SACRED LOCK: Keep ONLY genuine Hindu/Sanatan devotional bhajans, aartis, stotrams, mantras, or morning classical ragas (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhakti). DROP EVERY romantic, movie, or Odia/Hindi pop album song EVEN IF sung by Namita Agrawal, Udit Narayan, Kumar Bapi, Humane Sagar, Anuradha Paudwal, or Jubin Nautiyal. DROP Christmas/Gospel/Sufi/Ghazal."
         }
@@ -157,7 +164,9 @@ object AiDjBrain {
         val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "none" }
         val avoided = (SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context))
             .distinct().take(4).joinToString(", ").ifBlank { "none" }
-        val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred)
+        val isMorningDutyCar = MoodDialMatrix.detectMicroSlot(context) == MicroSlot.MORNING_SHAKTI_8AM &&
+            SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred, isMorningDutyCar)
 
         val prompt = """
 You are a sharp Indian & global music DJ curating a Spotify queue for a listener in Odisha, India.
@@ -314,6 +323,7 @@ Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","que
 You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves Hindi, Odia, Sambalpuri, South Indian, English, Instrumental, Devotional; NO Sufi/Ghazal/Urdu).
 Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, recentLoved=[$loved], avoid=[$skipped].
 CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% genuine Hindu Sanatan Devotional songs (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhajans, Stotram, Shakti Tandav) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick romantic Odia/Hindi album songs, Bollywood/pop/party songs, or Christian/Christmas/Gospel/Sufi/Ghazal songs!
+8 AM DUTY DRIVE RULE: When microSlot=MORNING_SHAKTI_8AM and audioRoute=CAR (7:30-9:30 AM), ALWAYS curate 80% fierce high-energy Shakti Tandav (Shiv Tandav, Rudrashtakam, Agam Aggarwal, Mahishasura Mardini, Kalabhairava Ashtakam, powerful Hanuman Chalisa/Bajrang Baan) + 20% upbeat rhythmic divine tracks (Hansraj Raghuwanshi, Kailash Kher, Shankar Mahadevan, energetic Odia Jagannath/Shiv devotional) with target_energy=0.80..0.90 and target_bpm=118..136 — NEVER pick slow, calm, or sleepy temple bhajans!
 DAILY COMMUTE ANCHORS: ~1 PM = warm 2000s Gold/Odia/Hindi; ~5 PM = Sambalpuri & Odisha groove; ~8 PM = Long Drive/2000s/Modern Hindi; Late Night in CAR = alert smooth highway cruise (never sleepy lullabies).
 Create a fresh, non-repetitive DJ set angle right now.
 Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}

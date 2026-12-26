@@ -173,6 +173,15 @@ object MoodDialMatrix {
     )
     private val SEEDS_SHAKTI_TANDAV = SHAKTI_SHIVA + SHAKTI_GANESH + SHAKTI_HANUMAN + SHAKTI_VISHNU_NARASIMHA + SHAKTI_RAM + SHAKTI_DEVI
 
+    // BeatWall v31.7.11 — Upbeat Rhythmic Divine (20% variety for 7:30-9:30 AM Car Duty Drive; ZERO slow/sleepy ballads)
+    private val UPBEAT_DIVINE_MORNING = listOf(
+        "Hansraj Raghuwanshi Shiv", "Kailash Kher Bam Lahiri",
+        "Shankar Mahadevan Shiva Tandav", "Sachet Parampara Shiv",
+        "Har Har Shambhu Jeetu Sharma", "Bolo Har Har Har",
+        "Jagannath energetic Odia bhajan", "Jay Jagannath upbeat Odia",
+        "Hanuman Chalisa rock", "Narci Ram Hanuman"
+    )
+
     // BeatWall v28.0 — Balanced Multi-Language Monsoon & Long Highway Drive Buckets
     private val MONSOON_HINDI = listOf(
         "Barso Re A R Rahman", "Kabira Pritam", "Ilahi Yeh Jawaani",
@@ -489,8 +498,8 @@ object MoodDialMatrix {
         return when {
             mins in (4 * 60 + 30) until (6 * 60) -> MicroSlot.PRE_DAWN
             mins in (6 * 60) until (7 * 60 + 30) -> MicroSlot.SUNRISE_BHAKTI
-            mins in (7 * 60 + 30) until (9 * 60) -> MicroSlot.MORNING_SHAKTI_8AM
-            mins in (9 * 60) until (10 * 60 + 30) -> MicroSlot.LATE_MORNING_SACRED
+            mins in (7 * 60 + 30) until (9 * 60 + 30) -> MicroSlot.MORNING_SHAKTI_8AM
+            mins in (9 * 60 + 30) until (10 * 60 + 30) -> MicroSlot.LATE_MORNING_SACRED
             mins in (10 * 60 + 30) until (12 * 60 + 15) -> MicroSlot.MID_MORNING_CLARITY
             mins in (12 * 60 + 15) until (13 * 60 + 45) -> MicroSlot.MIDDAY_HOME_1PM
             mins in (13 * 60 + 45) until (15 * 60 + 15) -> MicroSlot.POST_LUNCH_GROOVE
@@ -522,7 +531,7 @@ object MoodDialMatrix {
         val vibe = when (slot) {
             MicroSlot.PRE_DAWN -> "Prabhati · Bansuri & Temple"
             MicroSlot.SUNRISE_BHAKTI -> "Jagannath · Sunrise Bhakti"
-            MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) "8 AM Duty · Sacred & Shakti" else "Morning Bhakti · Stotram"
+            MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) "8 AM Duty · Shakti & Divine" else "Morning Bhakti · Stotram"
             MicroSlot.LATE_MORNING_SACRED -> "Bhakti · Morning Raga"
             MicroSlot.MID_MORNING_CLARITY -> "Acoustic · Smooth Hindi"
             MicroSlot.MIDDAY_HOME_1PM -> "2000s Gold · Odia · Hindi"
@@ -544,7 +553,16 @@ object MoodDialMatrix {
             return when (slot) {
                 MicroSlot.PRE_DAWN -> listOf("prabhati bhajan odia jagannath morning", "morning mantra bansuri raag bhairav", "peaceful hindu bhajan aarti morning")
                 MicroSlot.SUNRISE_BHAKTI -> listOf("odia jagannath bhajan bhikari bal arabinda", "new odia jagannath maa tarini bhajan", "morning shiv ganesh hanuman bhajan hits", "sunrise hindu aarti bhakti bhajan")
-                MicroSlot.MORNING_SHAKTI_8AM -> listOf("shiv tandav rudrashtakam agam aggarwal", "morning shakti stotram hanuman chalisa", "hindi odia jagannath shiv bhajan")
+                MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) {
+                    listOf(
+                        "shiv tandav rudrashtakam agam aggarwal",
+                        "energetic shakti stotram hanuman chalisa rock",
+                        "kailash kher hansraj raghuwanshi shiv devotional",
+                        "upbeat jagannath shiv bhakti songs"
+                    )
+                } else {
+                    listOf("shiv tandav rudrashtakam agam aggarwal", "morning shakti stotram hanuman chalisa", "hindi odia jagannath shiv bhajan")
+                }
                 else -> listOf("morning hindu bhakti bhajan hindi odia", "calm shiv krishna ram bhajan", "sanskrit stotram morning classical raga")
             }
         }
@@ -640,11 +658,11 @@ object MoodDialMatrix {
                             pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(2))
                         }
                         MicroSlot.MORNING_SHAKTI_8AM -> {
-                            // 8:00 AM Duty Drive (100% family/elder-safe Sacred + uplifting Shakti Stotram, even on weekends)
+                            // BeatWall v31.7.11: 7:30-9:30 AM Duty Drive = 80% High-Energy Shakti Tandav + 20% Upbeat Divine (Car); calm Bhakti at home
                             if (isCar) {
-                                autoBlendTag = "8 AM Duty · Sacred & Shakti"
-                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(6))
-                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
+                                autoBlendTag = "8 AM Duty · Shakti & Divine"
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(8))
+                                pool.addAll(UPBEAT_DIVINE_MORNING.shuffled(rng).take(2))
                             } else {
                                 autoBlendTag = "Morning Bhakti · Shakti"
                                 pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
@@ -801,8 +819,18 @@ object MoodDialMatrix {
 
         // BeatWall v28.0 — Guaranteed Multi-Facet Balanced Seed Picking (no single deity/language takeover!)
         val pickedSeeds = ArrayList<String>(6)
-        when (preset) {
-            MoodPreset.SHAKTI_TANDAV -> {
+        when {
+            preset == MoodPreset.AUTO_PILOT && microSlot == MicroSlot.MORNING_SHAKTI_8AM && isCar -> {
+                // BeatWall v31.7.11: Guaranteed 80% Shakti Tandav (5 multi-deity power seeds) + 20% Upbeat Divine (1 seed)
+                pickedSeeds.add(SHAKTI_SHIVA[rng.nextInt(SHAKTI_SHIVA.size)])
+                pickedSeeds.add(SHAKTI_HANUMAN[rng.nextInt(SHAKTI_HANUMAN.size)])
+                pickedSeeds.add(SHAKTI_DEVI[rng.nextInt(SHAKTI_DEVI.size)])
+                pickedSeeds.add(SHAKTI_GANESH[rng.nextInt(SHAKTI_GANESH.size)])
+                val ramOrNarasimha = if (rng.nextBoolean()) SHAKTI_RAM else SHAKTI_VISHNU_NARASIMHA
+                pickedSeeds.add(ramOrNarasimha[rng.nextInt(ramOrNarasimha.size)])
+                pickedSeeds.add(UPBEAT_DIVINE_MORNING[rng.nextInt(UPBEAT_DIVINE_MORNING.size)])
+            }
+            preset == MoodPreset.SHAKTI_TANDAV -> {
                 // Guaranteed 6-deity balance on EVERY roll: Shiva + Ganesh + Hanuman + Vishnu/Narasimha + Ram + Devi
                 pickedSeeds.add(SHAKTI_SHIVA[rng.nextInt(SHAKTI_SHIVA.size)])
                 pickedSeeds.add(SHAKTI_GANESH[rng.nextInt(SHAKTI_GANESH.size)])
@@ -811,17 +839,17 @@ object MoodDialMatrix {
                 pickedSeeds.add(SHAKTI_RAM[rng.nextInt(SHAKTI_RAM.size)])
                 pickedSeeds.add(SHAKTI_DEVI[rng.nextInt(SHAKTI_DEVI.size)])
             }
-            MoodPreset.SACRED -> {
+            preset == MoodPreset.SACRED -> {
                 pickedSeeds.addAll(SACRED_ODIA_JAGANNATH.shuffled(rng).take(2))
                 pickedSeeds.addAll(SACRED_GANESH_VISHNU.shuffled(rng).take(2))
                 pickedSeeds.addAll(SACRED_KRISHNA_RAM.shuffled(rng).take(2))
             }
-            MoodPreset.MONSOON_DRIVE -> {
+            preset == MoodPreset.MONSOON_DRIVE -> {
                 pickedSeeds.addAll(MONSOON_HINDI.shuffled(rng).take(3))
                 pickedSeeds.addAll(MONSOON_ODIA.shuffled(rng).take(2))
                 pickedSeeds.addAll(MONSOON_ENGLISH.shuffled(rng).take(1))
             }
-            MoodPreset.ENERGETIC -> {
+            preset == MoodPreset.ENERGETIC -> {
                 pickedSeeds.addAll(ENERGETIC_HINDI.shuffled(rng).take(2))
                 pickedSeeds.addAll(ENERGETIC_SOUTH.shuffled(rng).take(2))
                 pickedSeeds.addAll(ENERGETIC_ENGLISH.shuffled(rng).take(1))

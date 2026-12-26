@@ -116,6 +116,16 @@ object SpotifyMoodEngine {
     @Volatile private var lastKnownPhoneDeviceId: String? = null
     @Volatile private var pendingBgWakeContextUri: String = ""
     @Volatile private var pendingBgWakeAtMs: Long = 0L
+    @Volatile private var pendingWeakSignalRetryAtMs: Long = 0L
+
+    fun hasPendingWeakSignalRetry(maxAgeMs: Long = 90_000L): Boolean {
+        val ts = pendingWeakSignalRetryAtMs
+        return ts > 0L && (System.currentTimeMillis() - ts) in 0L..maxAgeMs
+    }
+
+    fun clearPendingWeakSignalRetry() {
+        pendingWeakSignalRetryAtMs = 0L
+    }
 
     fun hasPendingBgWake(maxAgeMs: Long = 90_000L): Boolean {
         val uri = pendingBgWakeContextUri
@@ -1507,9 +1517,25 @@ object SpotifyMoodEngine {
                     )
                 }
                 val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
-                val woke = switchedViaBrowser || sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                val curSlotOffline = MoodDialMatrix.detectMicroSlot(context)
+                val curPausedState = com.beatwall.lyrics.MediaSessionTracker.getInstance(context).getCurrentState()
+                val blindResumeSafe = !curSlotOffline.isSacredLocked || (
+                    !curPausedState?.title.isNullOrBlank() &&
+                        MoodDialMatrix.isMorningSacredVerified(
+                            curPausedState?.title.orEmpty(),
+                            curPausedState?.artist.orEmpty(),
+                            ""
+                        )
+                    )
+                val woke = switchedViaBrowser || (blindResumeSafe && sendTargetedMediaPlayButton(context, PKG_SPOTIFY))
+                val reason = if (quotaCooldownNow) "quota429" else "noNet"
                 if (woke) {
-                    val reason = if (quotaCooldownNow) "quota429" else "noNet"
+                    if (!switchedViaBrowser && !quotaCooldownNow) {
+                        pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                        lastRollStartedAtMs = 0L
+                    } else if (switchedViaBrowser) {
+                        pendingWeakSignalRetryAtMs = 0L
+                    }
                     val msg = when {
                         quotaCooldownNow && switchedViaBrowser -> "Cached Mix (Spotify cooldown) · ${preset.shortLabel}"
                         quotaCooldownNow -> "Spotify cooldown — resumed current track"
@@ -1519,11 +1545,20 @@ object SpotifyMoodEngine {
                     DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=$reason switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
                     return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
                 }
+                if (!quotaCooldownNow) {
+                    pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                    lastRollStartedAtMs = 0L
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=noNet switched=false sacredGuard=${!blindResumeSafe}", flushNow = true, channel = DiagChannel.BRAIN)
+                }
+            }
+            if (!quotaCooldownNow) {
+                pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                lastRollStartedAtMs = 0L
             }
             return if (quotaCooldownNow) {
                 MoodLaunchResult(false, "Spotify rate-limit cooldown active — open Spotify directly or retry later")
             } else {
-                MoodLaunchResult(false, "No internet connection — tap again when signal returns")
+                MoodLaunchResult(false, "No internet connection — will retry on car connect")
             }
         }
         val token = SpotifyAuthManager.getValidAccessToken(context)
@@ -1551,20 +1586,42 @@ object SpotifyMoodEngine {
                         )
                     }
                     val switchedViaBrowser = wakeSpotifyViaMediaBrowser(context, fallbackUri, null)
-                    val woke = switchedViaBrowser || sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+                    val curSlotWeak = MoodDialMatrix.detectMicroSlot(context)
+                    val curPausedWeak = com.beatwall.lyrics.MediaSessionTracker.getInstance(context).getCurrentState()
+                    val blindResumeSafe = !curSlotWeak.isSacredLocked || (
+                        !curPausedWeak?.title.isNullOrBlank() &&
+                            MoodDialMatrix.isMorningSacredVerified(
+                                curPausedWeak?.title.orEmpty(),
+                                curPausedWeak?.artist.orEmpty(),
+                                ""
+                            )
+                        )
+                    val woke = switchedViaBrowser || (blindResumeSafe && sendTargetedMediaPlayButton(context, PKG_SPOTIFY))
                     if (woke) {
+                        if (!switchedViaBrowser) {
+                            pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                            lastRollStartedAtMs = 0L
+                        } else {
+                            pendingWeakSignalRetryAtMs = 0L
+                        }
                         val msg = if (switchedViaBrowser) "Offline Cache · ${preset.shortLabel}" else "Offline — resumed current track"
                         DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=$switchedViaBrowser", flushNow = true, channel = DiagChannel.BRAIN)
                         return MoodLaunchResult(true, msg, preset.shortLabel, rotatedCached.size)
                     }
+                    pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                    lastRollStartedAtMs = 0L
+                    DriveDiagnosticsLog.record(context, "OFFLINE_FALLBACK", "preset=${preset.shortLabel} tracks=${rotatedCached.size} reason=weakSignal switched=false sacredGuard=${!blindResumeSafe}", flushNow = true, channel = DiagChannel.BRAIN)
                 }
-                return MoodLaunchResult(false, "Weak mobile signal — tap again to roll")
+                pendingWeakSignalRetryAtMs = System.currentTimeMillis()
+                lastRollStartedAtMs = 0L
+                return MoodLaunchResult(false, "Weak mobile signal — will auto-retry when connected")
             }
             DriveDiagnosticsLog.record(context, "AUTH_EXPIRED", "preset=${preset.shortLabel} token=null", flushNow = true, channel = DiagChannel.BRAIN)
             return MoodLaunchResult(false, "Spotify session expired — reconnect once in BeatWall Settings")
         }
 
         activeCustomRefillQuery = null
+        pendingWeakSignalRetryAtMs = 0L
         SpotifyPrefsStore.recordMoodUsage(context, preset.id)
         // BeatWall v29.0 — Sub-Second Instant Launch from 3-Mood Standby Pre-Warm Cache!
         lastLiveRollAtMs = System.currentTimeMillis()
