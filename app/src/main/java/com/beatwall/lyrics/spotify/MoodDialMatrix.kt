@@ -1083,7 +1083,7 @@ object MoodDialMatrix {
     }
 
     private val SACRED_EXCLUDED_REGEX = Regex(
-        """\b(shabad|gurbani|gurudwara|waheguru|satnam|khalsa|hazuri\s*ragi|ragi|bhai\s+\w+\s+singh|japji|rehras|sukhmani|gospel|hymn|hymns|jesus|yeshu|yesu|masih|maseeh|christ|christian|catholic|evangelical|church|cathedral|chapel|pastor|bishop|worship|hillsong|bethel|maverick\s*city|chris\s*tomlin|lauren\s*daigle|casting\s*crowns|mercyme|pentatonix|michael\s*bubl|mariah\s*carey|hallelujah|alleluia|hosanna|amen|praise\s+the\s+lord|holy\s+spirit|holy\s+father|lord'?s\s+prayer|bible|psalm|psalms|yahweh|jehovah|messiah|savior|saviour|crucifix|calvary|galilee|nazareth|bethlehem|manger|nativity|emmanuel|immanuel|virgin\s+mary|mother\s+mary|christmas|krishmas|xmas|carol|carols|noel|santa|jingle|silent\s+night|holy\s+night|joy\s+to\s+the\s+world|o\s+come\s+all\s+ye|away\s+in\s+a\s+manger|hark\s+the\s+herald|little\s+drummer|deck\s+the\s+halls|we\s+wish\s+you|feliz\s+navidad|merry\s+christmas|yuletide|mistletoe|reindeer|snowman|sleigh|advent|choir|nasheed|naat|qawwali|hamd|allah|ramadan|eid|sufi|ghazal|dj\s+remix|club\s+mix|party\s+mix)\b""",
+        """\b(shabad|gurbani|gurudwara|waheguru|satnam|khalsa|hazuri\s*ragi|ragi|bhai\s+\w+\s+singh|japji|rehras|sukhmani|gospel|hymn|hymns|jesus|yeshu|yesu|masih|maseeh|christ|christian|catholic|evangelical|church|cathedral|chapel|pastor|bishop|worship|hillsong|bethel|maverick\s*city|chris\s*tomlin|lauren\s*daigle|casting\s*crowns|mercyme|pentatonix|michael\s*bubl|mariah\s*carey|hallelujah|alleluia|hosanna|amen|praise\s+the\s+lord|holy\s+spirit|holy\s+father|lord'?s\s+prayer|bible|psalm|psalms|yahweh|jehovah|messiah|savior|saviour|crucifix|calvary|galilee|nazareth|bethlehem|manger|nativity|emmanuel|immanuel|virgin\s+mary|mother\s+mary|christmas|krishmas|xmas|carol|carols|noel|santa|jingle|silent\s+night|holy\s+night|joy\s+to\s+the\s+world|o\s+come\s+all\s+ye|away\s+in\s+a\s+manger|hark\s+the\s+herald|little\s+drummer|deck\s+the\s+halls|we\s+wish\s+you|feliz\s+navidad|merry\s+christmas|yuletide|mistletoe|reindeer|snowman|sleigh|advent|church\s*choir|gospel\s*choir|cathedral\s*choir|boys\s*choir|christmas\s*choir|liturgical\s*choir|nasheed|naat|qawwali|hamd|allah|ramadan|eid|sufi|ghazal|dj\s+remix|club\s+mix|party\s+mix)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1110,6 +1110,7 @@ object MoodDialMatrix {
         if (!isSacredTrackAllowed(trackName, artistName, albumName)) return false
         val titleAlbum = "$trackName $albumName"
         return SACRED_TITLE_ALBUM_REGEX.containsMatchIn(titleAlbum) ||
+            VEDIC_POSITIVE_REGEX.containsMatchIn(titleAlbum) ||
             PURE_DEVOTIONAL_ARTIST_REGEX.containsMatchIn(artistName)
     }
 
@@ -1212,9 +1213,13 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
-    // BeatWall v31.8.0 — Pure Ancient Vedic Mantras Hard Anti-Spa, Anti-Slop & Anti-Film Filter + Positive Sanskrit Gate
-    private val VEDIC_ANTI_SPA_SLOP_REGEX = Regex(
-        """\b(108\s*times|108\s*repetitions|432\s*hz|528\s*hz|963\s*hz|chakra|healing|sleep|meditation|relaxing|lofi|lo-fi|slowed|reverb|trance|chillout|chill\s*out|ambient|spa|yoga\s*music|study\s*music|bollywood|filmi|film\s*song|movie\s*song|odia\s*bhajan|bhikari\s*bal|arabinda\s*muduli|namita\s*agrawal|anuradha\s*paudwal|suresh\s*wadkar|jubin\s*nautiyal|hansraj\s*raghuwanshi|sachet\s*parampara|b\s*praak|arijit|shreya\s*ghoshal|lata\s*mangeshkar|kishore\s*kumar|kumar\s*sanu|udit\s*narayan|dj\s*remix|club\s*mix|rap|hip\s*hop|pop\s*bhajan)\b""",
+    // BeatWall v31.8.1 — Pure Ancient Vedic Mantras Hard Anti-Spa (track title only so SEO album names pass!), Anti-Film/Pop (full metadata), Positive Sanskrit Gate & Fierce Opener Detector
+    private val VEDIC_TITLE_SLOP_REGEX = Regex(
+        """\b(108\s*times|108\s*repetitions|432\s*hz|528\s*hz|963\s*hz|chakra|healing|sleep|meditation|relaxing|lofi|lo-fi|slowed|reverb|trance|chillout|chill\s*out|ambient|spa|yoga|study\s*music|dj\s*remix|club\s*mix|rap|hip\s*hop|pop\s*bhajan)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VEDIC_FILM_BHAKTI_BLOCK_REGEX = Regex(
+        """\b(bollywood|filmi|film\s*song|movie\s*song|odia\s*bhajan|bhikari\s*bal|arabinda\s*muduli|namita\s*agrawal|anuradha\s*paudwal|suresh\s*wadkar|jubin\s*nautiyal|hansraj\s*raghuwanshi|sachet\s*parampara|b\s*praak|arijit|shreya\s*ghoshal|lata\s*mangeshkar|kishore\s*kumar|kumar\s*sanu|udit\s*narayan)\b""",
         RegexOption.IGNORE_CASE
     )
     private val VEDIC_POSITIVE_REGEX = Regex(
@@ -1225,6 +1230,21 @@ object MoodDialMatrix {
         """\b(suktam|sukta|rudram|namakam|chamakam|mantra\s*pushpam|purusha|narayana\s*suktam|durga\s*suktam|mahamrityunjaya|atharvashirsha|sahasranama|vedic\s*chant)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val VEDIC_FIERCE_OPENER_REGEX = Regex(
+        """\b(om\s*dim|dimbita|damaru|sadashiva\s*dhyan|shiva\s*dhyan|shiv\s*tandav|tandav\s*stotram|kalabhairava|kaal\s*bhairav|batuk\s*bhairav|rudrashtakam|ugram\s*veeram|narasimha\s*kavacham|mahishasura\s*mardini|aigiri\s*nandini|argala\s*stotram|aditya\s*hridaya|nirvana\s*shatakam)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    fun isVedicTrackClean(trackName: String, artistName: String, albumName: String): Boolean {
+        val hay = "$trackName $artistName $albumName"
+        return isSacredTrackAllowed(trackName, artistName, albumName) &&
+            !VEDIC_TITLE_SLOP_REGEX.containsMatchIn(trackName) &&
+            !VEDIC_FILM_BHAKTI_BLOCK_REGEX.containsMatchIn(hay) &&
+            VEDIC_POSITIVE_REGEX.containsMatchIn(hay)
+    }
+    fun isFierceVedicStotram(trackName: String, artistName: String, albumName: String): Boolean {
+        return isVedicTrackClean(trackName, artistName, albumName) &&
+            VEDIC_FIERCE_OPENER_REGEX.containsMatchIn("$trackName $albumName")
+    }
 
     private val SERENE_TEMPLE_SIGNATURE_REGEX = Regex(
         """\b(bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|lullaby|sleep\s*mantra)\b""",
@@ -1253,7 +1273,7 @@ object MoodDialMatrix {
         return when (preset) {
             MoodPreset.SACRED -> isMorningSacredVerified(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && isShaktiGrounded(trackName, artistName, albumName)
-            MoodPreset.VEDIC_MANTRAS -> isSacredTrackAllowed(trackName, artistName, albumName) && !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(hay) && VEDIC_POSITIVE_REGEX.containsMatchIn(hay)
+            MoodPreset.VEDIC_MANTRAS -> isVedicTrackClean(trackName, artistName, albumName)
             MoodPreset.ENERGETIC -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay) && (fromVerifiedSource || SAMBALPURI_VALID_REGEX.containsMatchIn(hay))
@@ -1298,7 +1318,9 @@ object MoodDialMatrix {
             FOREIGN_NON_EN_IN_BLOCK_REGEX.containsMatchIn(low)
         ) return false
         if (preset == MoodPreset.VEDIC_MANTRAS) {
-            return VEDIC_POSITIVE_REGEX.containsMatchIn(low) && !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(low)
+            return VEDIC_POSITIVE_REGEX.containsMatchIn(low) &&
+                !VEDIC_TITLE_SLOP_REGEX.containsMatchIn(low) &&
+                !VEDIC_FILM_BHAKTI_BLOCK_REGEX.containsMatchIn(low)
         }
         if (preset == MoodPreset.SACRED || preset == MoodPreset.SHAKTI_TANDAV || (preset == MoodPreset.AUTO_PILOT && isMorningSacred)) {
             return Regex("""\b(bhajan|bhajans|bhakti|devotional|aarti|arti|stotram|stotra|mantra|chalisa|jagannath|rathayatra|tarini|samaleswari|shiv|shiva|mahadev|mahakal|hanuman|ganesh|ganpati|krishna|ram|vishnu|durga|devi|hindu|prabhati|sanskrit|suprabhatam|raga|raag|tandav|rudra|agam|bhikari|arabinda|shakti)\b""").containsMatchIn(low)
@@ -1329,7 +1351,7 @@ object MoodDialMatrix {
 
     // BeatWall v31.0 — Universal 365-Day Spotify Artist Genre Shield (blocks Christian/Islamic/Sikh/Turkish/Arabic/K-Pop/J-Pop/Russian globally; keeps Classical & Spanish/Latin safe!)
     private val GENRE_GLOBAL_NEVER_PLAY = Regex(
-        """(christian|gospel|worship|ccm|christmas|holiday|carol|choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani|shabad|turkish\s*(pop|trap|hip\s*hop|rap|rock|folk)|arabesk|arabic\s*(pop|hip\s*hop|rap)|persian\s*pop|russian\s*(pop|rap|hip\s*hop)|k-pop|j-pop|c-pop|mandopop|cantopop|schlager|thai\s*pop)""",
+        """(christian|gospel|worship|ccm|christmas|holiday|carol|church\s*choir|gospel\s*choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani|shabad|turkish\s*(pop|trap|hip\s*hop|rap|rock|folk)|arabesk|arabic\s*(pop|hip\s*hop|rap)|persian\s*pop|russian\s*(pop|rap|hip\s*hop)|k-pop|j-pop|c-pop|mandopop|cantopop|schlager|thai\s*pop)""",
         RegexOption.IGNORE_CASE
     )
     private val GENRE_INDIAN_WHITELIST = Regex(
@@ -1354,7 +1376,7 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
     private val GENRE_SACRED_EXCLUDE = Regex(
-        """(christian|gospel|worship|ccm|christmas|holiday|carol|choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani)""",
+        """(christian|gospel|worship|ccm|christmas|holiday|carol|church\s*choir|gospel\s*choir|cathedral|praise|nasheed|qawwali|sufi|ghazal|gurbani)""",
         RegexOption.IGNORE_CASE
     )
     private val GENRE_ODIA_POS = Regex("""(odia|oriya|sambalpuri)""", RegexOption.IGNORE_CASE)
@@ -1510,6 +1532,13 @@ object MoodDialMatrix {
         val isRomanticMod = rawTokens.any { it in setOf("love", "romantic", "romance", "pyaar", "ishq", "prema") }
         val isUnpluggedMod = rawTokens.any { it in setOf("unplugged", "acoustic", "reprise", "stripped", "piano", "flute", "instrumental") }
 
+        val hasVedic = rawTokens.any { it in setOf("vedic", "veda", "sanskrit", "suktam", "sukta", "rudram", "stotram", "ashtakam", "kalabhairava", "narasimha", "dimbita", "sadashiva") } || low.contains("om dim")
+        if (hasVedic && !isRemixMod && !isCalmMod) {
+            val core = setOf("vedic", "sanskrit", "stotram", "ashtakam", "suktam", "rudram", "mantra", "tandav", "bhairav", "narasimha", "mahishasura", "dhyanam", "shloka")
+            val tq = listOf(q, "Shiv Tandav Stotram Sanskrit", "Kalabhairava Ashtakam Sanskrit", "Rudrashtakam Sanskrit", "Sri Rudram Vedic chanting")
+            val pq = listOf(q, "vedic mantras sanskrit chanting powerful", "ancient sanskrit stotram mantra")
+            return CustomSearchPlan(q, tq, pq, "Vedic Mantras Sanskrit", core, moodTokens, MoodPreset.VEDIC_MANTRAS, true, false, q)
+        }
         val hasGanesh = rawTokens.any { it in setOf("ganesh", "ganesha", "ganpati", "bappa", "gajanana", "vinayak", "vighnaharta", "lambodara") }
         val hasShiv = rawTokens.any { it in setOf("shiv", "shiva", "mahadev", "bholenath", "shankar", "rudra", "mahakal", "bhole", "tandav") }
         val hasHanuman = rawTokens.any { it in setOf("hanuman", "bajrang", "bajrangbali", "mahabali", "sankatmochan", "maruti") }
@@ -1817,9 +1846,7 @@ object MoodDialMatrix {
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) &&
                 !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) &&
                 SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
-            MoodPreset.VEDIC_MANTRAS -> isSacredTrackAllowed(trackName, artistName, albumName) &&
-                !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(hay) &&
-                VEDIC_POSITIVE_REGEX.containsMatchIn(hay)
+            MoodPreset.VEDIC_MANTRAS -> isVedicTrackClean(trackName, artistName, albumName)
             MoodPreset.CLASSICAL -> Regex("""\b(raag|raga|sitar|bansuri|santoor|sarod|tabla|veena|carnatic|hindustani|odissi|flute|classical|chaurasia|shankar|zakir|shivkumar|bhimsen|ms\s*subbulakshmi)\b""").containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> Regex("""\b(sambalpuri|rangabati|dalkhai|rasarkeli|mantu\s*chhuria|jitendra\s*haripal|umakanta|rukshana|shantanu\s*sahu|kalahandia|western\s*odisha)\b""").containsMatchIn(hay)
             MoodPreset.ODIA -> !ODIA_BHAJAN_BLOCK_REGEX.containsMatchIn(hay) &&

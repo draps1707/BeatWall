@@ -2122,6 +2122,16 @@ object SpotifyMoodEngine {
                 chosen.clear()
                 chosen.addAll(spaced)
             }
+            // BeatWall v31.8.1 — Deterministic Fierce Vedic Stotram Track #1 Opener Pin (works even when Groq Pass 2 is offline or after BUILD_PEAK sorting!)
+            val needsFierceVedicOpener = preset == MoodPreset.VEDIC_MANTRAS ||
+                (preset == MoodPreset.AUTO_PILOT && plan.microSlot == MicroSlot.MORNING_SHAKTI_8AM && curIsCarRoute)
+            if (needsFierceVedicOpener && chosen.size >= 2 && !MoodDialMatrix.isFierceVedicStotram(chosen[0].name, chosen[0].primaryArtistName, chosen[0].albumName)) {
+                val fierceIdx = chosen.indexOfFirst { MoodDialMatrix.isFierceVedicStotram(it.name, it.primaryArtistName, it.albumName) }
+                if (fierceIdx > 0) {
+                    val opener = chosen.removeAt(fierceIdx)
+                    chosen.add(0, opener)
+                }
+            }
             chosen.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
         }
 
