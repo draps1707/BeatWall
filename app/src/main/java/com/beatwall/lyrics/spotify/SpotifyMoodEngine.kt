@@ -476,7 +476,8 @@ object SpotifyMoodEngine {
     /** BeatWall v30.6.1 — Isolates AUTO_PILOT offline cache per MicroSlot so an 8 PM Bollywood cache NEVER leaks into an 8 AM Sacred drive. */
     private fun offlineCacheKey(context: Context, preset: MoodPreset): String {
         return if (preset == MoodPreset.AUTO_PILOT) {
-            "${preset.id}_${MoodDialMatrix.detectMicroSlot(context).name.lowercase(Locale.US)}"
+            val routeTag = if (isCarRouteNow(context)) "car" else "home"
+            "${preset.id}_${MoodDialMatrix.detectMicroSlot(context).name.lowercase(Locale.US)}_$routeTag"
         } else {
             preset.id
         }
@@ -1623,7 +1624,7 @@ object SpotifyMoodEngine {
             val curSlotOff1 = MoodDialMatrix.detectMicroSlot(context)
             val curWin = curSlotOff1.parentWindow
             val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff1) }
+                .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff1, isCar = isCarRouteNow(context)) }
             val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
             val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
                 .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
@@ -1679,7 +1680,7 @@ object SpotifyMoodEngine {
                 val curSlotOff2 = MoodDialMatrix.detectMicroSlot(context)
                 val curWin = curSlotOff2.parentWindow
                 val cached = SpotifyPrefsStore.getCachedMoodQueue(context, offlineCacheKey(context, preset))
-                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff2) }
+                    .filter { MoodDialMatrix.isTrackAllowedForPreset(preset, it.second, it.third, "", curWin, microSlot = curSlotOff2, isCar = isCarRouteNow(context)) }
                 val savedPlId = SpotifyPrefsStore.getPlaylistId(context)
                 val nowTitleNorm = com.beatwall.lyrics.MediaSessionTracker.getInstance(context)
                     .getCurrentState()?.title.orEmpty().trim().lowercase(Locale.US)
@@ -3429,7 +3430,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes, preset)) continue
                     if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, preset)) continue
                     if (customQ.isNullOrBlank()) {
-                        if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
+                        if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds), microSlot = plan.microSlot, isCar = isCarRouteNow(appCtx), isRain = plan.isRain)) continue
                         if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     } else {
                         if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
@@ -3629,7 +3630,7 @@ object SpotifyMoodEngine {
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
                     if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes, preset)) continue
-                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
+                    if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds), microSlot = plan.microSlot, isCar = isCarRoute, isRain = plan.isRain)) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
                     if (root.isNotBlank() && root in usedRoots) continue
@@ -3674,7 +3675,17 @@ object SpotifyMoodEngine {
                         onNote = { pwAiNote = it }
                     )
                     val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
-                    val pwFinal = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)).take(targetCount)
+                    val pwFinalMut = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)).take(targetCount).toMutableList()
+                    val pwNeedsFierceVedic = preset == MoodPreset.VEDIC_MANTRAS ||
+                        (preset == MoodPreset.AUTO_PILOT && plan.microSlot == MicroSlot.MORNING_SHAKTI_8AM && isCarRoute)
+                    if (pwNeedsFierceVedic && pwFinalMut.size >= 2 && !MoodDialMatrix.isFierceVedicStotram(pwFinalMut[0].name, pwFinalMut[0].primaryArtistName, pwFinalMut[0].albumName)) {
+                        val fIdx = pwFinalMut.indexOfFirst { MoodDialMatrix.isFierceVedicStotram(it.name, it.primaryArtistName, it.albumName) }
+                        if (fIdx > 0) {
+                            val op = pwFinalMut.removeAt(fIdx)
+                            pwFinalMut.add(0, op)
+                        }
+                    }
+                    val pwFinal: List<SpotifyTrackCandidate> = pwFinalMut
                     if (preWarmedRolls.size >= 3 && !preWarmedRolls.containsKey(preset.id)) {
                         val oldest = preWarmedRolls.entries.minByOrNull { it.value.createdAtMs }?.key
                         if (oldest != null) preWarmedRolls.remove(oldest)

@@ -1268,7 +1268,11 @@ object MoodDialMatrix {
         if (preset == MoodPreset.AUTO_PILOT &&
             (window == CircadianWindow.DAWN_WAKEUP || window == CircadianWindow.MORNING_FOCUS)
         ) {
-            return isMorningSacredVerified(trackName, artistName, albumName)
+            if (!isMorningSacredVerified(trackName, artistName, albumName)) return false
+            if (microSlot == MicroSlot.MORNING_SHAKTI_8AM && isCar) {
+                if (SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) || VEDIC_TITLE_SLOP_REGEX.containsMatchIn(trackName)) return false
+            }
+            return true
         }
         return when (preset) {
             MoodPreset.SACRED -> isMorningSacredVerified(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
