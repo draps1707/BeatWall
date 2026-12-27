@@ -1044,6 +1044,7 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
             MoodPreset.GOLD_2000S,
             MoodPreset.SACRED,
             MoodPreset.SHAKTI_TANDAV,
+            MoodPreset.VEDIC_MANTRAS,
             MoodPreset.CLASSICAL,
             MoodPreset.SOOTHING,
             MoodPreset.MONSOON_DRIVE,

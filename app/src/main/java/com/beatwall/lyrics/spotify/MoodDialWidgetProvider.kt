@@ -237,6 +237,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
         )
 
         private val SECONDARY_MOOD_IDS = setOf(
+            MoodPreset.VEDIC_MANTRAS.id,
             MoodPreset.MASHUPS.id,
             MoodPreset.DJ_EDM.id,
             MoodPreset.CLASSICAL.id,

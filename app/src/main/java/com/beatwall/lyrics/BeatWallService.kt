@@ -1632,7 +1632,7 @@ class BeatWallService : WallpaperService() {
                 val activePreset = MoodPreset.fromId(SpotifyPrefsStore.getActiveMoodId(applicationContext))
                 val genreJoined = SpotifyMoodEngine.lookupCachedGenres(st.title).joinToString(" ").lowercase(Locale.US)
                 val showcasePool = when {
-                    activePreset == MoodPreset.SHAKTI_TANDAV -> listOf(
+                    activePreset == MoodPreset.SHAKTI_TANDAV || activePreset == MoodPreset.VEDIC_MANTRAS -> listOf(
                         LyricComposition.EPIC_VERSE,
                         LyricComposition.MONOLITH_FOCUS,
                         LyricComposition.KINETIC_SPOTLIGHT,
@@ -2302,7 +2302,7 @@ class BeatWallService : WallpaperService() {
                     val liveBeatHit = if (auraConfig.beatReactiveWeather && activeState?.isPlaying == true) (beatReactor.beatHit * beatReactor.liveMix) else 0f
                     val idlePreset = cachedActivePreset
                     val idleMoodTint = when (idlePreset) {
-                        MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV -> 0xFFF59E0B.toInt()
+                        MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS -> 0xFFF59E0B.toInt()
                         MoodPreset.SOOTHING -> 0xFF38BDF8.toInt()
                         MoodPreset.CLASSICAL -> 0xFFFBBF24.toInt()
                         MoodPreset.DJ_EDM, MoodPreset.MASHUPS -> 0xFFC084FC.toInt()
@@ -3967,7 +3967,7 @@ class BeatWallService : WallpaperService() {
         ): Int {
             return when {
                 genreMood.style == InstrumentalStyle.INDIAN_CLASSICAL || genreMood.style == InstrumentalStyle.SANSKRIT_DEVOTIONAL ||
-                    activePreset == MoodPreset.SACRED || activePreset == MoodPreset.SHAKTI_TANDAV || activePreset == MoodPreset.CLASSICAL -> 1
+                    activePreset == MoodPreset.SACRED || activePreset == MoodPreset.SHAKTI_TANDAV || activePreset == MoodPreset.VEDIC_MANTRAS || activePreset == MoodPreset.CLASSICAL -> 1
                 genreMood.style == InstrumentalStyle.WESTERN_CLASSICAL -> 2
                 activePreset == MoodPreset.DJ_EDM || activePreset == MoodPreset.MASHUPS || activePreset == MoodPreset.ENERGETIC -> 3
                 else -> {

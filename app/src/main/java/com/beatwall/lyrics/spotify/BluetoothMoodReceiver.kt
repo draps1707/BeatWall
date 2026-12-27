@@ -173,7 +173,7 @@ class BluetoothMoodReceiver : BroadcastReceiver() {
                     isBudsDevice -> MoodPreset.fromId(SpotifyPrefsStore.getBudsDefaultMoodId(appCtx))
                     else -> MoodPreset.AUTO_PILOT
                 }
-                val targetPreset = if (curSlot.isSacredLocked && rawPreset != MoodPreset.AUTO_PILOT && rawPreset != MoodPreset.SACRED) {
+                val targetPreset = if (curSlot.isSacredLocked && rawPreset != MoodPreset.AUTO_PILOT && rawPreset != MoodPreset.SACRED && rawPreset != MoodPreset.VEDIC_MANTRAS) {
                     MoodPreset.AUTO_PILOT
                 } else {
                     rawPreset

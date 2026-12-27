@@ -139,8 +139,8 @@ class NonLyricStageEngine {
             return currentStage
         }
         val genreJoined = if (artistGenres.isNotEmpty()) artistGenres.joinToString(" ").lowercase() else ""
-        val picked = if (isSacred || moodPreset == MoodPreset.SACRED || moodPreset == MoodPreset.SHAKTI_TANDAV) {
-            val sacredPool = if (moodPreset == MoodPreset.SHAKTI_TANDAV) {
+        val picked = if (isSacred || moodPreset == MoodPreset.SACRED || moodPreset == MoodPreset.SHAKTI_TANDAV || moodPreset == MoodPreset.VEDIC_MANTRAS) {
+            val sacredPool = if (moodPreset == MoodPreset.SHAKTI_TANDAV || moodPreset == MoodPreset.VEDIC_MANTRAS) {
                 listOf(NonLyricStageStyle.GOLDEN_LOTUS_BREATH, NonLyricStageStyle.FLOATING_LANTERNS, NonLyricStageStyle.DEEP_SPACE_NEBULA)
             } else {
                 listOf(NonLyricStageStyle.GOLDEN_LOTUS_BREATH, NonLyricStageStyle.FLOATING_LANTERNS)

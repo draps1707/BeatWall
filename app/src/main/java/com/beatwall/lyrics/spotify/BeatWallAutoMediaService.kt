@@ -764,7 +764,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                     }
                 }
                 TAB_MIX -> {
-                    // Tab 2 (6 tiles): Row 1 (Shakti Tandav, Mashups, DJ & EDM) · Row 2 (Sacred, Drive Together, Family & Classics)
+                    // Tab 2 (6 tiles, 3x2): Row 1 (Vedic Mantras, Shakti Tandav, Mashups) · Row 2 (Sacred, DJ & EDM, Drive Together)
                     for (entry in TAB2_MIX_MOODS) {
                         items.add(
                             buildPlayableItem(
@@ -785,16 +785,6 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                             monogram = "💑",
                             accentColor = 0xFFDB2777.toInt(),
                             secondaryColor = 0xFF9D174D.toInt()
-                        )
-                    )
-                    items.add(
-                        buildPlayableItem(
-                            mediaId = ACTION_FAMILY_CLASSICS,
-                            title = "Family & Classics",
-                            subtitle = "Evergreen Hindi & Odia",
-                            monogram = "🙏",
-                            accentColor = 0xFFD97706.toInt(),
-                            secondaryColor = 0xFFB45309.toInt()
                         )
                     )
                 }
@@ -1343,6 +1333,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             "south" in low || "telugu" in low || "tamil" in low -> MoodPreset.SOUTH_FOLK
             "2000" in low || "gold" in low || "nostalgia" in low -> MoodPreset.GOLD_2000S
             "odia" in low || "oriya" in low -> MoodPreset.ODIA
+            "vedic" in low || "mantra" in low || "stotram" in low || "suktam" in low || "rudram" in low || "sanskrit" in low || "bhairav" in low || "narasimha" in low || "dim dim" in low -> MoodPreset.VEDIC_MANTRAS
             "shakti" in low || "tandav" in low || "rudra" in low || "aigiri" in low || "agam" in low || "samarpit" in low -> MoodPreset.SHAKTI_TANDAV
             "sacred" in low || "temple" in low || "prabhati" in low || "bhikari" in low || "bhajan" in low || "devotional" in low -> MoodPreset.SACRED
             "classical" in low || "raga" in low || "raag" in low -> MoodPreset.CLASSICAL
@@ -1429,6 +1420,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             MoodPreset.AUTO_PILOT -> resolveSlotPillText(MoodDialMatrix.detectMicroSlot(applicationContext))
             MoodPreset.SACRED -> "SACRED"
             MoodPreset.SHAKTI_TANDAV -> "SHAKTI"
+            MoodPreset.VEDIC_MANTRAS -> "VEDIC"
             MoodPreset.SAMBALPURI -> "SAMBALPURI"
             MoodPreset.ODIA -> "ODIA"
             MoodPreset.GOLD_2000S -> "2000s GOLD"
@@ -1702,10 +1694,11 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         )
 
         private val TAB2_MIX_MOODS = listOf(
-            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra & Power", "🔱", 0xFFB91C1C.toInt(), 0xFFD97706.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.VEDIC_MANTRAS, "Ancient Sanskrit", "वेद", 0xFF991B1B.toInt(), 0xFFD97706.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.SHAKTI_TANDAV, "Rudra & Power", "🔱", 0xFFB91C1C.toInt(), 0xFFEA580C.toInt(), "Mix"),
             MoodCardSpec(MoodPreset.MASHUPS, "Bollywood Mixes", "🎛", 0xFFC2410C.toInt(), 0xFFBE123C.toInt(), "Mix"),
-            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass", "DJ", 0xFF7C3AED.toInt(), 0xFFDB2777.toInt(), "Mix"),
-            MoodCardSpec(MoodPreset.SACRED, "Divine & Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), "Mix")
+            MoodCardSpec(MoodPreset.SACRED, "Divine & Bhakti", "ॐ", 0xFFD97706.toInt(), 0xFFF59E0B.toInt(), "Mix"),
+            MoodCardSpec(MoodPreset.DJ_EDM, "Club & Bass", "DJ", 0xFF7C3AED.toInt(), 0xFFDB2777.toInt(), "Mix")
         )
 
         private val TAB3_CHILL_MOODS = listOf(

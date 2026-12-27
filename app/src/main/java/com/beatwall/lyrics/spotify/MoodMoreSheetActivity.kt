@@ -42,6 +42,7 @@ class MoodMoreSheetActivity : Activity() {
     )
 
     private val extraOrbs = listOf(
+        ExtraOrbSpec(MoodPreset.VEDIC_MANTRAS, "Vedic", WidgetOrbRenderer.OrbIcon.VEDIC, 0xFF991B1B.toInt(), 0xFFD97706.toInt()),
         ExtraOrbSpec(MoodPreset.MASHUPS, "Mashups", WidgetOrbRenderer.OrbIcon.MASHUPS, 0xFFEA580C.toInt(), 0xFFBE123C.toInt()),
         ExtraOrbSpec(MoodPreset.DJ_EDM, "DJ & Bass", WidgetOrbRenderer.OrbIcon.DJ_EDM, 0xFF9333EA.toInt(), 0xFFDB2777.toInt()),
         ExtraOrbSpec(MoodPreset.CLASSICAL, "Classical", WidgetOrbRenderer.OrbIcon.CLASSICAL, 0xFF6366F1.toInt(), 0xFF4338CA.toInt()),
@@ -145,19 +146,19 @@ class MoodMoreSheetActivity : Activity() {
             card.addView(aiNoteTv)
         }
 
-        // 3x3 Circular Orb Grid
-        val orbSizePx = dp(56)
-        for (rowIdx in 0 until 3) {
+        // Dynamic 3-Column Circular Orb Grid (supports 10 secondary moods cleanly)
+        val orbSizePx = dp(54)
+        val orbRows = extraOrbs.chunked(3)
+        for ((rowIdx, rowSpecs) in orbRows.withIndex()) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = if (rowIdx == 0) dp(14) else dp(12) }
+                ).apply { topMargin = if (rowIdx == 0) dp(14) else dp(10) }
             }
-            for (colIdx in 0 until 3) {
-                val spec = extraOrbs[rowIdx * 3 + colIdx]
+            for (spec in rowSpecs) {
                 val isSelected = activeMoodId == spec.preset.id
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL

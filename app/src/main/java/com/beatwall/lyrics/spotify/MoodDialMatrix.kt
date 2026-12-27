@@ -25,6 +25,7 @@ enum class MoodPreset(val id: String, val label: String, val shortLabel: String)
     GOLD_2000S("gold_2000s", "2000s–2010s Gold", "2000s Gold"),
     SACRED("sacred", "Prabhati & Temple Bhakti", "Temple Bhakti"),
     SHAKTI_TANDAV("shakti_tandav", "Shakti & Tandav", "Shakti Tandav"),
+    VEDIC_MANTRAS("vedic_mantras", "Vedic Mantras", "Vedic Mantras"),
     CLASSICAL("classical", "Raga & Classical", "Classical"),
     SOOTHING("soothing", "Night Calm & Sleep", "Night Calm"),
     MONSOON_DRIVE("monsoon_drive", "Monsoon & Long Drive", "Long Drive"),
@@ -175,6 +176,24 @@ object MoodDialMatrix {
     )
     private val SEEDS_SHAKTI_TANDAV = SHAKTI_SHIVA + SHAKTI_GANESH + SHAKTI_HANUMAN + SHAKTI_VISHNU_NARASIMHA + SHAKTI_RAM + SHAKTI_DEVI
 
+    // BeatWall v31.8.0 — Pure Ancient Vedic & Sanskrit Mantras (70% Fierce Goosebump Stotrams + 30% Unison Male Vedic Suktas)
+    private val VEDIC_FIERCE_STOTRAMS = listOf(
+        "Om Dim Dim Dimbita Ravana Shiva Dhyan", "Shiv Tandav Stotram Sanskrit",
+        "Kalabhairava Ashtakam Sanskrit", "Rudrashtakam Sanskrit",
+        "Ugram Veeram Maha Vishnum Narasimha", "Mahishasura Mardini Stotram Aigiri Nandini",
+        "Narasimha Kavacham Sanskrit", "Batuk Bhairav Stotram",
+        "Argala Stotram Durga", "Aditya Hridaya Stotram",
+        "Nirvana Shatakam Chidananda Rupah", "Uma Maheshwara Stotram",
+        "Lingashtakam Sanskrit", "Bilvashtakam Sanskrit"
+    )
+    private val VEDIC_CHORAL_SUKTAS = listOf(
+        "Sri Rudram Namakam Chamakam Vedic", "Purusha Suktam Vedic chanting",
+        "Narayana Suktam Vedic", "Durga Suktam Vedic chanting",
+        "Mantra Pushpam Vedic", "Mahamrityunjaya Mantra Vedic chorus",
+        "Ganapati Atharvashirsha Vedic", "Vishnu Sahasranamam Vedic"
+    )
+    private val SEEDS_VEDIC_MANTRAS = VEDIC_FIERCE_STOTRAMS + VEDIC_CHORAL_SUKTAS
+
     // BeatWall v31.7.11 — Upbeat Rhythmic Divine (20% variety for 7:30-9:30 AM Car Duty Drive; ZERO slow/sleepy ballads)
     private val UPBEAT_DIVINE_MORNING = listOf(
         "Hansraj Raghuwanshi Shiv", "Kailash Kher Bam Lahiri",
@@ -202,6 +221,13 @@ object MoodDialMatrix {
 
     // BeatWall v28.0 — Community Playlist Mining Queries (Unlocks 100% of Spotify's Human-Curated Catalog!)
     private fun playlistQueriesForPreset(preset: MoodPreset): List<String> = when (preset) {
+        MoodPreset.VEDIC_MANTRAS -> listOf(
+            "vedic mantras sanskrit chanting powerful",
+            "shiv tandav rudrashtakam kalabhairava stotram",
+            "sri rudram purusha suktam vedic chanting",
+            "narasimha ugram veeram mahishasura mardini stotram",
+            "ancient sanskrit stotram mantra chorus"
+        )
         MoodPreset.SHAKTI_TANDAV -> listOf(
             "shiva ganesh hanuman powerful devotional",
             "agam aggarwal manoj soni devotional",
@@ -660,11 +686,12 @@ object MoodDialMatrix {
                             pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(2))
                         }
                         MicroSlot.MORNING_SHAKTI_8AM -> {
-                            // BeatWall v31.7.11: 7:30-9:30 AM Duty Drive = 80% High-Energy Shakti Tandav + 20% Upbeat Divine (Car); calm Bhakti at home
+                            // BeatWall v31.8.0: 7:30-9:30 AM Car Duty Drive = 50% Pure Vedic Mantras + 50% Shakti Tandav (Pure Vedic Opener); calm Bhakti at home
                             if (isCar) {
-                                autoBlendTag = "8 AM Duty · Shakti & Divine"
-                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(8))
-                                pool.addAll(UPBEAT_DIVINE_MORNING.shuffled(rng).take(2))
+                                autoBlendTag = "8 AM Duty · Vedic & Shakti"
+                                pool.addAll(VEDIC_FIERCE_STOTRAMS.shuffled(rng).take(4))
+                                pool.addAll(VEDIC_CHORAL_SUKTAS.shuffled(rng).take(1))
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
                             } else {
                                 autoBlendTag = "Morning Bhakti · Shakti"
                                 pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
@@ -808,6 +835,7 @@ object MoodDialMatrix {
             MoodPreset.GOLD_2000S -> pool.addAll(SEEDS_GOLD_2000S)
             MoodPreset.SACRED -> pool.addAll(SEEDS_SACRED)
             MoodPreset.SHAKTI_TANDAV -> pool.addAll(SEEDS_SHAKTI_TANDAV)
+            MoodPreset.VEDIC_MANTRAS -> pool.addAll(SEEDS_VEDIC_MANTRAS)
             MoodPreset.CLASSICAL -> {
                 pool.addAll(SEEDS_CLASSICAL)
                 if (window == CircadianWindow.DAWN_WAKEUP) pool.add("Raag Bhairav")
@@ -823,14 +851,20 @@ object MoodDialMatrix {
         val pickedSeeds = ArrayList<String>(6)
         when {
             preset == MoodPreset.AUTO_PILOT && microSlot == MicroSlot.MORNING_SHAKTI_8AM && isCar -> {
-                // BeatWall v31.7.11: Guaranteed 80% Shakti Tandav (5 multi-deity power seeds) + 20% Upbeat Divine (1 seed)
+                // BeatWall v31.8.0: Guaranteed 50% Pure Vedic Mantras (Pure Vedic Opener!) + 50% High-Energy Shakti Tandav
+                val fierceShuffled = VEDIC_FIERCE_STOTRAMS.shuffled(rng)
+                pickedSeeds.add(fierceShuffled[0])
+                pickedSeeds.add(fierceShuffled[1])
+                pickedSeeds.add(VEDIC_CHORAL_SUKTAS[rng.nextInt(VEDIC_CHORAL_SUKTAS.size)])
                 pickedSeeds.add(SHAKTI_SHIVA[rng.nextInt(SHAKTI_SHIVA.size)])
                 pickedSeeds.add(SHAKTI_HANUMAN[rng.nextInt(SHAKTI_HANUMAN.size)])
-                pickedSeeds.add(SHAKTI_DEVI[rng.nextInt(SHAKTI_DEVI.size)])
-                pickedSeeds.add(SHAKTI_GANESH[rng.nextInt(SHAKTI_GANESH.size)])
-                val ramOrNarasimha = if (rng.nextBoolean()) SHAKTI_RAM else SHAKTI_VISHNU_NARASIMHA
-                pickedSeeds.add(ramOrNarasimha[rng.nextInt(ramOrNarasimha.size)])
-                pickedSeeds.add(UPBEAT_DIVINE_MORNING[rng.nextInt(UPBEAT_DIVINE_MORNING.size)])
+                val deviOrGanesh = if (rng.nextBoolean()) SHAKTI_DEVI else SHAKTI_GANESH
+                pickedSeeds.add(deviOrGanesh[rng.nextInt(deviOrGanesh.size)])
+            }
+            preset == MoodPreset.VEDIC_MANTRAS -> {
+                // Guaranteed 70/30 split on EVERY roll: 4 Fierce Goosebump Stotrams (Track #1 opener) + 2 Unison Male Vedic Suktas
+                pickedSeeds.addAll(VEDIC_FIERCE_STOTRAMS.shuffled(rng).take(4))
+                pickedSeeds.addAll(VEDIC_CHORAL_SUKTAS.shuffled(rng).take(2))
             }
             preset == MoodPreset.SHAKTI_TANDAV -> {
                 // Guaranteed 6-deity balance on EVERY roll: Shiva + Ganesh + Hanuman + Vishnu/Narasimha + Ram + Devi
@@ -887,7 +921,7 @@ object MoodDialMatrix {
         val specs = ArrayList<DiscoveryQuerySpec>(pickedSeeds.size)
         var headlineEra = if (preset == MoodPreset.GOLD_2000S) "2000-2016" else "Multi-Era"
         val maxDeepOffset = when (preset) {
-            MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.SAMBALPURI -> 8
+            MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.SAMBALPURI -> 8
             MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.CLASSICAL, MoodPreset.UNPLUGGED, MoodPreset.MONSOON_DRIVE -> 12
             else -> 16
         }
@@ -1014,14 +1048,19 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
-    fun isCleanTrack(name: String, durationMs: Long, allowLongPieces: Boolean, allowRemixes: Boolean = false): Boolean {
+    fun isCleanTrack(name: String, durationMs: Long, allowLongPieces: Boolean, allowRemixes: Boolean = false, preset: MoodPreset? = null): Boolean {
         if (name.isBlank()) return false
         if (HARD_JUNK_REGEX.containsMatchIn(name)) return false
         if (!allowRemixes && SLOWED_REMIX_REGEX.containsMatchIn(name)) return false
         if (HOLIDAY_REGEX.containsMatchIn(name)) return false
         if (UNIVERSAL_FOREIGN_SCRIPT_REGEX.containsMatchIn(name)) return false
-        if (durationMs < 85_000L) return false
-        val maxDur = if (allowLongPieces) 38L * 60_000L else 12L * 60_000L
+        val minDur = if (preset == MoodPreset.VEDIC_MANTRAS) 120_000L else 85_000L
+        if (durationMs < minDur) return false
+        val maxDur = when {
+            preset == MoodPreset.VEDIC_MANTRAS -> 12L * 60_000L
+            allowLongPieces -> 38L * 60_000L
+            else -> 12L * 60_000L
+        }
         if (durationMs > maxDur) return false
         return true
     }
@@ -1173,6 +1212,20 @@ object MoodDialMatrix {
         RegexOption.IGNORE_CASE
     )
 
+    // BeatWall v31.8.0 — Pure Ancient Vedic Mantras Hard Anti-Spa, Anti-Slop & Anti-Film Filter + Positive Sanskrit Gate
+    private val VEDIC_ANTI_SPA_SLOP_REGEX = Regex(
+        """\b(108\s*times|108\s*repetitions|432\s*hz|528\s*hz|963\s*hz|chakra|healing|sleep|meditation|relaxing|lofi|lo-fi|slowed|reverb|trance|chillout|chill\s*out|ambient|spa|yoga\s*music|study\s*music|bollywood|filmi|film\s*song|movie\s*song|odia\s*bhajan|bhikari\s*bal|arabinda\s*muduli|namita\s*agrawal|anuradha\s*paudwal|suresh\s*wadkar|jubin\s*nautiyal|hansraj\s*raghuwanshi|sachet\s*parampara|b\s*praak|arijit|shreya\s*ghoshal|lata\s*mangeshkar|kishore\s*kumar|kumar\s*sanu|udit\s*narayan|dj\s*remix|club\s*mix|rap|hip\s*hop|pop\s*bhajan)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VEDIC_POSITIVE_REGEX = Regex(
+        """\b(stotram|stotra|ashtakam|suktam|sukta|rudram|namakam|chamakam|mantra|shloka|sloka|kavacham|kavacha|sahasranama|atharvashirsha|tandav|tandava|dhyanam|dhyan|shatakam|mahamrityunjaya|gayatri|aigiri\s*nandini|mahishasura\s*mardini|kalabhairava|kaal\s*bhairav|bhairav|rudrashtakam|ugram\s*veeram|narasimha|aditya\s*hridayam|aditya\s*hridaya|argala|nirvana\s*shatakam|lingashtakam|bilvashtakam|purusha|narayana\s*suktam|mantra\s*pushpam|vedic|veda|sanskrit|om\s*dim|dimbita|damaru|sadashiva|shiva\s*dhyan|chidananda|shivoham)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VEDIC_SUKTA_BUCKET_REGEX = Regex(
+        """\b(suktam|sukta|rudram|namakam|chamakam|mantra\s*pushpam|purusha|narayana\s*suktam|durga\s*suktam|mahamrityunjaya|atharvashirsha|sahasranama|vedic\s*chant)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private val SERENE_TEMPLE_SIGNATURE_REGEX = Regex(
         """\b(bhikari\s*bal|namita\s*agrawal|arabinda\s*muduli|anuradha\s*paudwal|suresh\s*wadkar|lullaby|sleep\s*mantra)\b""",
         RegexOption.IGNORE_CASE
@@ -1200,6 +1253,7 @@ object MoodDialMatrix {
         return when (preset) {
             MoodPreset.SACRED -> isMorningSacredVerified(trackName, artistName, albumName) && !SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) && !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) && isShaktiGrounded(trackName, artistName, albumName)
+            MoodPreset.VEDIC_MANTRAS -> isSacredTrackAllowed(trackName, artistName, albumName) && !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(hay) && VEDIC_POSITIVE_REGEX.containsMatchIn(hay)
             MoodPreset.ENERGETIC -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.DJ_EDM -> !ENERGETIC_BLOCK_REGEX.containsMatchIn(hay) && !CLASSICAL_RAGA_BLOCK_REGEX.containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> !LOUD_REMIX_BLOCK_REGEX.containsMatchIn(hay) && !BOLLYWOOD_HINDI_LEAK_REGEX.containsMatchIn(hay) && (fromVerifiedSource || SAMBALPURI_VALID_REGEX.containsMatchIn(hay))
@@ -1243,6 +1297,9 @@ object MoodDialMatrix {
             UNIVERSAL_FOREIGN_SCRIPT_REGEX.containsMatchIn(playlistTitle) ||
             FOREIGN_NON_EN_IN_BLOCK_REGEX.containsMatchIn(low)
         ) return false
+        if (preset == MoodPreset.VEDIC_MANTRAS) {
+            return VEDIC_POSITIVE_REGEX.containsMatchIn(low) && !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(low)
+        }
         if (preset == MoodPreset.SACRED || preset == MoodPreset.SHAKTI_TANDAV || (preset == MoodPreset.AUTO_PILOT && isMorningSacred)) {
             return Regex("""\b(bhajan|bhajans|bhakti|devotional|aarti|arti|stotram|stotra|mantra|chalisa|jagannath|rathayatra|tarini|samaleswari|shiv|shiva|mahadev|mahakal|hanuman|ganesh|ganpati|krishna|ram|vishnu|durga|devi|hindu|prabhati|sanskrit|suprabhatam|raga|raag|tandav|rudra|agam|bhikari|arabinda|shakti)\b""").containsMatchIn(low)
         }
@@ -1314,6 +1371,12 @@ object MoodDialMatrix {
         val joined = artistGenres.joinToString(" | ")
         val hasIndian = GENRE_INDIAN_WHITELIST.containsMatchIn(joined)
         return when (preset) {
+            MoodPreset.VEDIC_MANTRAS -> {
+                if (GENRE_SACRED_EXCLUDE.containsMatchIn(joined)) false
+                else if (Regex("""(filmi|bollywood|ambient|sleep|lofi|trance|chillout|new\s*age)""", RegexOption.IGNORE_CASE).containsMatchIn(joined) && !Regex("""(mantra|vedic|sanskrit|hindu)""", RegexOption.IGNORE_CASE).containsMatchIn(joined)) false
+                else if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false
+                else true
+            }
             MoodPreset.SHAKTI_TANDAV, MoodPreset.SACRED -> {
                 if (GENRE_SACRED_EXCLUDE.containsMatchIn(joined)) false
                 else if (GENRE_WESTERN_ROCK_POP_BLOCK.containsMatchIn(joined) && !hasIndian) false
@@ -1367,6 +1430,7 @@ object MoodDialMatrix {
     fun classifyTrackBucket(preset: MoodPreset, trackName: String, artistName: String, albumName: String): String {
         val hay = "$trackName $artistName $albumName"
         return when (preset) {
+            MoodPreset.VEDIC_MANTRAS -> if (VEDIC_SUKTA_BUCKET_REGEX.containsMatchIn(hay)) "vedic_sukta" else "fierce_stotram"
             MoodPreset.SHAKTI_TANDAV -> when {
                 BKT_GANESH.containsMatchIn(hay) -> "ganesh"
                 BKT_HANUMAN.containsMatchIn(hay) -> "hanuman"
@@ -1405,6 +1469,7 @@ object MoodDialMatrix {
 
     /** Hard cap per sub-bucket in a queue so no single deity/language can hog a multi-faceted mood. */
     fun maxPerBucketForPreset(preset: MoodPreset, targetCount: Int): Int = when (preset) {
+        MoodPreset.VEDIC_MANTRAS -> maxOf(5, (targetCount * 70) / 100)
         MoodPreset.SHAKTI_TANDAV -> maxOf(4, (targetCount + 4) / 5)
         MoodPreset.SACRED -> maxOf(4, (targetCount + 4) / 5)
         MoodPreset.ENERGETIC -> maxOf(5, (targetCount * 28) / 100)
@@ -1752,6 +1817,9 @@ object MoodDialMatrix {
             MoodPreset.SHAKTI_TANDAV -> isSacredTrackAllowed(trackName, artistName, albumName) &&
                 !SERENE_TEMPLE_SIGNATURE_REGEX.containsMatchIn(hay) &&
                 SHAKTI_POWER_SIGNATURE_REGEX.containsMatchIn(hay)
+            MoodPreset.VEDIC_MANTRAS -> isSacredTrackAllowed(trackName, artistName, albumName) &&
+                !VEDIC_ANTI_SPA_SLOP_REGEX.containsMatchIn(hay) &&
+                VEDIC_POSITIVE_REGEX.containsMatchIn(hay)
             MoodPreset.CLASSICAL -> Regex("""\b(raag|raga|sitar|bansuri|santoor|sarod|tabla|veena|carnatic|hindustani|odissi|flute|classical|chaurasia|shankar|zakir|shivkumar|bhimsen|ms\s*subbulakshmi)\b""").containsMatchIn(hay)
             MoodPreset.SAMBALPURI -> Regex("""\b(sambalpuri|rangabati|dalkhai|rasarkeli|mantu\s*chhuria|jitendra\s*haripal|umakanta|rukshana|shantanu\s*sahu|kalahandia|western\s*odisha)\b""").containsMatchIn(hay)
             MoodPreset.ODIA -> !ODIA_BHAJAN_BLOCK_REGEX.containsMatchIn(hay) &&
@@ -1773,6 +1841,7 @@ object MoodDialMatrix {
     fun preferredBiomeForMood(preset: MoodPreset): WorldBiome? = when (preset) {
         MoodPreset.SACRED -> WorldBiome.ODISHA_BANYAN_GHAT
         MoodPreset.SHAKTI_TANDAV -> WorldBiome.VOLCANIC_CALDERA
+        MoodPreset.VEDIC_MANTRAS -> WorldBiome.ODISHA_BANYAN_GHAT
         MoodPreset.CLASSICAL -> WorldBiome.HIMALAYAN_MONASTERY
         MoodPreset.SOOTHING -> WorldBiome.AURORA_FJORD
         MoodPreset.UNPLUGGED -> WorldBiome.KYOTO_TORII

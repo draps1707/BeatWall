@@ -1094,7 +1094,7 @@ object SpotifyMoodEngine {
                 if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                 if (SpotifyPrefsStore.isTrackBanned(context, t.name, t.primaryArtistName)) continue
                 if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
-                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = plan.isSacredSearch, allowRemixes = blueprint.allowRemixesMashups)) continue
+                if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, allowLongPieces = plan.isSacredSearch, allowRemixes = blueprint.allowRemixesMashups, preset = plan.inferredPreset)) continue
                 if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, blueprint.wallpaperMood)) continue
                 if (!MoodDialMatrix.isArtistGenreGloballyAllowed(artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                 if (plan.isSacredSearch && !blueprint.allowRemixesMashups && !MoodDialMatrix.isMorningSacredVerified(t.name, t.primaryArtistName, t.albumName)) continue
@@ -1898,7 +1898,7 @@ object SpotifyMoodEngine {
         val albumUseCounts = HashMap<String, Int>()
         val bucketUseCounts = HashMap<String, Int>()
         val maxPerArtist = when (preset) {
-            MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.CLASSICAL -> 3
+            MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.CLASSICAL -> 3
             MoodPreset.SOUTH_FOLK, MoodPreset.MONSOON_DRIVE, MoodPreset.MASHUPS -> 2
             else -> 1
         }
@@ -1929,7 +1929,7 @@ object SpotifyMoodEngine {
             if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) return false
             if (t.id in recentIds) return false
             if (enforceLocalVault && SpotifyPrefsStore.isServedTrack(hardExclude, t.id, t.name)) return false
-            if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) return false
+            if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes, preset)) return false
             if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedSourceIds), microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain)) return false
             val aGenres = artistGenresCache.get(t.primaryArtistId) ?: emptySet()
             if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, aGenres)) return false
@@ -1969,7 +1969,7 @@ object SpotifyMoodEngine {
                     !SpotifyPrefsStore.isTrackBanned(context, fg.name, fg.primaryArtistName) &&
                     fg.primaryArtistName.trim().lowercase(Locale.US) !in mutedArtists &&
                     MoodDialMatrix.isCleanArtist(fg.primaryArtistName) &&
-                    MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes) &&
+                    MoodDialMatrix.isCleanTrack(fg.name, fg.durationMs, plan.allowLongPieces, plan.allowRemixes, preset) &&
                     MoodDialMatrix.isTrackAllowedForPreset(preset, fg.name, fg.primaryArtistName, fg.albumName, plan.window, microSlot = plan.microSlot, isCar = curIsCarRoute, isRain = plan.isRain) &&
                     MoodDialMatrix.doesTrackMatchMood(preset, fg.name, fg.primaryArtistName, fg.albumName)
             }.shuffled().take(4)
@@ -2089,7 +2089,7 @@ object SpotifyMoodEngine {
                 val moodPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(chosen.map { it.id }, timeoutMs = 700)
                 val arcForPreset = when (preset) {
                     MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
-                    MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
+                    MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
                     else -> DjArcMode.CRUISE
                 }
                 val isSleepActive = SleepFadeController.getRemainingMinutes(context) > 0 ||
@@ -3369,7 +3369,7 @@ object SpotifyMoodEngine {
                 val servedVault = SpotifyPrefsStore.getServedTrackIds(appCtx)
                 val mutedArtists = SpotifyPrefsStore.getMutedArtists(appCtx)
                 val cooldownArtists = SpotifyPrefsStore.getCooledDownArtists(appCtx)
-                val maxPerArtist = if (preset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV)) 3 else 2
+                val maxPerArtist = if (preset in setOf(MoodPreset.SAMBALPURI, MoodPreset.ODIA, MoodPreset.SOUTH_FOLK, MoodPreset.SACRED, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS)) 3 else 2
 
                 val existingRoots = currentQueue
                     .map { MoodDialMatrix.normalizeTitleRoot(it.title) }
@@ -3416,7 +3416,7 @@ object SpotifyMoodEngine {
                     if (aLow in mutedArtists || aLow in cooldownArtists) continue
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
-                    if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
+                    if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes, preset)) continue
                     if (!MoodDialMatrix.isGloballyCleanTrack(t.name, t.primaryArtistName, t.albumName, preset)) continue
                     if (customQ.isNullOrBlank()) {
                         if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in verifiedRefillIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
@@ -3618,7 +3618,7 @@ object SpotifyMoodEngine {
                     if (t.primaryArtistName.trim().lowercase(Locale.US) in mutedArtists) continue
                     if (!MoodDialMatrix.isCleanArtist(t.primaryArtistName)) continue
                     if (SpotifyPrefsStore.isTrackBanned(appCtx, t.name, t.primaryArtistName)) continue
-                    if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes)) continue
+                    if (!MoodDialMatrix.isCleanTrack(t.name, t.durationMs, plan.allowLongPieces, plan.allowRemixes, preset)) continue
                     if (!MoodDialMatrix.isTrackAllowedForPreset(preset, t.name, t.primaryArtistName, t.albumName, plan.window, fromVerifiedSource = (t.id in pwVerifiedIds), microSlot = plan.microSlot, isRain = plan.isRain)) continue
                     if (!MoodDialMatrix.isArtistGenreAllowedForPreset(preset, artistGenresCache.get(t.primaryArtistId) ?: emptySet())) continue
                     val root = MoodDialMatrix.normalizeTitleRoot(t.name)
@@ -3637,7 +3637,7 @@ object SpotifyMoodEngine {
                     val pwPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(picked.map { it.id }, timeoutMs = 700)
                     val pwArc = when (preset) {
                         MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
-                        MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
+                        MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
                         else -> DjArcMode.CRUISE
                     }
                     val pwBp = DjSearchBlueprint(

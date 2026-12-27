@@ -31,6 +31,7 @@ object WidgetOrbRenderer {
     enum class OrbIcon {
         BEATFLOW,
         BHAKTI,
+        VEDIC,
         SAMBALPURI,
         GOLD_2000S,
         DRIVE,
@@ -307,6 +308,7 @@ object WidgetOrbRenderer {
         when (icon) {
             OrbIcon.BEATFLOW -> drawWaveGlyph(canvas, cx, cy, glyphR, iconColor)
             OrbIcon.BHAKTI -> drawCenteredSymbol(canvas, cx, cy, orbR * 0.96f, "ॐ", iconColor)
+            OrbIcon.VEDIC -> drawCenteredSymbol(canvas, cx, cy, orbR * 0.78f, "वेद", iconColor)
             OrbIcon.SAMBALPURI -> drawDrumGlyph(canvas, cx, cy, glyphR, iconColor)
             OrbIcon.GOLD_2000S -> drawVinylGlyph(canvas, cx, cy, glyphR, iconColor)
             OrbIcon.DRIVE -> drawHighwayGlyph(canvas, cx, cy, glyphR, iconColor)

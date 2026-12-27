@@ -453,7 +453,7 @@ class ArtEffectProcessor {
             moodPreset == MoodPreset.CLASSICAL || moodPreset == MoodPreset.SACRED || genreJoined.contains("classical") || genreJoined.contains("hindustani") ->
                 Triple(0.96f, 17.5, 1) // Flowing silk drift for Classical & Sacred
             moodPreset == MoodPreset.DJ_EDM || moodPreset == MoodPreset.MASHUPS || moodPreset == MoodPreset.ENERGETIC ||
-                moodPreset == MoodPreset.SHAKTI_TANDAV || moodPreset == MoodPreset.SAMBALPURI ||
+                moodPreset == MoodPreset.SHAKTI_TANDAV || moodPreset == MoodPreset.VEDIC_MANTRAS || moodPreset == MoodPreset.SAMBALPURI ||
                 genreJoined.contains("edm") || genreJoined.contains("hip hop") ->
                 Triple(1.18f, 10.5, 2) // Crisp kinetic pulse regardless of cover brightness
             sat < 0.14f -> Triple(0.90f, 16.0, 0)                // Deep Breathing Halo (monochrome covers only)
