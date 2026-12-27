@@ -1537,12 +1537,6 @@ object MoodDialMatrix {
         val isUnpluggedMod = rawTokens.any { it in setOf("unplugged", "acoustic", "reprise", "stripped", "piano", "flute", "instrumental") }
 
         val hasVedic = rawTokens.any { it in setOf("vedic", "veda", "sanskrit", "suktam", "sukta", "rudram", "stotram", "ashtakam", "kalabhairava", "narasimha", "dimbita", "sadashiva") } || low.contains("om dim")
-        if (hasVedic && !isRemixMod && !isCalmMod) {
-            val core = setOf("vedic", "sanskrit", "stotram", "ashtakam", "suktam", "rudram", "mantra", "tandav", "bhairav", "narasimha", "mahishasura", "dhyanam", "shloka")
-            val tq = listOf(q, "Shiv Tandav Stotram Sanskrit", "Kalabhairava Ashtakam Sanskrit", "Rudrashtakam Sanskrit", "Sri Rudram Vedic chanting")
-            val pq = listOf(q, "vedic mantras sanskrit chanting powerful", "ancient sanskrit stotram mantra")
-            return CustomSearchPlan(q, tq, pq, "Vedic Mantras Sanskrit", core, moodTokens, MoodPreset.VEDIC_MANTRAS, true, false, q)
-        }
         val hasGanesh = rawTokens.any { it in setOf("ganesh", "ganesha", "ganpati", "bappa", "gajanana", "vinayak", "vighnaharta", "lambodara") }
         val hasShiv = rawTokens.any { it in setOf("shiv", "shiva", "mahadev", "bholenath", "shankar", "rudra", "mahakal", "bhole", "tandav") }
         val hasHanuman = rawTokens.any { it in setOf("hanuman", "bajrang", "bajrangbali", "mahabali", "sankatmochan", "maruti") }
@@ -1570,6 +1564,13 @@ object MoodDialMatrix {
         if (isUnpluggedMod) moodTokens.addAll(listOf("unplugged", "acoustic", "reprise", "piano", "flute"))
 
         // 1. Deity-anchored compound searches (e.g. "energetic ganesh", "calm shiv", "ganesh", "hanuman workout")
+        if (hasVedic && !isRemixMod && !isCalmMod) {
+            val core = setOf("vedic", "sanskrit", "stotram", "ashtakam", "suktam", "rudram", "mantra", "tandav", "bhairav", "narasimha", "mahishasura", "dhyanam", "shloka")
+            val tq = listOf(q, "Shiv Tandav Stotram Sanskrit", "Kalabhairava Ashtakam Sanskrit", "Rudrashtakam Sanskrit", "Sri Rudram Vedic chanting")
+            val pq = listOf(q, "vedic mantras sanskrit chanting powerful", "ancient sanskrit stotram mantra")
+            return CustomSearchPlan(q, tq, pq, "Vedic Mantras Sanskrit", core, moodTokens, MoodPreset.VEDIC_MANTRAS, true, false, q)
+        }
+
         if (hasGanesh) {
             val core = setOf("ganesh", "ganesha", "ganpati", "bappa", "gajanana", "vinayak", "vighnaharta", "lambodara", "mangalmurti", "deva", "shendur", "sukh", "vakratunda", "atharvashirsha")
             val tq = if (isEnergeticMod || isRemixMod) listOf(

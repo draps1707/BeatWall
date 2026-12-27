@@ -474,6 +474,9 @@ object SpotifyMoodEngine {
     }
 
     /** BeatWall v30.6.1 — Isolates AUTO_PILOT offline cache per MicroSlot so an 8 PM Bollywood cache NEVER leaks into an 8 AM Sacred drive. */
+    private fun isCarRouteNow(context: Context): Boolean =
+        SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+
     private fun offlineCacheKey(context: Context, preset: MoodPreset): String {
         return if (preset == MoodPreset.AUTO_PILOT) {
             val routeTag = if (isCarRouteNow(context)) "car" else "home"
