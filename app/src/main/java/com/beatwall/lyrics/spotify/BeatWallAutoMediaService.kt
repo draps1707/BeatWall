@@ -286,17 +286,60 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         return SpotifyPrefsStore.getLastDnaLabel(applicationContext).ifBlank { "BeatWall MoodDial" }
     }
 
+    @Volatile private var activeQueueItemId: Long = MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong()
+
+    private val queueSuffixDashRegex = Regex(
+        """\s*[-–—]\s*(?:from\s+["'“”]?.*|remaster(?:ed)?.*|radio edit.*|single version.*|bonus track.*|live.*|acoustic.*|unplugged.*|lofi.*|slowed.*)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val queueSuffixParenRegex = Regex(
+        """\s*[\(\[]\s*(?:from\s+.*|feat\.?.*|ft\.?.*|featuring.*|with\s+.*|remaster(?:ed)?.*|version.*|original.*)[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val queueNonAlnumRegex = Regex("""[^\p{L}\p{N}]+""")
+
+    private fun normalizeTrackTitleForQueueMatch(raw: String): String {
+        val stripped = raw.trim()
+            .replace(queueSuffixDashRegex, "")
+            .replace(queueSuffixParenRegex, "")
+            .lowercase(Locale.US)
+        return queueNonAlnumRegex.replace(stripped, " ").trim()
+    }
+
+    private fun isSameTrackForQueue(queueTitle: String, liveTitle: String): Boolean {
+        val liveTrim = liveTitle.trim()
+        if (liveTrim.isBlank()) return false
+        val qTrim = queueTitle.trim()
+        if (qTrim.equals(liveTrim, ignoreCase = true)) return true
+        val normQ = normalizeTrackTitleForQueueMatch(qTrim)
+        val normL = normalizeTrackTitleForQueueMatch(liveTrim)
+        if (normQ.isBlank() || normL.isBlank()) return false
+        if (normQ == normL) return true
+        return normQ.length >= 5 && normL.length >= 5 &&
+            (normQ.startsWith("$normL ") || normL.startsWith("$normQ "))
+    }
+
     private fun pushQueueToSession(
         queueTitle: String,
         items: List<QueueTrackItem>,
         currentTitle: String? = null
     ) {
-        val activeNorm = (currentTitle ?: tracker.getCurrentState()?.title).orEmpty().trim().lowercase(Locale.US)
-        mainHandler.post {
+        val activeRaw = (currentTitle ?: tracker.getCurrentState()?.title).orEmpty().trim()
+        val matchedIdx = if (activeRaw.isNotBlank()) {
+            items.indexOfFirst { idxItem ->
+                isSameTrackForQueue(idxItem.title, activeRaw)
+            }
+        } else -1
+        activeQueueItemId = if (matchedIdx >= 0) {
+            matchedIdx.toLong()
+        } else {
+            MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong()
+        }
+        val applyQueue = Runnable {
             try {
                 val queueItems = items.mapIndexed { idx, item ->
                     val rawTitle = item.title.ifBlank { "Track ${idx + 1}" }
-                    val isNow = activeNorm.isNotBlank() && rawTitle.trim().lowercase(Locale.US) == activeNorm
+                    val isNow = idx == matchedIdx
                     val badgeText = if (isNow) "▶" else String.format(Locale.US, "%02d", idx + 1)
                     val displayTitle = if (isNow) "▶ $rawTitle" else rawTitle
                     val desc = MediaDescriptionCompat.Builder()
@@ -310,6 +353,11 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 mediaSession.setQueueTitle(queueTitle)
                 mediaSession.setQueue(queueItems)
             } catch (_: Throwable) {}
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyQueue.run()
+        } else {
+            mainHandler.post(applyQueue)
         }
     }
 
@@ -493,8 +541,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
             if (!androidAutoConnected && !isActuallyInCarMode()) return
-            val am = try { getSystemService(Context.AUDIO_SERVICE) as? AudioManager } catch (_: Throwable) { null }
-            val inPhoneCall = try { am?.mode == AudioManager.MODE_IN_CALL } catch (_: Throwable) { false }
+            val inPhoneCall = isPhoneCallActive()
             val list = configs ?: emptyList()
             val assistantNow = !inPhoneCall && list.any { cfg ->
                 val u = cfg.audioAttributes.usage
@@ -1283,6 +1330,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         val builder = PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(state, positionMs.coerceAtLeast(0L), speed)
+            .setActiveQueueItemId(activeQueueItemId)
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
                     CUSTOM_ACTION_LOVE,

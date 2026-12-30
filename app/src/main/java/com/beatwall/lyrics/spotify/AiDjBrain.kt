@@ -31,6 +31,7 @@ object AiDjBrain {
     private const val GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
     private const val RATE_LIMIT_COOLDOWN_MS = 15L * 60L * 1000L
     private const val BAD_REQUEST_COOLDOWN_MS = 5L * 60L * 1000L
+    private const val SINGLE_TIMEOUT_COOLDOWN_MS = 30L * 1000L
     private const val TIMEOUT_COOLDOWN_MS = 3L * 60L * 1000L
     private const val GEMINI_ENDPOINT_COOLDOWN_KEY = "gemini:__all__"
     private const val DECOMMISSIONED_COOLDOWN_MS = 24L * 60L * 60L * 1000L
@@ -41,11 +42,13 @@ object AiDjBrain {
         "gemini-3.6-flash"
     )
     private val modelCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var consecutiveGeminiTimeouts: Int = 0
     @Volatile private var lastGeminiError: String = ""
     @Volatile private var lastGroqError: String = ""
 
     fun clearCooldowns() {
         modelCooldownUntilMs.clear()
+        consecutiveGeminiTimeouts = 0
         lastGeminiError = ""
         lastGroqError = ""
     }
@@ -192,7 +195,7 @@ LISTENER TASTE: recentLoved=[$loved] | recentSkips/avoid=[$avoided].
 Candidates (index|Title|Artist|Album|BPM Energy):
 $listText
 TASK:
-1. Ruthlessly DROP every off-vibe, wrong-genre, karaoke/cover, or rule-violating track (inspect Album carefully!).
+1. Ruthlessly DROP every off-vibe, wrong-genre, karaoke/cover, or rule-violating track (inspect Album carefully!). For Odia, Sambalpuri, devotional, classical, or specific-artist/song queries, keep all authentic regional or requested-artist matches even if album names are generic—only drop clear karaoke, covers, or unrelated languages.
 2. Maximize artist & album variety (prefer <=1 track per compilation album) and balance classics + fresh new-gen voices.
 3. Return up to 20 best indices in ideal DJ opener-first order (Track #1 = instant-hook 3-5 min favorite, no slow 10-min intro) plus a crisp 1-line "reason" (<= 65 chars).
 Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
@@ -537,7 +540,7 @@ Return ONLY valid JSON:
             .distinct()
         if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) return null
         val deadline = System.currentTimeMillis() + totalBudgetMs
-        val perAttemptCap = if (isHealthTest) 4_000 else 2_600
+        val perAttemptCap = if (isHealthTest) 4_000 else 3_800
         for (model in ordered) {
             if (!isHealthTest && isModelCooledDown(GEMINI_ENDPOINT_COOLDOWN_KEY)) break
             if (isModelCooledDown("gemini:$model")) continue
@@ -597,7 +600,7 @@ Return ONLY valid JSON:
             }
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = if (isHealthTest) minOf(timeoutMs, 2_000) else minOf(timeoutMs, 1_500)
+                connectTimeout = minOf(timeoutMs, 2_000)
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -616,6 +619,8 @@ Return ONLY valid JSON:
                     val text = extractGeminiAnswerText(body)
                     if (text.isNullOrBlank()) {
                         lastGeminiError = "$cleanModel:empty_parts"
+                    } else {
+                        consecutiveGeminiTimeouts = 0
                     }
                     text?.takeIf { it.isNotBlank() }
                 } else {
@@ -634,8 +639,14 @@ Return ONLY valid JSON:
             }
         } catch (t: Throwable) {
             if (!isHealthTest && (t is java.net.SocketTimeoutException || t is java.net.ConnectException)) {
-                coolDownModel(healthKey, TIMEOUT_COOLDOWN_MS)
-                coolDownModel(GEMINI_ENDPOINT_COOLDOWN_KEY, TIMEOUT_COOLDOWN_MS)
+                val streak = consecutiveGeminiTimeouts + 1
+                consecutiveGeminiTimeouts = streak
+                if (streak >= 2) {
+                    coolDownModel(healthKey, TIMEOUT_COOLDOWN_MS)
+                    coolDownModel(GEMINI_ENDPOINT_COOLDOWN_KEY, TIMEOUT_COOLDOWN_MS)
+                } else {
+                    coolDownModel(healthKey, SINGLE_TIMEOUT_COOLDOWN_MS)
+                }
             }
             val tag = t.javaClass.simpleName.replace("Exception", "")
             lastGeminiError = "$tag ($cleanModel)"
