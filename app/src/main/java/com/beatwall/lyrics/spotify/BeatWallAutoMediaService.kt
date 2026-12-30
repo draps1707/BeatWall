@@ -642,7 +642,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                                 flushNow = true
                             )
                             SpotifyPrefsStore.setLastAndroidAutoTriggerMs(appCtx, System.currentTimeMillis())
-                            triggerMoodRoll(MoodPreset.AUTO_PILOT)
+                            triggerDriveMood(MoodPreset.AUTO_PILOT)
                         }
                     }
                 }
