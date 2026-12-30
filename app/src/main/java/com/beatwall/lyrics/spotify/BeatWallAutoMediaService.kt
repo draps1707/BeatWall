@@ -629,7 +629,22 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
             autoConnectJob = serviceScope.launch {
                 delay(1_400L)
                 if (!isPhoneCallActive()) {
-                    SpotifyMoodEngine.completePendingBgWakeOnCarConnect(appCtx)
+                    val handoffOk = SpotifyMoodEngine.completePendingBgWakeOnCarConnect(appCtx)
+                    if (!handoffOk && !isRollingCommand && !SpotifyMoodEngine.isRollInFlightOrRecent()) {
+                        val liveNow = tracker.getCurrentState()
+                        val needFresh = !isSacredSafeForCurrentSlot(appCtx, liveNow) ||
+                            liveNow == null || !liveNow.isPlaying
+                        if (needFresh) {
+                            DriveDiagnosticsLog.record(
+                                appCtx,
+                                "AA_AUTOPLAY",
+                                "Pending handoff did not switch track -> rolling fresh BeatFlow",
+                                flushNow = true
+                            )
+                            SpotifyPrefsStore.setLastAndroidAutoTriggerMs(appCtx, System.currentTimeMillis())
+                            triggerMoodRoll(MoodPreset.AUTO_PILOT)
+                        }
+                    }
                 }
             }
             return

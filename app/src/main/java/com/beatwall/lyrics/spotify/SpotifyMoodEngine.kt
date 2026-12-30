@@ -259,6 +259,17 @@ object SpotifyMoodEngine {
         return uri.isNotBlank() && ts > 0L && (System.currentTimeMillis() - ts) in 0L..maxAgeMs
     }
 
+    fun isTrackInActiveQueue(context: Context, title: String?): Boolean {
+        val t = title?.trim()?.lowercase(Locale.US).orEmpty()
+        if (t.isBlank()) return false
+        val items = if (activeQueueItems.isNotEmpty()) activeQueueItems else getActiveQueueSnapshot(context).second
+        if (items.isEmpty()) return false
+        return items.any {
+            val q = it.title.trim().lowercase(Locale.US)
+            q == t || (q.length >= 6 && t.length >= 6 && (q.startsWith(t) || t.startsWith(q)))
+        }
+    }
+
     suspend fun completePendingBgWakeOnCarConnect(context: Context): Boolean = withContext(Dispatchers.IO) {
         val uri = pendingBgWakeContextUri
         val ts = pendingBgWakeAtMs
@@ -268,20 +279,35 @@ object SpotifyMoodEngine {
         pendingBgWakeContextUri = ""
         pendingBgWakeAtMs = 0L
         var ok = false
+        var switched = false
         if (isQuotaExceededCooldown(context)) {
             ok = wakeSpotifyViaMediaBrowser(context, uri, null)
+            switched = ok
         } else {
             val token = SpotifyAuthManager.getValidAccessToken(context) ?: return@withContext false
             for (attempt in 0 until 4) {
-                if (tryStartPlaybackWithDeviceDiscovery(token, uri, null)) {
+                if (tryStartPlaybackWithDeviceDiscovery(token, uri, 0)) {
                     ok = true
                     break
                 }
                 delay(900L)
             }
+            if (ok) {
+                // v31.8.4: Verify Spotify actually switched off any stale previous-night track (e.g. Heeriye at 8 AM)
+                delay(1_600L)
+                switched = activeQueueItems.isEmpty() || isSpotifyPlayingRolledQueue(context)
+                if (!switched) {
+                    lastKnownPhoneDeviceId = null
+                    if (tryStartPlaybackWithDeviceDiscovery(token, uri, 0)) {
+                        delay(1_500L)
+                        switched = activeQueueItems.isEmpty() || isSpotifyPlayingRolledQueue(context)
+                    }
+                }
+                ok = switched
+            }
         }
-        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=AA_PENDING_RESUME ok=$ok", flushNow = true, channel = DiagChannel.BRAIN)
-        DriveDiagnosticsLog.record(context, "AA_AUTOPLAY", "Completed pending BT roll handoff ok=$ok", flushNow = true, channel = DiagChannel.DRIVE)
+        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=AA_PENDING_RESUME ok=$ok switched=$switched", flushNow = true, channel = DiagChannel.BRAIN)
+        DriveDiagnosticsLog.record(context, "AA_AUTOPLAY", "Completed pending BT roll handoff ok=$ok switched=$switched", flushNow = true, channel = DiagChannel.DRIVE)
         ok
     }
 

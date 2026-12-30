@@ -308,15 +308,23 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
 
             val activePreset = if (activeMoodId.isBlank()) MoodPreset.AUTO_PILOT else MoodPreset.fromId(activeMoodId)
             val windowLabel = MoodDialMatrix.detectLiveWindow(context).label
+            val hasLiveTrack = !nowTitle.isNullOrBlank()
+            val inBeatWallQueue = hasLiveTrack && SpotifyMoodEngine.isTrackInActiveQueue(context, nowTitle)
+            val isExternalTrack = !ytActive && hasLiveTrack && !inBeatWallQueue
+            val showPresetHighlight = !isExternalTrack
+
             val heroTitle = statusOverride ?: when {
+                hasLiveTrack && (isCurrentlyPlaying || isExternalTrack || ytActive) -> nowTitle!!
                 activePreset == MoodPreset.AUTO_PILOT -> "BeatFlow · $windowLabel"
                 else -> activePreset.shortLabel
             }
             views.setTextViewText(R.id.txtWidgetHeroTitle, heroTitle)
 
+            val presetChipLabel = if (activePreset == MoodPreset.AUTO_PILOT) "BeatFlow" else activePreset.shortLabel
             val heroSub = when {
+                !nowArtist.isNullOrBlank() && hasLiveTrack && inBeatWallQueue && !ytActive -> "$nowArtist · $presetChipLabel"
                 !nowArtist.isNullOrBlank() -> nowArtist
-                !nowTitle.isNullOrBlank() -> nowTitle
+                hasLiveTrack && heroTitle != nowTitle -> nowTitle!!
                 else -> "Tap any orb"
             }
             views.setTextViewText(R.id.txtWidgetHeroSub, heroSub)
@@ -351,9 +359,9 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             bindSimpleAction(context, views, R.id.btnWidgetPlayPause, ACTION_PLAY_PAUSE, 203)
 
             // 3. Bottom 4x2 One UI Circular Orb Deck (7 Pinned Core Orbs + More Sheet)
-            val isAutoActive = activeMoodId.isBlank() || activeMoodId == MoodPreset.AUTO_PILOT.id
+            val isAutoActive = showPresetHighlight && (activeMoodId.isBlank() || activeMoodId == MoodPreset.AUTO_PILOT.id)
             for (spec in PRIMARY_ORBS) {
-                val isSelected = if (spec.preset == MoodPreset.AUTO_PILOT) isAutoActive else (activeMoodId == spec.preset.id)
+                val isSelected = showPresetHighlight && if (spec.preset == MoodPreset.AUTO_PILOT) isAutoActive else (activeMoodId == spec.preset.id)
                 views.setImageViewBitmap(
                     spec.imageId,
                     WidgetOrbRenderer.renderMoodOrb(
@@ -370,7 +378,7 @@ class MoodDialWidgetProvider : AppWidgetProvider() {
             }
 
             // Slot 8: "More" Orb (glows gently if one of the 9 secondary moods is currently active)
-            val isSecondaryActive = activeMoodId in SECONDARY_MOOD_IDS
+            val isSecondaryActive = showPresetHighlight && (activeMoodId in SECONDARY_MOOD_IDS)
             views.setImageViewBitmap(
                 R.id.imgOrbMore,
                 WidgetOrbRenderer.renderMoodOrb(
