@@ -242,7 +242,7 @@ object DriveDiagnosticsLog {
         val crashCount = if (crashRaw.isBlank()) 0 else crashRaw.lines().count { it.startsWith("===") }
         val rollText = if (lastRoll != null) {
             val dna = Regex("dna='([^']*)'").find(lastRoll)?.groupValues?.getOrNull(1).orEmpty().ifBlank { "BeatFlow" }
-            val tracks = Regex("tracks=(\d+)").find(lastRoll)?.groupValues?.getOrNull(1).orEmpty()
+            val tracks = Regex("tracks=(\\d+)").find(lastRoll)?.groupValues?.getOrNull(1).orEmpty()
             val dtMs = rollDtRegex.find(lastRoll)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
             val ok = lastRoll.contains("ok=true")
             val dtStr = if (dtMs > 0L) String.format(Locale.US, "%.1fs", dtMs / 1000.0) else "—"
