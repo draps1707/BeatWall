@@ -1,0 +1,214 @@
+package com.beatwall.lyrics
+
+/**
+ * BeatWall v26.7 — Zero-Dependency Offline Phonetic Romanizer
+ *
+ * Converts Devanagari (Hindi/Sanskrit) and Odia (Odia/Sambalpuri) lyric lines into
+ * clean, natural phonetic Latin script with word-final schwa deletion and nukta support.
+ */
+object Romanizer {
+
+    private const val DEVA_NUKTA = '\u093C'
+    private const val DEVA_VIRAMA = '\u094D'
+    private const val ODIA_NUKTA = '\u0B3C'
+    private const val ODIA_HALANT = '\u0B4D'
+
+    fun containsIndicScript(text: String): Boolean {
+        for (ch in text) {
+            val code = ch.code
+            if (code in 0x0900..0x097F || code in 0x0B00..0x0B7F) return true
+        }
+        return false
+    }
+
+    fun toPhoneticLatin(input: String): String {
+        if (input.isBlank() || !containsIndicScript(input)) return ""
+        val sb = StringBuilder(input.length * 2)
+        var i = 0
+        val n = input.length
+        var wordStart = true
+        var wordHasChar = false
+        while (i < n) {
+            val ch = input[i]
+            val code = ch.code
+            if (ch.isWhitespace() || ch == ',' || ch == '.' || ch == '!' || ch == '?' || ch == '-' || ch == '।' || ch == '॥') {
+                sb.append(if (ch == '।' || ch == '॥') '.' else ch)
+                wordStart = true
+                wordHasChar = false
+                i++
+                continue
+            }
+            when {
+                code in 0x0900..0x097F -> {
+                    var step = 1
+                    val hasNukta = (i + 1 < n && input[i + 1] == DEVA_NUKTA)
+                    val cons = if (hasNukta) {
+                        step = 2
+                        devaNuktaConsonant(ch) ?: devaConsonant(ch)
+                    } else {
+                        devaConsonant(ch)
+                    }
+                    if (cons != null) {
+                        sb.append(cons)
+                        val afterIdx = i + step
+                        val after = if (afterIdx < n) input[afterIdx] else '\u0000'
+                        val matra = devaMatra(after)
+                        val isEndOfWord = afterIdx >= n || isWordBoundary(after)
+                        when {
+                            after == DEVA_VIRAMA -> {
+                                i = afterIdx + 1
+                                wordStart = false
+                                wordHasChar = true
+                                continue
+                            }
+                            matra != null -> {
+                                val nextAfter = if (afterIdx + 1 < n) input[afterIdx + 1] else '\u0000'
+                                val matraOut = if (after == '\u0940' && (afterIdx + 1 >= n || isWordBoundary(nextAfter))) "i" else matra
+                                sb.append(matraOut)
+                                i = afterIdx + 1
+                                wordStart = false
+                                wordHasChar = true
+                                continue
+                            }
+                            else -> {
+                                // Drop word-final inherent schwa 'a' on multi-syllable Hindi words (e.g. "tarah", "dil", "pyaar")
+                                if (!isEndOfWord || wordStart || !wordHasChar) {
+                                    sb.append('a')
+                                }
+                            }
+                        }
+                        i = afterIdx
+                        wordStart = false
+                        wordHasChar = true
+                        continue
+                    } else {
+                        val other = devaOther(ch)
+                        if (other != null) sb.append(other) else if (ch != DEVA_NUKTA) sb.append(ch)
+                        wordStart = false
+                        wordHasChar = true
+                    }
+                }
+                code in 0x0B00..0x0B7F -> {
+                    var step = 1
+                    val hasNukta = (i + 1 < n && input[i + 1] == ODIA_NUKTA)
+                    val cons = if (hasNukta) {
+                        step = 2
+                        odiaNuktaConsonant(ch) ?: odiaConsonant(ch)
+                    } else {
+                        odiaConsonant(ch)
+                    }
+                    if (cons != null) {
+                        sb.append(cons)
+                        val afterIdx = i + step
+                        val after = if (afterIdx < n) input[afterIdx] else '\u0000'
+                        val matra = odiaMatra(after)
+                        when {
+                            after == ODIA_HALANT -> {
+                                i = afterIdx + 1
+                                wordStart = false
+                                wordHasChar = true
+                                continue
+                            }
+                            matra != null -> {
+                                sb.append(matra)
+                                i = afterIdx + 1
+                                wordStart = false
+                                wordHasChar = true
+                                continue
+                            }
+                            else -> sb.append('a')
+                        }
+                        i = afterIdx
+                        wordStart = false
+                        wordHasChar = true
+                        continue
+                    } else {
+                        val other = odiaOther(ch)
+                        if (other != null) sb.append(other) else if (ch != ODIA_NUKTA) sb.append(ch)
+                        wordStart = false
+                        wordHasChar = true
+                    }
+                }
+                else -> {
+                    sb.append(ch)
+                    wordStart = false
+                    wordHasChar = true
+                }
+            }
+            i++
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun isWordBoundary(c: Char): Boolean {
+        return c == '\u0000' || c.isWhitespace() || c == ',' || c == '.' || c == '!' || c == '?' ||
+            c == '-' || c == ';' || c == ':' || c == ')' || c == ']' || c == '"' || c == '\'' ||
+            c == '।' || c == '॥'
+    }
+
+    private fun devaNuktaConsonant(c: Char): String? = when (c) {
+        'क' -> "q"; 'ख' -> "kh"; 'ग' -> "gh"; 'ज' -> "z"; 'ड' -> "r"; 'ढ' -> "rh"; 'फ' -> "f"
+        else -> null
+    }
+
+    private fun devaConsonant(c: Char): String? = when (c) {
+        'क' -> "k"; 'ख' -> "kh"; 'ग' -> "g"; 'घ' -> "gh"; 'ङ' -> "ng"
+        'च' -> "ch"; 'छ' -> "chh"; 'ज' -> "j"; 'झ' -> "jh"; 'ञ' -> "ny"
+        'ट' -> "t"; 'ठ' -> "th"; 'ड' -> "d"; 'ढ' -> "dh"; 'ण' -> "n"
+        'त' -> "t"; 'थ' -> "th"; 'द' -> "d"; 'ध' -> "dh"; 'न' -> "n"
+        'प' -> "p"; 'फ' -> "ph"; 'ब' -> "b"; 'भ' -> "bh"; 'म' -> "m"
+        'य' -> "y"; 'र' -> "r"; 'ल' -> "l"; 'व' -> "v"
+        'श' -> "sh"; 'ष' -> "sh"; 'स' -> "s"; 'ह' -> "h"
+        '\u0958' -> "q"; '\u0959' -> "kh"; '\u095A' -> "gh"; '\u095B' -> "z"; '\u095C' -> "r"; '\u095D' -> "rh"; '\u095E' -> "f"
+        else -> null
+    }
+
+    private fun devaMatra(c: Char): String? = when (c) {
+        '\u093E' -> "aa"; '\u093F' -> "i"; '\u0940' -> "ee"; '\u0941' -> "u"; '\u0942' -> "oo"
+        '\u0943' -> "ri"; '\u0947' -> "e"; '\u0948' -> "ai"; '\u094B' -> "o"; '\u094C' -> "au"
+        '\u0901', '\u0902' -> "n"; '\u0903' -> "h"
+        else -> null
+    }
+
+    private fun devaOther(c: Char): String? = when (c) {
+        'अ' -> "a"; 'आ' -> "aa"; 'इ' -> "i"; 'ई' -> "ee"; 'उ' -> "u"; 'ऊ' -> "oo"
+        'ऋ' -> "ri"; 'ए' -> "e"; 'ऐ' -> "ai"; 'ओ' -> "o"; 'औ' -> "au"
+        '\u0901', '\u0902' -> "n"; '\u0903' -> "h"; '।' -> "."; '॥' -> "."
+        '०' -> "0"; '१' -> "1"; '२' -> "2"; '३' -> "3"; '४' -> "4"
+        '५' -> "5"; '६' -> "6"; '७' -> "7"; '८' -> "8"; '९' -> "9"
+        else -> null
+    }
+
+    private fun odiaNuktaConsonant(c: Char): String? = when (c) {
+        'ଡ' -> "r"; 'ଢ' -> "rh"
+        else -> null
+    }
+
+    private fun odiaConsonant(c: Char): String? = when (c) {
+        'କ' -> "k"; 'ଖ' -> "kh"; 'ଗ' -> "g"; 'ଘ' -> "gh"; 'ଙ' -> "ng"
+        'ଚ' -> "ch"; 'ଛ' -> "chh"; 'ଜ' -> "j"; 'ଝ' -> "jh"; 'ଞ' -> "ny"
+        'ଟ' -> "t"; 'ଠ' -> "th"; 'ଡ' -> "d"; 'ଢ' -> "dh"; 'ଣ' -> "n"
+        'ତ' -> "t"; 'ଥ' -> "th"; 'ଦ' -> "d"; 'ଧ' -> "dh"; 'ନ' -> "n"
+        'ପ' -> "p"; 'ଫ' -> "ph"; 'ବ' -> "b"; 'ଭ' -> "bh"; 'ମ' -> "m"
+        'ଯ', 'ୟ' -> "y"; 'ର' -> "r"; 'ଲ', 'ଳ' -> "l"; 'ୱ' -> "w"
+        'ଶ', 'ଷ' -> "sh"; 'ସ' -> "s"; 'ହ' -> "h"
+        '\u0B5C' -> "r"; '\u0B5D' -> "rh"
+        else -> null
+    }
+
+    private fun odiaMatra(c: Char): String? = when (c) {
+        '\u0B3E' -> "aa"; '\u0B3F' -> "i"; '\u0B40' -> "ee"; '\u0B41' -> "u"; '\u0B42' -> "oo"
+        '\u0B43' -> "ru"; '\u0B47' -> "e"; '\u0B48' -> "ai"; '\u0B4B' -> "o"; '\u0B4C' -> "au"
+        '\u0B01', '\u0B02' -> "n"; '\u0B03' -> "h"
+        else -> null
+    }
+
+    private fun odiaOther(c: Char): String? = when (c) {
+        'ଅ' -> "a"; 'ଆ' -> "aa"; 'ଇ' -> "i"; 'ଈ' -> "ee"; 'ଉ' -> "u"; 'ଊ' -> "oo"
+        'ଋ' -> "ru"; 'ଏ' -> "e"; 'ଐ' -> "ai"; 'ଓ' -> "o"; 'ଔ' -> "au"
+        '\u0B01', '\u0B02' -> "n"; '\u0B03' -> "h"; '।' -> "."; '॥' -> "."
+        '୦' -> "0"; '୧' -> "1"; '୨' -> "2"; '୩' -> "3"; '୪' -> "4"
+        '୫' -> "5"; '୬' -> "6"; '୭' -> "7"; '୮' -> "8"; '୯' -> "9"
+        else -> null
+    }
+}
