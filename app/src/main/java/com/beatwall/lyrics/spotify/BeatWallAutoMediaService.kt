@@ -960,9 +960,14 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
         }
 
         override fun onPause() {
-            userPausedAtMs = System.currentTimeMillis()
             assistantResumeJob?.cancel()
             val wasPlaying = tracker.getCurrentState()?.isPlaying == true || lastMirroredWasPlaying
+            // v31.9.1: Only record manual pause timestamp when audio was actually playing (ignore ghost AA onPause)
+            if (wasPlaying) {
+                userPausedAtMs = System.currentTimeMillis()
+            } else {
+                userPausedAtMs = 0L
+            }
             wasPlayingBeforeLastPause = wasPlaying
             DriveDiagnosticsLog.record(applicationContext, "ON_PAUSE", "onPause received (wasPlaying=$wasPlaying)")
             tracker.pauseIfPlaying()

@@ -737,7 +737,24 @@ object SpotifyMoodEngine {
             val result = if (useYouTubeMusic) {
                 triggerYouTubeMusicMood(context, preset)
             } else {
-                triggerSpotifyMood(context, preset)
+                withTimeoutOrNull(22_000L) {
+                    triggerSpotifyMood(context, preset)
+                } ?: run {
+                    armNetworkRecoveryRetry(context, preset)
+                    DriveDiagnosticsLog.record(
+                        context,
+                        "WAKE_STEP",
+                        "step=ROLL_TIMEOUT_22S preset=${preset.shortLabel}",
+                        flushNow = true,
+                        channel = DiagChannel.BRAIN
+                    )
+                    MoodLaunchResult(
+                        false,
+                        "Signal stalled — will auto-play when 5G settles",
+                        "",
+                        0
+                    )
+                }
             }
             val rollSummary = "preset=${preset.shortLabel} ok=${result.success} tracks=${result.trackCount} dt=${System.currentTimeMillis() - t0}ms dna='${result.dnaSummary.take(100)}' msg='${result.message.take(140)}'"
             DriveDiagnosticsLog.record(context, "ROLL", rollSummary, flushNow = true, channel = DiagChannel.BRAIN)
@@ -1862,8 +1879,6 @@ object SpotifyMoodEngine {
             readyWarm.tracks.isNotEmpty() &&
             System.currentTimeMillis() - readyWarm.createdAtMs < PREWARM_TTL_MS
         ) {
-            preWarmedRolls.remove(preset.id)
-            SpotifyPrefsStore.clearPreWarmedRollJson(context, preset.id)
             preAiPlanDef?.cancel()
             val orderedWarm = applyFreshOpenerRule(context, readyWarm.tracks, curIsCarRoute)
             for (t in orderedWarm) {
@@ -1875,6 +1890,9 @@ object SpotifyMoodEngine {
             if (!plId.isNullOrBlank()) {
                 val (repOk, _) = replacePlaylistItems(token, plId, orderedWarm.map { it.uri })
                 if (repOk) {
+                    // v31.9.1: Only consume pre-warm cache AFTER playlist replace succeeds so NET_RECOVERY can reuse it on Wi-Fi->5G drops
+                    preWarmedRolls.remove(preset.id)
+                    SpotifyPrefsStore.clearPreWarmedRollJson(context, preset.id)
                     orderedWarm.firstOrNull()?.let { SpotifyPrefsStore.recordOpenerId(context, it.id, it.name) }
                     val qItems = orderedWarm.map { QueueTrackItem(it.uri, it.name, it.primaryArtistName) }
                     SpotifyPrefsStore.saveCachedMoodQueue(context, offlineCacheKey(context, preset), qItems.map { Triple(it.uri, it.title, it.artist) })
@@ -3384,21 +3402,25 @@ object SpotifyMoodEngine {
                 if (!phoneId.isNullOrBlank()) {
                     val encId = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
                     val (code, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$encId", "")
-                    if (code in 200..299) return@withContext true
-                    if (code == 404) {
-                        // Cached device ID went stale (Spotify restarted / phone rebooted) — refresh once and retry
+                    if (code in 200..299) {
+                        if (waitForLocalSpotifyPlaying(appCtx, 1_500L)) return@withContext true
+                        // v31.9.1: Phantom 204 — clear cached ID and fall through to local media play button
+                        lastKnownPhoneDeviceId = null
+                    } else if (code == 404) {
                         lastKnownPhoneDeviceId = null
                         phoneId = findSmartphoneDeviceId(token)?.also { lastKnownPhoneDeviceId = it }
                         if (!phoneId.isNullOrBlank()) {
                             val enc2 = try { URLEncoder.encode(phoneId, "UTF-8") } catch (_: Exception) { phoneId }
                             val (code2, _) = apiSend(token, "PUT", "https://api.spotify.com/v1/me/player/play?device_id=$enc2", "")
-                            if (code2 in 200..299) return@withContext true
+                            if (code2 in 200..299 && waitForLocalSpotifyPlaying(appCtx, 1_500L)) return@withContext true
                         }
                     }
                 }
             }
         }
-        sendTargetedMediaPlayButton(appCtx, PKG_SPOTIFY)
+        val sent = sendTargetedMediaPlayButton(appCtx, PKG_SPOTIFY)
+        if (!sent) return@withContext false
+        waitForLocalSpotifyPlaying(appCtx, 1_500L)
     }
 
     /**
@@ -3901,6 +3923,27 @@ object SpotifyMoodEngine {
         return Pair(false, "HTTP $itemsCode")
     }
 
+    @Volatile private var lastConnectUsedCache: Boolean = false
+    @Volatile private var lastConnectTargetIsHomeSpeaker: Boolean = false
+    @Volatile private var lastConnectTargetName: String = ""
+
+    private fun isSpotifyPlayingAny(context: Context): Boolean {
+        val ctrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
+        val st = ctrl?.playbackState?.state
+        if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) return true
+        val live = MediaSessionTracker.getInstance(context).getCurrentState()
+        return live != null && live.isPlaying && live.packageName == PKG_SPOTIFY
+    }
+
+    private suspend fun waitForLocalSpotifyPlaying(context: Context, maxWaitMs: Long = 1_800L): Boolean {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            if (isSpotifyPlayingAny(context)) return true
+            delay(250L)
+        }
+        return isSpotifyPlayingAny(context)
+    }
+
     private fun tryStartPlaybackWithDeviceDiscovery(
         token: String,
         contextUri: String,
@@ -3924,6 +3967,9 @@ object SpotifyMoodEngine {
                 bodyStr
             )
             if (fastCode in 200..299) {
+                lastConnectUsedCache = true
+                lastConnectTargetIsHomeSpeaker = false
+                lastConnectTargetName = "cached_phone"
                 if (offsetIndex == null) {
                     appIoScope.launch {
                         try { enforceLinearPlaybackModes(token, cachedId) } catch (_: Throwable) {}
@@ -3948,6 +3994,9 @@ object SpotifyMoodEngine {
             bodyStr
         )
         if (devCode in 200..299) {
+            lastConnectUsedCache = false
+            lastConnectTargetIsHomeSpeaker = targetDevice.second
+            lastConnectTargetName = if (targetDevice.second) "home_speaker" else "phone"
             if (offsetIndex == null) {
                 appIoScope.launch {
                     try { enforceLinearPlaybackModes(token, phoneId) } catch (_: Throwable) {}
@@ -3982,32 +4031,65 @@ object SpotifyMoodEngine {
         playlistId: String,
         offsetIndex: Int? = null
     ): Boolean {
+        val wakeStartMs = System.currentTimeMillis()
+        val maxWakeBudgetMs = 10_500L
+        val wasPlayingBeforeWake = isSpotifyPlayingAny(context)
+
         // 1. Instant Spotify Connect (cached phone ID -> ~250ms, ZERO UI flash)
+        // v31.9.1: Verify phone actually starts playing after HTTP 204 (kills Phantom 204 silent rolls!)
         if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-            pendingBgWakeContextUri = ""
-            pendingBgWakeAtMs = 0L
-            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=1_connect_ok", channel = DiagChannel.BRAIN)
-            return true
+            val isHome = lastConnectTargetIsHomeSpeaker
+            val usedCache = lastConnectUsedCache
+            val devTag = lastConnectTargetName
+            val verified = isHome || waitForLocalSpotifyPlaying(context, 1_800L)
+            if (verified) {
+                pendingBgWakeContextUri = ""
+                pendingBgWakeAtMs = 0L
+                DriveDiagnosticsLog.record(
+                    context,
+                    "WAKE_STEP",
+                    "step=1_connect_ok cached=$usedCache dev=$devTag verified=true",
+                    channel = DiagChannel.BRAIN
+                )
+                return true
+            }
+            // Phantom HTTP 204 — cloud accepted PUT /play, but phone Spotify stayed silent!
+            lastKnownPhoneDeviceId = null
+            DriveDiagnosticsLog.record(
+                context,
+                "WAKE_STEP",
+                "step=1_connect_phantom cached=$usedCache dev=$devTag -> falling_through",
+                flushNow = true,
+                channel = DiagChannel.BRAIN
+            )
         }
 
-        // 2. Active MediaController background wake — retry Connect up to 4x (~3.85s) so woken Spotify
-        // registers online and switches strictly onto BeatWall's rolled playlist (never accept a stale track!).
+        // 2. Active MediaController background wake — retry Connect within budget
         val spCtrl = findActiveControllerForPackage(context, PKG_SPOTIFY)
-        if (spCtrl != null) {
+        if (spCtrl != null && (System.currentTimeMillis() - wakeStartMs) < maxWakeBudgetMs) {
             try {
                 if (offsetIndex == null) {
                     spCtrl.transportControls.playFromUri(Uri.parse(contextUri), null)
                 } else {
                     spCtrl.transportControls.play()
                 }
-                val ctrlDelays = longArrayOf(550L, 900L, 1100L, 1300L)
+                val ctrlDelays = longArrayOf(550L, 900L, 1100L)
                 for (attempt in ctrlDelays.indices) {
+                    if ((System.currentTimeMillis() - wakeStartMs) >= maxWakeBudgetMs) break
                     delay(ctrlDelays[attempt])
-                    if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-                        pendingBgWakeContextUri = ""
-                        pendingBgWakeAtMs = 0L
-                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                    // v31.9.1 Manual-Play Abort Guard: if user manually started another track while rolling, stop interfering!
+                    if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
+                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=2", flushNow = true, channel = DiagChannel.BRAIN)
                         return true
+                    }
+                    if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+                        if (lastConnectTargetIsHomeSpeaker || waitForLocalSpotifyPlaying(context, 1_200L)) {
+                            pendingBgWakeContextUri = ""
+                            pendingBgWakeAtMs = 0L
+                            DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                            return true
+                        }
+                        lastKnownPhoneDeviceId = null
                     }
                     if (offsetIndex == null && isSpotifyPlayingRolledQueue(context)) {
                         pendingBgWakeContextUri = ""
@@ -4021,24 +4103,40 @@ object SpotifyMoodEngine {
         }
 
         // 3. Silent background wake (MediaBrowserService + MEDIA_BUTTON) + verified Connect retries
-        val wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
-        if (!wokeViaBrowser) {
-            sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
-        }
-        val bgDelays = longArrayOf(600L, 1000L, 1200L)
-        for (attempt in bgDelays.indices) {
-            delay(bgDelays[attempt])
-            if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-                pendingBgWakeContextUri = ""
-                pendingBgWakeAtMs = 0L
-                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
+        var wokeViaBrowser = false
+        if ((System.currentTimeMillis() - wakeStartMs) < maxWakeBudgetMs) {
+            // Check manual-play abort guard before firing MEDIA_BUTTON / MediaBrowser wake
+            if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
+                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=3", flushNow = true, channel = DiagChannel.BRAIN)
                 return true
             }
-            if (offsetIndex == null && isSpotifyPlayingRolledQueue(context)) {
-                pendingBgWakeContextUri = ""
-                pendingBgWakeAtMs = 0L
-                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_verified_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
-                return true
+            wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
+            if (!wokeViaBrowser) {
+                sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
+            }
+            val bgDelays = longArrayOf(600L, 1000L, 1200L)
+            for (attempt in bgDelays.indices) {
+                if ((System.currentTimeMillis() - wakeStartMs) >= maxWakeBudgetMs) break
+                delay(bgDelays[attempt])
+                if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
+                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=3_loop", flushNow = true, channel = DiagChannel.BRAIN)
+                    return true
+                }
+                if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
+                    if (lastConnectTargetIsHomeSpeaker || waitForLocalSpotifyPlaying(context, 1_200L)) {
+                        pendingBgWakeContextUri = ""
+                        pendingBgWakeAtMs = 0L
+                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                        return true
+                    }
+                    lastKnownPhoneDeviceId = null
+                }
+                if (offsetIndex == null && isSpotifyPlayingRolledQueue(context)) {
+                    pendingBgWakeContextUri = ""
+                    pendingBgWakeAtMs = 0L
+                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_verified_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
+                    return true
+                }
             }
         }
 
@@ -4376,8 +4474,8 @@ object SpotifyMoodEngine {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 doOutput = true
-                connectTimeout = 7000
-                readTimeout = 7000
+                connectTimeout = 4500
+                readTimeout = 4500
                 setRequestProperty("Authorization", "Bearer $activeToken")
                 if (jsonBody.isNotEmpty()) {
                     setRequestProperty("Content-Type", "application/json")
