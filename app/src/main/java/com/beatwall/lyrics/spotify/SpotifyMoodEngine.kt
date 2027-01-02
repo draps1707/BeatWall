@@ -3951,6 +3951,22 @@ object SpotifyMoodEngine {
         return isSpotifyPlayingAny(context)
     }
 
+    private suspend fun waitForRolledQueuePlaying(
+        context: Context,
+        maxWaitMs: Long = 1_800L,
+        requireQueueMatch: Boolean = true
+    ): Boolean {
+        val start = System.currentTimeMillis()
+        val mustMatchQueue = requireQueueMatch && activeQueueItems.isNotEmpty()
+        while (System.currentTimeMillis() - start < maxWaitMs) {
+            if (if (mustMatchQueue) isSpotifyPlayingRolledQueue(context) else isSpotifyPlayingAny(context)) {
+                return true
+            }
+            delay(250L)
+        }
+        return if (mustMatchQueue) isSpotifyPlayingRolledQueue(context) else isSpotifyPlayingAny(context)
+    }
+
     private fun tryStartPlaybackWithDeviceDiscovery(
         token: String,
         contextUri: String,
@@ -4019,16 +4035,22 @@ object SpotifyMoodEngine {
      * Bypasses Background Activity Launch (BAL) restrictions on locked phones / Android Auto by binding
      * directly to Spotify's exported MediaBrowserService & dispatching targeted MEDIA_BUTTON wake events.
      */
-    private fun isSpotifyPlayingRolledQueue(context: Context): Boolean {
-        val ctrl = findActiveControllerForPackage(context, PKG_SPOTIFY) ?: return false
-        val st = ctrl.playbackState?.state
-        if (st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) return false
-        val liveTitle = ctrl.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
+    private fun getCurrentSpotifyTitleNorm(context: Context): String {
+        val ctrlTitle = findActiveControllerForPackage(context, PKG_SPOTIFY)
+            ?.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)
             ?.trim()?.lowercase(Locale.US).orEmpty()
+        if (ctrlTitle.isNotBlank()) return ctrlTitle
+        val live = MediaSessionTracker.getInstance(context).getCurrentState()
+        return if (live != null && live.packageName == PKG_SPOTIFY) {
+            live.title.trim().lowercase(Locale.US)
+        } else ""
+    }
+
+    private fun isSpotifyPlayingRolledQueue(context: Context): Boolean {
+        if (!isSpotifyPlayingAny(context)) return false
+        val liveTitle = getCurrentSpotifyTitleNorm(context)
         if (liveTitle.isBlank()) return false
-        val queue = activeQueueItems
-        if (queue.isEmpty()) return false
-        return queue.any { it.title.trim().lowercase(Locale.US) == liveTitle }
+        return isTrackInActiveQueue(context, liveTitle)
     }
 
     private suspend fun wakeAndPlaySpotifyContext(
@@ -4041,14 +4063,16 @@ object SpotifyMoodEngine {
         val wakeStartMs = System.currentTimeMillis()
         val maxWakeBudgetMs = 10_500L
         val wasPlayingBeforeWake = isSpotifyPlayingAny(context)
+        val pausedTitleBeforeWake = if (!wasPlayingBeforeWake) getCurrentSpotifyTitleNorm(context) else ""
+        val requireQueueMatch = (offsetIndex == null)
 
         // 1. Instant Spotify Connect (cached phone ID -> ~250ms, ZERO UI flash)
-        // v31.9.1: Verify phone actually starts playing after HTTP 204 (kills Phantom 204 silent rolls!)
+        // v31.9.2: Verify phone actually switched onto the rolled queue (kills Phantom 204 & stale-track pass-through!)
         if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
             val isHome = lastConnectTargetIsHomeSpeaker
             val usedCache = lastConnectUsedCache
             val devTag = lastConnectTargetName
-            val verified = isHome || waitForLocalSpotifyPlaying(context, 1_800L)
+            val verified = isHome || waitForRolledQueuePlaying(context, 1_800L, requireQueueMatch)
             if (verified) {
                 pendingBgWakeContextUri = ""
                 pendingBgWakeAtMs = 0L
@@ -4060,7 +4084,7 @@ object SpotifyMoodEngine {
                 )
                 return true
             }
-            // Phantom HTTP 204 — cloud accepted PUT /play, but phone Spotify stayed silent!
+            // Phantom HTTP 204 — cloud accepted PUT /play, but phone Spotify stayed silent or on stale track!
             lastKnownPhoneDeviceId = null
             DriveDiagnosticsLog.record(
                 context,
@@ -4084,13 +4108,8 @@ object SpotifyMoodEngine {
                 for (attempt in ctrlDelays.indices) {
                     if ((System.currentTimeMillis() - wakeStartMs) >= maxWakeBudgetMs) break
                     delay(ctrlDelays[attempt])
-                    // v31.9.1 Manual-Play Abort Guard: if user manually started another track while rolling, stop interfering!
-                    if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
-                        DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=2", flushNow = true, channel = DiagChannel.BRAIN)
-                        return true
-                    }
                     if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-                        if (lastConnectTargetIsHomeSpeaker || waitForLocalSpotifyPlaying(context, 1_200L)) {
+                        if (lastConnectTargetIsHomeSpeaker || waitForRolledQueuePlaying(context, 1_500L, requireQueueMatch)) {
                             pendingBgWakeContextUri = ""
                             pendingBgWakeAtMs = 0L
                             DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=2_ctrl_connect_ok try=${attempt + 1}", channel = DiagChannel.BRAIN)
@@ -4112,9 +4131,17 @@ object SpotifyMoodEngine {
         // 3. Silent background wake (MediaBrowserService + MEDIA_BUTTON) + verified Connect retries
         var wokeViaBrowser = false
         if ((System.currentTimeMillis() - wakeStartMs) < maxWakeBudgetMs) {
-            // Check manual-play abort guard before firing MEDIA_BUTTON / MediaBrowser wake
-            if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
-                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=3", flushNow = true, channel = DiagChannel.BRAIN)
+            // v31.9.2 Pre-Wake Manual-Play Guard: ONLY abort BEFORE sending MEDIA_BUTTON if user manually
+            // started a brand-new track (NOT the stale paused track from last night, and NEVER after our own wake!).
+            val liveBeforeStep3 = getCurrentSpotifyTitleNorm(context)
+            if (!wasPlayingBeforeWake &&
+                offsetIndex == null &&
+                isSpotifyPlayingAny(context) &&
+                !isSpotifyPlayingRolledQueue(context) &&
+                liveBeforeStep3.isNotBlank() &&
+                liveBeforeStep3 != pausedTitleBeforeWake
+            ) {
+                DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=3_prewake", flushNow = true, channel = DiagChannel.BRAIN)
                 return true
             }
             wokeViaBrowser = wakeSpotifyViaMediaBrowser(context, contextUri, offsetIndex)
@@ -4125,12 +4152,8 @@ object SpotifyMoodEngine {
             for (attempt in bgDelays.indices) {
                 if ((System.currentTimeMillis() - wakeStartMs) >= maxWakeBudgetMs) break
                 delay(bgDelays[attempt])
-                if (!wasPlayingBeforeWake && offsetIndex == null && isSpotifyPlayingAny(context) && !isSpotifyPlayingRolledQueue(context)) {
-                    DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=ABORT_MANUAL_PLAY stage=3_loop", flushNow = true, channel = DiagChannel.BRAIN)
-                    return true
-                }
                 if (tryStartPlaybackWithDeviceDiscovery(token, contextUri, offsetIndex)) {
-                    if (lastConnectTargetIsHomeSpeaker || waitForLocalSpotifyPlaying(context, 1_200L)) {
+                    if (lastConnectTargetIsHomeSpeaker || waitForRolledQueuePlaying(context, 1_500L, requireQueueMatch)) {
                         pendingBgWakeContextUri = ""
                         pendingBgWakeAtMs = 0L
                         DriveDiagnosticsLog.record(context, "WAKE_STEP", "step=3_bg_connect_ok browser=$wokeViaBrowser try=${attempt + 1}", channel = DiagChannel.BRAIN)
