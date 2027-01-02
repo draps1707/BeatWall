@@ -78,6 +78,7 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
     @Volatile private var recordingCallbackRegistered: Boolean = false
     @Volatile private var assistantResumeJob: Job? = null
     @Volatile private var autoConnectJob: Job? = null
+    @Volatile private var pendingWakeHandoffJob: Job? = null
     private val commandSeq = AtomicLong(0L)
     private var currentTrackLoved = false
     private var lastMirroredTrackKey = ""
@@ -227,6 +228,28 @@ class BeatWallAutoMediaService : MediaBrowserServiceCompat(), MediaSessionTracke
                 assistantResumeJob?.cancel()
                 assistantResumeJob = null
                 mainHandler.removeCallbacks(playbackWatchdogRunnable)
+                // v31.9.2 Wake-On-First-Play Handoff: if cold Spotify woke 1-2s after SKIP_4_BG
+                // and resumed a stale track from a prior drive, immediately hand off to the fresh BeatWall playlist.
+                if (!prevWasPlaying &&
+                    !isRollingCommand &&
+                    (androidAutoConnected || isActuallyInCarMode()) &&
+                    !isPhoneCallActive() &&
+                    pendingWakeHandoffJob?.isActive != true &&
+                    SpotifyMoodEngine.hasPendingBgWake(45_000L) &&
+                    !SpotifyMoodEngine.isTrackInActiveQueue(applicationContext, state.title)
+                ) {
+                    val staleTitle = state.title.take(36)
+                    val appCtx = applicationContext
+                    pendingWakeHandoffJob = serviceScope.launch {
+                        DriveDiagnosticsLog.record(
+                            appCtx,
+                            "AA_AUTOPLAY",
+                            "Wake-on-first-play handoff from stale='$staleTitle'",
+                            flushNow = true
+                        )
+                        SpotifyMoodEngine.completePendingBgWakeOnCarConnect(appCtx)
+                    }
+                }
             } else if (prevWasPlaying &&
                 (androidAutoConnected || isActuallyInCarMode()) &&
                 !isRollingCommand &&

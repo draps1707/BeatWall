@@ -272,13 +272,20 @@ object SpotifyMoodEngine {
     }
 
     suspend fun completePendingBgWakeOnCarConnect(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val uri = pendingBgWakeContextUri
-        val ts = pendingBgWakeAtMs
-        if (uri.isBlank() || ts <= 0L || (System.currentTimeMillis() - ts) > 90_000L) {
+        val uri = synchronized(this@SpotifyMoodEngine) {
+            val u = pendingBgWakeContextUri
+            val ts = pendingBgWakeAtMs
+            if (u.isBlank() || ts <= 0L || (System.currentTimeMillis() - ts) > 90_000L) {
+                ""
+            } else {
+                pendingBgWakeContextUri = ""
+                pendingBgWakeAtMs = 0L
+                u
+            }
+        }
+        if (uri.isBlank()) {
             return@withContext false
         }
-        pendingBgWakeContextUri = ""
-        pendingBgWakeAtMs = 0L
         var ok = false
         var switched = false
         if (isQuotaExceededCooldown(context)) {
@@ -4114,7 +4121,7 @@ object SpotifyMoodEngine {
             if (!wokeViaBrowser) {
                 sendTargetedMediaPlayButton(context, PKG_SPOTIFY)
             }
-            val bgDelays = longArrayOf(600L, 1000L, 1200L)
+            val bgDelays = longArrayOf(600L, 1000L, 1200L, 1400L)
             for (attempt in bgDelays.indices) {
                 if ((System.currentTimeMillis() - wakeStartMs) >= maxWakeBudgetMs) break
                 delay(bgDelays[attempt])
