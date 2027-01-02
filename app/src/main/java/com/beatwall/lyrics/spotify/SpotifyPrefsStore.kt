@@ -392,6 +392,7 @@ object SpotifyPrefsStore {
         }
         clean.put(primary, now + cooldownMs)
         prefs(context).edit().putString(KEY_COOLDOWN_ARTISTS, clean.toString()).apply()
+        recordSessionSkipTick(context)
     }
 
     /** BeatWall v29.0 — Implicit Habit Brain: 48h gentle cooldown when user skips within 15s. */
@@ -404,6 +405,7 @@ object SpotifyPrefsStore {
         val primary = normalizeArtistPrimary(artistName)
         if (primary.length < 2) return
         clearCooldownArtist(context, primary)
+        resetSessionEnergyBoost(context)
         val obj = try {
             val raw = prefs(context).getString(KEY_LOVED_ARTISTS, null)
             if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
@@ -1136,5 +1138,42 @@ object SpotifyPrefsStore {
 
     fun clearPreWarmedRollJson(context: Context, presetId: String) {
         prefs(context).edit().remove("$KEY_PREWARM_ROLL_PREFIX$presetId").apply()
+    }
+
+    // ==================== BeatWall v31.9.3: High-Energy Bias & Skip-Energy Auto-Boost ====================
+
+    private const val KEY_HIGH_ENERGY_BIAS = "high_energy_bias_v3193"
+    private const val KEY_SESSION_SKIP_TIMESTAMPS = "session_skip_ts_v3193"
+    private const val SESSION_SKIP_WINDOW_MS = 15L * 60L * 1000L
+
+    fun isHighEnergyBiasEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HIGH_ENERGY_BIAS, true)
+
+    fun setHighEnergyBiasEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIGH_ENERGY_BIAS, enabled).apply()
+    }
+
+    fun recordSessionSkipTick(context: Context) {
+        val now = System.currentTimeMillis()
+        val raw = prefs(context).getString(KEY_SESSION_SKIP_TIMESTAMPS, "").orEmpty()
+        val recent = raw.split(',')
+            .mapNotNull { it.trim().toLongOrNull() }
+            .filter { now - it in 0..SESSION_SKIP_WINDOW_MS }
+            .takeLast(5) + now
+        prefs(context).edit().putString(KEY_SESSION_SKIP_TIMESTAMPS, recent.joinToString(",")).apply()
+    }
+
+    fun getSessionEnergyBoost(context: Context): Float {
+        val now = System.currentTimeMillis()
+        val raw = prefs(context).getString(KEY_SESSION_SKIP_TIMESTAMPS, "").orEmpty()
+        if (raw.isBlank()) return 0f
+        val count = raw.split(',')
+            .mapNotNull { it.trim().toLongOrNull() }
+            .count { now - it in 0..SESSION_SKIP_WINDOW_MS }
+        return if (count >= 2) 0.10f else 0f
+    }
+
+    fun resetSessionEnergyBoost(context: Context) {
+        prefs(context).edit().remove(KEY_SESSION_SKIP_TIMESTAMPS).apply()
     }
 }

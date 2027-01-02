@@ -582,6 +582,12 @@ object SpotifyMoodEngine {
         playlistFieldsSupported = true
     }
 
+    /** BeatWall v31.9.3 — Clears in-memory and disk pre-warm caches when user flips High-Energy Bias in Settings. */
+    fun invalidatePreWarmCache(context: Context) {
+        preWarmedRolls.clear()
+        SpotifyPrefsStore.clearPreWarmedRollJson(context, MoodPreset.AUTO_PILOT.id)
+    }
+
     private fun isLowBatteryOrPowerSaver(context: Context): Boolean {
         return try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
@@ -598,13 +604,164 @@ object SpotifyMoodEngine {
     private fun isCarRouteNow(context: Context): Boolean =
         SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
 
-    private fun offlineCacheKey(context: Context, preset: MoodPreset): String {
+    private fun offlineCacheKey(context: Context, preset: MoodPreset, overrideSlot: MicroSlot? = null): String {
         return if (preset == MoodPreset.AUTO_PILOT) {
             val routeTag = if (isCarRouteNow(context)) "car" else "home"
-            "${preset.id}_${MoodDialMatrix.detectMicroSlot(context).name.lowercase(Locale.US)}_$routeTag"
+            val slot = overrideSlot ?: MoodDialMatrix.detectMicroSlot(context)
+            "${preset.id}_${slot.name.lowercase(Locale.US)}_$routeTag"
         } else {
             preset.id
         }
+    }
+
+    private val SLOW_TITLE_REJECT_TOKENS = listOf(
+        "lofi", "lo-fi", "slowed", "reverb", "sad version", "acoustic version",
+        "unplugged", "lullaby", "deep sleep", "sleep music", "meditation",
+        "adagio", "largo", "nocturne", "moonlight sonata"
+    )
+
+    /**
+     * BeatWall v31.9.3 — Tiered Real Audio-Physics Energy Gate.
+     * - Only filters tracks where phys != null (never falsely drops Odia/Sambalpuri/Devotional missing ReccoBeats).
+     * - Classical uses BPM-only (>= 102 BPM) + slow-movement title guard so dynamic orchestral tracks survive.
+     * - Honors High-Energy Bias + 15-min Skip-Energy Auto-Boost (+0.10f after 2 quick skips).
+     */
+    private fun enforceEnergyPhysicsGate(
+        context: Context,
+        candidates: List<SpotifyTrackCandidate>,
+        physics: Map<String, TrackAudioPhysics>,
+        preset: MoodPreset,
+        isSleepActive: Boolean
+    ): List<SpotifyTrackCandidate> {
+        if (candidates.size < 6 || isSleepActive) return candidates
+        if (preset == MoodPreset.SOOTHING || preset == MoodPreset.UNPLUGGED) return candidates
+        val highEnergy = SpotifyPrefsStore.isHighEnergyBiasEnabled(context) ||
+            preset == MoodPreset.ENERGETIC || preset == MoodPreset.DJ_EDM || preset == MoodPreset.MASHUPS
+        if (!highEnergy) return candidates
+
+        val boost = SpotifyPrefsStore.getSessionEnergyBoost(context)
+        fun hasSlowTag(t: SpotifyTrackCandidate): Boolean {
+            val hay = "${t.name} ${t.albumName}".lowercase(Locale.US)
+            return SLOW_TITLE_REJECT_TOKENS.any { hay.contains(it) }
+        }
+
+        val tagClean = candidates.filter { !hasSlowTag(it) }.ifEmpty { candidates }
+        val result: List<SpotifyTrackCandidate> = if (preset == MoodPreset.CLASSICAL) {
+            val fast = tagClean.filter { t ->
+                val p = physics[t.id]
+                p == null || p.tempo >= 102f
+            }
+            if (fast.size >= 10) fast else {
+                val mod = tagClean.filter { t ->
+                    val p = physics[t.id]
+                    p == null || p.tempo >= 90f
+                }
+                if (mod.size >= 8) mod else tagClean
+            }
+        } else {
+            val hardClean = tagClean.filter { t ->
+                val p = physics[t.id]
+                p == null || (p.energy >= 0.38f && !(p.energy < 0.45f && p.tempo < 86f))
+            }.ifEmpty { tagClean }
+
+            val strictFloor = (0.56f + boost).coerceAtMost(0.74f)
+            val strict = hardClean.filter { t ->
+                val p = physics[t.id]
+                p == null || (p.energy >= strictFloor && p.tempo >= 96f)
+            }
+            if (strict.size >= 10) {
+                strict
+            } else {
+                val relaxedFloor = (0.46f + boost * 0.5f).coerceAtMost(0.62f)
+                val relaxed = hardClean.filter { t ->
+                    val p = physics[t.id]
+                    p == null || p.energy >= relaxedFloor
+                }
+                if (relaxed.size >= 8) relaxed else hardClean
+            }
+        }
+
+        val dropped = (candidates.size - result.size).coerceAtLeast(0)
+        if (dropped > 0 || boost > 0f) {
+            DriveDiagnosticsLog.record(
+                context,
+                "ENERGY_GATE",
+                "preset=${preset.shortLabel} in=${candidates.size} out=${result.size} drop=$dropped phys=${physics.size} boost=${String.format(Locale.US, "%.2f", boost)}",
+                channel = DiagChannel.BRAIN
+            )
+        }
+        return result
+    }
+
+    /**
+     * BeatWall v31.9.3 — Multi-Language Variety Interleaver (Round-Robin: Hindi -> English -> Odia/Sambalpuri -> South).
+     * Applied on multi-language daytime/evening BeatFlow slots so no single language dominates consecutive tracks.
+     */
+    private fun interleaveLanguageBuckets(tracks: List<SpotifyTrackCandidate>): List<SpotifyTrackCandidate> {
+        if (tracks.size < 4) return tracks
+        val odiaTokens = listOf(
+            "humane sagar", "ira mohanty", "tapu mishra", "bibhu kishore", "swayam padhi",
+            "kuldeep pattanaik", "diptirekha", "ananya sritam", "aseema panda", "satyajeet pradhan",
+            "akshaya mohanty", "prafulla kar", "mantu chhuria", "umakanta barik", "jitendra haripal",
+            "babushaan", "kumar bapi", "goodly rath", "prem anand", "abhijit majumdar",
+            "odia", "sambalpuri", "rangabati", "nabama sreni", "dalkhai", "rasarkeli"
+        )
+        val southTokens = listOf(
+            "anirudh", "devi sri prasad", "thaman", "yuvan", "harris jayaraj", "sid sriram",
+            "vijay prakash", "shankar mahadevan", "dhanush", "g. v. prakash", "santhosh narayanan",
+            "telugu", "tamil", "kannada", "malayalam", "kgf", "pushpa", "devara", "leo", "salaar", "kalki", "rrr", "vikram", "jailer"
+        )
+        val hindiTokens = listOf(
+            "arijit", "shreya", "pritam", "vishal", "shekhar", "amit trivedi", "shankar", "ehsaan",
+            "rahman", "atif", "sonu nigam", "kk", "mohit chauhan", "badshah", "diljit", "jubin",
+            "sachet", "mithoon", "sachin-jigar", "sunidhi", "neha kakkar", "darshan raval",
+            "karan aujla", "ap dhillon", "honey singh", "mika singh", "raftaar", "divine",
+            "tanishk", "b praak", "javed ali", "neeti mohan", "tulsi kumar", "armaan malik",
+            "monali", "palak", "asees", "stebin", "shilpa rao", "papon", "benny dayal",
+            "nakash", "sukhwinder", "daler", "himesh", "shaan", "udit narayan", "alka yagnik",
+            "bollywood", "hindi", "punjabi", "from \"", "original motion picture"
+        )
+
+        // Preserve DJ-chosen Track #1 opener; interleave Tracks #2..N across language buckets!
+        val opener = tracks.first()
+        val tail = tracks.drop(1)
+
+        val buckets = linkedMapOf(
+            "HINDI" to ArrayDeque<SpotifyTrackCandidate>(),
+            "ENGLISH" to ArrayDeque<SpotifyTrackCandidate>(),
+            "ODIA" to ArrayDeque<SpotifyTrackCandidate>(),
+            "SOUTH" to ArrayDeque<SpotifyTrackCandidate>()
+        )
+
+        for (t in tail) {
+            val hay = "${t.name} ${t.primaryArtistName} ${t.albumName}".lowercase(Locale.US)
+            val key = when {
+                odiaTokens.any { hay.contains(it) } -> "ODIA"
+                southTokens.any { hay.contains(it) } -> "SOUTH"
+                hindiTokens.any { hay.contains(it) } -> "HINDI"
+                else -> "ENGLISH"
+            }
+            buckets[key]?.addLast(t)
+        }
+
+        val nonEmpty = buckets.values.count { it.isNotEmpty() }
+        if (nonEmpty <= 1) return tracks
+
+        val out = ArrayList<SpotifyTrackCandidate>(tracks.size)
+        out.add(opener)
+        val order = listOf("HINDI", "ENGLISH", "ODIA", "SOUTH")
+        while (out.size < tracks.size) {
+            var added = false
+            for (k in order) {
+                val dq = buckets[k] ?: continue
+                if (dq.isNotEmpty()) {
+                    out.add(dq.removeFirst())
+                    added = true
+                }
+            }
+            if (!added) break
+        }
+        return out
     }
 
     /**
@@ -2245,14 +2402,15 @@ object SpotifyMoodEngine {
                 }
             }
             if (chosen.size >= 4 && !isNetworkChoked()) {
-                val moodPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(chosen.map { it.id }, timeoutMs = 700)
+                val moodPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(chosen.map { it.id }, timeoutMs = 1_200)
                 val arcForPreset = when (preset) {
-                    MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
+                    MoodPreset.SOOTHING, MoodPreset.UNPLUGGED -> DjArcMode.WIND_DOWN
                     MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
                     else -> DjArcMode.CRUISE
                 }
                 val isSleepActive = SleepFadeController.getRemainingMinutes(context) > 0 ||
                     (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute)
+                val gated = enforceEnergyPhysicsGate(context, chosen, moodPhys, preset, isSleepActive)
                 val moodBp = DjSearchBlueprint(
                     rawQuery = "${preset.shortLabel} (${plan.dnaSummary})",
                     cleanQuery = preset.shortLabel,
@@ -2271,9 +2429,12 @@ object SpotifyMoodEngine {
                     sourceTier = if (autoPilotAiDirective != null) "AI-DJ" else "MoodDial"
                 )
                 val isMorningSacredSlot = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)
-                val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, chosen, moodPhys, isMorningSacred = isMorningSacredSlot)
+                val curated = AiDjBrain.curateTracklistWithGroq(context, moodBp, gated, moodPhys, isMorningSacred = isMorningSacredSlot)
                 val arced = ReccoBeatsClient.sequenceDjArc(curated, moodPhys, arcForPreset, isSleepActive)
-                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(arced), curIsCarRoute).take(targetCount)
+                val isMultiLangSlot = preset == MoodPreset.AUTO_PILOT && !plan.microSlot.isSacredLocked &&
+                    plan.microSlot != MicroSlot.EVENING_SAMBALPURI_5PM && !isSleepActive
+                val varied = if (isMultiLangSlot) interleaveLanguageBuckets(arced) else arced
+                val spaced = applyFreshOpenerRule(context, separateAdjacentArtists(varied), curIsCarRoute).take(targetCount)
                 chosen.clear()
                 chosen.addAll(spaced)
             } else if (chosen.size >= 3) {
@@ -3683,7 +3844,8 @@ object SpotifyMoodEngine {
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastPreWarmAttemptAtMs < 5L * 60L * 1000L) return
         if (nowMs - lastLiveRollAtMs < 20_000L && delayMs < 10_000L) return
-        val liveWinName = MoodDialMatrix.detectMicroSlot(appCtx).name
+        val targetPrewarmSlot = MoodDialMatrix.detectMicroSlotForPrewarm(appCtx)
+        val liveWinName = targetPrewarmSlot.name
         val staleId = topIds.firstOrNull { id ->
             val ex = preWarmedRolls[id]
             ex == null || ex.windowName != liveWinName || nowMs - ex.createdAtMs >= PREWARM_TTL_MS / 2
@@ -3699,10 +3861,11 @@ object SpotifyMoodEngine {
                 if (isLowBatteryOrPowerSaver(appCtx) || isQuotaExceededCooldown()) return@launch
                 val token = SpotifyAuthManager.getValidAccessToken(appCtx) ?: return@launch
                 val preset = MoodPreset.fromId(staleId)
-                var plan = MoodDialMatrix.buildRollPlan(appCtx, preset)
+                val pwTargetSlot = MoodDialMatrix.detectMicroSlotForPrewarm(appCtx)
+                var plan = MoodDialMatrix.buildRollPlan(appCtx, preset, overrideMicroSlot = pwTargetSlot)
                 var pwAiDirective: AutoPilotAiDirective? = null
                 val isCarRoute = SpotifyPrefsStore.getRecentAudioRouteContext(appCtx) == "CAR"
-                DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} (car=$isCarRoute)", channel = DiagChannel.BRAIN)
+                DriveDiagnosticsLog.record(appCtx, "PREWARM", "Start ${preset.shortLabel} slot=${pwTargetSlot.name} (car=$isCarRoute)", channel = DiagChannel.BRAIN)
                 val targetCount = if (plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute) {
                     TARGET_TRACKS_SLEEP
                 } else {
@@ -3719,7 +3882,7 @@ object SpotifyMoodEngine {
                 val pwAlbumCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
                 val pwAiExtraCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
                 val pwBaseSearchCollected = java.util.Collections.synchronizedList(ArrayList<SpotifyTrackCandidate>())
-                val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, MoodDialMatrix.detectMicroSlot(appCtx)).shuffled().take(1)
+                val pwAlbumSeed = MoodDialMatrix.albumQueriesForPreset(preset, pwTargetSlot).shuffled().take(1)
                 val pwSem = Semaphore(if (isCarRoute) 2 else 4)
                 withTimeoutOrNull(8_000L) {
                 coroutineScope {
@@ -3734,7 +3897,7 @@ object SpotifyMoodEngine {
                         async(Dispatchers.IO) { pwSem.withPermit { pwAlbumCollected.addAll(searchAlbumsAndFetchTracks(token, q, limit = 2)) } }
                     }
                     val pwAiDef = async(Dispatchers.IO) {
-                        val dir = if (!isNetworkChoked()) AiDjBrain.planMoodDirective(appCtx, preset) else null
+                        val dir = if (!isNetworkChoked()) AiDjBrain.planMoodDirective(appCtx, preset, overrideMicroSlot = pwTargetSlot) else null
                         pwAiDirective = dir
                         if (dir != null && dir.extraQueries.isNotEmpty()) {
                             coroutineScope {
@@ -3807,12 +3970,14 @@ object SpotifyMoodEngine {
                 }
 
                 if (picked.size >= minOf(targetCount, 8)) {
-                    val pwPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(picked.map { it.id }, timeoutMs = 700)
+                    val pwPhys = ReccoBeatsClient.fetchAudioFeaturesBatch(picked.map { it.id }, timeoutMs = 1_200)
                     val pwArc = when (preset) {
-                        MoodPreset.SOOTHING, MoodPreset.UNPLUGGED, MoodPreset.CLASSICAL -> DjArcMode.WIND_DOWN
+                        MoodPreset.SOOTHING, MoodPreset.UNPLUGGED -> DjArcMode.WIND_DOWN
                         MoodPreset.ENERGETIC, MoodPreset.DJ_EDM, MoodPreset.MASHUPS, MoodPreset.SHAKTI_TANDAV, MoodPreset.VEDIC_MANTRAS, MoodPreset.SAMBALPURI -> DjArcMode.BUILD_PEAK
                         else -> DjArcMode.CRUISE
                     }
+                    val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
+                    val pwGated = enforceEnergyPhysicsGate(appCtx, picked, pwPhys, preset, pwIsSleep)
                     val pwBp = DjSearchBlueprint(
                         rawQuery = "${preset.shortLabel} (${plan.dnaSummary})",
                         cleanQuery = preset.shortLabel,
@@ -3831,13 +3996,17 @@ object SpotifyMoodEngine {
                     val pwIsMorningSacred = (plan.window == CircadianWindow.DAWN_WAKEUP || plan.window == CircadianWindow.MORNING_FOCUS)
                     var pwAiNote = ""
                     val pwCurated = AiDjBrain.curateTracklistWithGroq(
-                        appCtx, pwBp, picked, pwPhys,
+                        appCtx, pwBp, pwGated, pwPhys,
                         isMorningSacred = pwIsMorningSacred,
                         saveNote = false,
+                        overrideMicroSlot = pwTargetSlot,
                         onNote = { pwAiNote = it }
                     )
-                    val pwIsSleep = plan.window == CircadianWindow.SLEEP_SANCTUARY && preset == MoodPreset.AUTO_PILOT && !isCarRoute
-                    val pwFinalMut = separateAdjacentArtists(ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)).take(targetCount).toMutableList()
+                    val pwArced = ReccoBeatsClient.sequenceDjArc(pwCurated, pwPhys, pwArc, pwIsSleep)
+                    val pwIsMultiLang = preset == MoodPreset.AUTO_PILOT && !plan.microSlot.isSacredLocked &&
+                        plan.microSlot != MicroSlot.EVENING_SAMBALPURI_5PM && !pwIsSleep
+                    val pwVaried = if (pwIsMultiLang) interleaveLanguageBuckets(pwArced) else pwArced
+                    val pwFinalMut = separateAdjacentArtists(pwVaried).take(targetCount).toMutableList()
                     val pwNeedsFierceVedic = preset == MoodPreset.VEDIC_MANTRAS ||
                         (preset == MoodPreset.AUTO_PILOT && plan.microSlot == MicroSlot.MORNING_SHAKTI_8AM && isCarRoute)
                     if (pwNeedsFierceVedic && pwFinalMut.size >= 2 && !MoodDialMatrix.isFierceVedicStotram(pwFinalMut[0].name, pwFinalMut[0].primaryArtistName, pwFinalMut[0].albumName)) {
@@ -3859,7 +4028,7 @@ object SpotifyMoodEngine {
                         sleepNote = sleepNote,
                         pureExplorer = pureExplorer,
                         isCarRoute = isCarRoute,
-                        windowName = MoodDialMatrix.detectMicroSlot(appCtx).name,
+                        windowName = pwTargetSlot.name,
                         createdAtMs = System.currentTimeMillis(),
                         aiNote = pwAiNote
                     )
@@ -3867,7 +4036,7 @@ object SpotifyMoodEngine {
                     savePreWarmedRollToDisk(appCtx, savedWarm)
                     SpotifyPrefsStore.saveCachedMoodQueue(
                         appCtx,
-                        offlineCacheKey(appCtx, preset),
+                        offlineCacheKey(appCtx, preset, overrideSlot = pwTargetSlot),
                         pwFinal.map { Triple(it.uri, it.name, it.primaryArtistName) }
                     )
                 }

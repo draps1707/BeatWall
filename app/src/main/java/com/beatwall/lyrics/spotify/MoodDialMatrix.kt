@@ -321,18 +321,29 @@ object MoodDialMatrix {
         )
     }
 
-    private val SEEDS_CLASSICAL = listOf(
-        // Pure Indian & Western classical masters — exact artist queries
-        "artist:\"Hariprasad Chaurasia\"", "artist:\"Shivkumar Sharma\"", "artist:\"Nikhil Banerjee\"",
-        "artist:\"Amjad Ali Khan\"", "artist:\"Bismillah Khan\"", "artist:\"L. Subramaniam\"",
-        "artist:\"M. S. Subbulakshmi\"", "artist:\"Bhimsen Joshi\"", "artist:\"Zakir Hussain\"",
-        "artist:\"Ravi Shankar\"", "Raghunath Panigrahi Odissi", "Bhubaneswari Mishra Odissi",
-        "Mozart Turkish March Rondo Alla Turca", "Rimsky-Korsakov Scheherazade Festival at Baghdad",
-        "Vivaldi Four Seasons", "Beethoven Moonlight Sonata Symphony 5",
-        "Brahms Hungarian Dance No 5", "Tchaikovsky Swan Lake",
-        "artist:\"Frédéric Chopin\"", "artist:\"Claude Debussy\"",
-        "artist:\"Ludovico Einaudi\"", "artist:\"Max Richter\""
+    private val SEEDS_WESTERN_ORCHESTRAL_ENERGETIC = listOf(
+        "Rimsky-Korsakov Scheherazade Festival at Baghdad",
+        "Vivaldi Four Seasons Summer Presto",
+        "Vivaldi Four Seasons Winter Allegro",
+        "Mozart Turkish March Rondo Alla Turca",
+        "Brahms Hungarian Dance No 5",
+        "Rossini William Tell Overture Finale",
+        "Beethoven Symphony No 5 Allegro",
+        "Tchaikovsky 1812 Overture Finale",
+        "Tchaikovsky Swan Lake Finale",
+        "Carl Orff O Fortuna Carmina Burana",
+        "Bizet Carmen Toreador Song"
     )
+
+    private val SEEDS_CLASSICAL = listOf(
+        // BeatWall v31.9.3: Energetic Western Orchestral + Crisp Indian Ragas (zero sleepy solo piano!)
+        "Raag Bhairav bansuri", "Raag Ahir Bhairav sitar", "Raag Desh santoor",
+        "Raag Pahadi flute", "Raag Yaman sitar",
+        "artist:\"Hariprasad Chaurasia\"", "artist:\"Shivkumar Sharma\"",
+        "artist:\"Amjad Ali Khan\"", "artist:\"Bismillah Khan\"", "artist:\"L. Subramaniam\"",
+        "artist:\"Zakir Hussain\"", "artist:\"Ravi Shankar\"",
+        "Raghunath Panigrahi Odissi", "Bhubaneswari Mishra Odissi"
+    ) + SEEDS_WESTERN_ORCHESTRAL_ENERGETIC
 
     // BeatWall v27.5 — Modern & Timeless Soulful Hindi (distinct from 2000s–2010s Gold nostalgia!)
     private val SEEDS_HINDI = listOf(
@@ -363,7 +374,8 @@ object MoodDialMatrix {
         "Sister Sridevi Odia", "Daman Odia song", "Romeo The Lover Boy Odia",
         "Local Toka Love Chokha Odia", "Chocolate Odia", "Amar Gaan Odia",
         "Sefali Odia", "Anubhav Mohanty Odia hit songs", "Sabyasachi Odia songs",
-        "latest odia hit songs 2025 2026", "Odia movie romantic songs"
+        "Nabama Sreni Jhia Odia", "Odia upbeat hit songs",
+        "Odia retro evergreen hits", "latest odia hit songs 2025 2026"
     )
 
     private val SEEDS_SAMBALPURI = listOf(
@@ -502,27 +514,18 @@ object MoodDialMatrix {
     )
 
     /** BeatWall v30.5 — Detects the active 1–1.5 hr MicroSlot across the 24-hour cycle. */
-    fun detectMicroSlot(context: Context): MicroSlot {
-        val cal = Calendar.getInstance()
-        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
-
-        val isDnd = try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
-            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
-                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-        } catch (_: Throwable) {
-            false
-        }
-
+    private fun microSlotForMinutes(
+        mins: Int,
+        isCar: Boolean,
+        isDnd: Boolean,
+        circadianWindDown: Boolean
+    ): MicroSlot {
         if (!isCar && isDnd && (mins >= 21 * 60 || mins < 4 * 60 + 30)) {
             return MicroSlot.DEEP_NIGHT_SLEEP
         }
-        if (!isCar && AuraPreferences.load(context).circadianWindDown && mins >= 22 * 60 + 30) {
+        if (!isCar && circadianWindDown && mins >= 22 * 60 + 30) {
             return MicroSlot.DEEP_NIGHT_SLEEP
         }
-
         return when {
             mins in (4 * 60 + 30) until (6 * 60) -> MicroSlot.PRE_DAWN
             mins in (6 * 60) until (7 * 60 + 30) -> MicroSlot.SUNRISE_BHAKTI
@@ -541,6 +544,41 @@ object MoodDialMatrix {
         }
     }
 
+    fun detectMicroSlot(context: Context): MicroSlot {
+        val cal = Calendar.getInstance()
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val isDnd = try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        } catch (_: Throwable) {
+            false
+        }
+        return microSlotForMinutes(mins, isCar, isDnd, AuraPreferences.load(context).circadianWindDown)
+    }
+
+    /** BeatWall v31.9.3 — Next-Slot Lookahead: if within 30 min of next slot boundary, pre-warm for the upcoming slot! */
+    fun detectMicroSlotForPrewarm(context: Context): MicroSlot {
+        val cal = Calendar.getInstance()
+        val nowMins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val futureMins = (nowMins + 30) % (24 * 60)
+        val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val isDnd = try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        } catch (_: Throwable) {
+            false
+        }
+        val windDown = AuraPreferences.load(context).circadianWindDown
+        val cur = microSlotForMinutes(nowMins, isCar, isDnd, windDown)
+        val upcoming = microSlotForMinutes(futureMins, isCar, isDnd, windDown)
+        return if (upcoming != cur) upcoming else cur
+    }
+
     fun detectLiveWindow(context: Context): CircadianWindow {
         return detectMicroSlot(context).parentWindow
     }
@@ -556,31 +594,32 @@ object MoodDialMatrix {
             else -> "Clear"
         }
         val isCar = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
+        val highEnergy = SpotifyPrefsStore.isHighEnergyBiasEnabled(context)
         val vibe = when (slot) {
-            MicroSlot.PRE_DAWN -> "Prabhati · Bansuri & Temple"
-            MicroSlot.SUNRISE_BHAKTI -> "Jagannath · Sunrise Bhakti"
-            MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) "8 AM Duty · Shakti & Divine" else "Morning Bhakti · Stotram"
-            MicroSlot.LATE_MORNING_SACRED -> "Bhakti · Morning Raga"
-            MicroSlot.MID_MORNING_CLARITY -> "Acoustic · Smooth Hindi"
-            MicroSlot.MIDDAY_HOME_1PM -> "2000s Gold · Odia · Hindi"
-            MicroSlot.POST_LUNCH_GROOVE -> "Hindi · English · Odia"
-            MicroSlot.AFTERNOON_LIFT -> "Upbeat Hindi · South · Pop"
-            MicroSlot.EVENING_SAMBALPURI_5PM -> if (wTag == "Rain") "Monsoon · Odisha Drive" else "Sambalpuri · Odisha Groove"
-            MicroSlot.SUNSET_SURGE -> if (wTag == "Rain") "Monsoon Drive · Unplugged" else "Power Mix · South · Hindi"
-            MicroSlot.NIGHT_HOME_8PM -> "Long Drive · 2000s · Hits"
-            MicroSlot.POST_DINNER_UNPLUGGED -> "Unplugged · Soulful Hindi"
-            MicroSlot.LATE_EVENING_CALM -> if (isCar) "Night Highway Cruise" else "Soft Acoustic · Classical"
+            MicroSlot.PRE_DAWN -> "Prabhati · Raag Bhairav & Bhakti"
+            MicroSlot.SUNRISE_BHAKTI -> "Energetic Bhakti · Jagannath"
+            MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) "8 AM Duty · Vedic & Shakti" else "Morning Shakti · Stotram"
+            MicroSlot.LATE_MORNING_SACRED -> "Energetic Bhakti · Raag Bhairav"
+            MicroSlot.MID_MORNING_CLARITY -> if (highEnergy) "Work Pulse · Multi-Lang" else "Acoustic · Smooth Hindi"
+            MicroSlot.MIDDAY_HOME_1PM -> "Upbeat 2000s · Odia · Hindi"
+            MicroSlot.POST_LUNCH_GROOVE -> "High-Energy · Multi-Lang"
+            MicroSlot.AFTERNOON_LIFT -> "Power Mix · South · English"
+            MicroSlot.EVENING_SAMBALPURI_5PM -> if (wTag == "Rain") "Monsoon · Sambalpuri Pulse" else "Sambalpuri · Odisha Groove"
+            MicroSlot.SUNSET_SURGE -> if (wTag == "Rain" && !highEnergy) "Monsoon Drive · Unplugged" else "Power Mix · South · Hindi"
+            MicroSlot.NIGHT_HOME_8PM -> "Upbeat Drive · 2000s · Hits"
+            MicroSlot.POST_DINNER_UNPLUGGED -> if (highEnergy) "Study & Drive · Upbeat Mix" else "Unplugged · Soulful Hindi"
+            MicroSlot.LATE_EVENING_CALM -> if (isCar || highEnergy) "Night Study & Cruise · Upbeat" else "Soft Acoustic · Classical"
             MicroSlot.DEEP_NIGHT_SLEEP -> if (isCar) "Alert Night Highway" else "Sleep Sanctuary · 35m Arc"
         }
         return "${slot.shortLabel} · $wTag · $vibe"
     }
 
-    /** BeatWall v30.5 — Micro-slot-aware community playlist queries so Morning Sacred NEVER mines Bollywood party lists. */
-    private fun autoPilotPlaylistQueries(slot: MicroSlot, isCar: Boolean, isRain: Boolean): List<String> {
+    /** BeatWall v31.9.3 — Micro-slot-aware community playlist queries honoring High-Energy Bias & Morning Energetic Bhakti. */
+    private fun autoPilotPlaylistQueries(slot: MicroSlot, isCar: Boolean, isRain: Boolean, highEnergyBias: Boolean = true): List<String> {
         if (slot.isSacredLocked) {
             return when (slot) {
-                MicroSlot.PRE_DAWN -> listOf("prabhati bhajan odia jagannath morning", "morning mantra bansuri raag bhairav", "peaceful hindu bhajan aarti morning")
-                MicroSlot.SUNRISE_BHAKTI -> listOf("odia jagannath bhajan bhikari bal arabinda", "new odia jagannath maa tarini bhajan", "morning shiv ganesh hanuman bhajan hits", "sunrise hindu aarti bhakti bhajan")
+                MicroSlot.PRE_DAWN -> listOf("energetic morning bhajan odia jagannath", "raag bhairav morning bansuri sitar", "upbeat hindu stotram shiv hanuman morning")
+                MicroSlot.SUNRISE_BHAKTI -> listOf("energetic odia jagannath maa tarini bhajan", "upbeat shiv ganesh hanuman bhajan hits", "agam aggarwal shiv tandav morning shakti", "powerful sunrise hindu stotram bhakti")
                 MicroSlot.MORNING_SHAKTI_8AM -> if (isCar) {
                     listOf(
                         "shiv tandav rudrashtakam agam aggarwal",
@@ -589,19 +628,23 @@ object MoodDialMatrix {
                         "upbeat jagannath shiv bhakti songs"
                     )
                 } else {
-                    listOf("shiv tandav rudrashtakam agam aggarwal", "morning shakti stotram hanuman chalisa", "hindi odia jagannath shiv bhajan")
+                    listOf("shiv tandav rudrashtakam agam aggarwal", "energetic morning shakti stotram hanuman chalisa", "upbeat hindi odia jagannath shiv bhajan")
                 }
-                else -> listOf("morning hindu bhakti bhajan hindi odia", "calm shiv krishna ram bhajan", "sanskrit stotram morning classical raga")
+                else -> listOf("energetic morning hindu bhakti bhajan hindi odia", "upbeat shiv krishna hanuman stotram", "raag bhairav morning classical instrumental")
             }
         }
-        if (isRain && (slot == MicroSlot.EVENING_SAMBALPURI_5PM || slot == MicroSlot.SUNSET_SURGE || slot == MicroSlot.NIGHT_HOME_8PM)) {
+        if (isRain && !highEnergyBias && (slot == MicroSlot.EVENING_SAMBALPURI_5PM || slot == MicroSlot.SUNSET_SURGE || slot == MicroSlot.NIGHT_HOME_8PM)) {
             return listOf("bollywood monsoon rain driving songs", "rainy evening hindi romantic unplugged", "odia barsha romantic melody hits")
         }
         return when (slot) {
-            MicroSlot.MID_MORNING_CLARITY -> listOf("indian acoustic indie chill morning", "soft bollywood soothing melodies", "odia melodious romantic songs")
-            MicroSlot.MIDDAY_HOME_1PM -> listOf("2000s bollywood gold hits nostalgic", "best odia romantic melody songs", "feel good hindi driving melodies")
-            MicroSlot.POST_LUNCH_GROOVE -> listOf("modern hindi english chill pop", "bollywood breezy afternoon hits", "odia pop hits humane sagar")
-            MicroSlot.AFTERNOON_LIFT -> listOf("bollywood upbeat feel good hits", "south indian telugu tamil energetic hits", "english pop upbeat driving")
+            MicroSlot.MID_MORNING_CLARITY -> if (highEnergyBias) {
+                listOf("bollywood upbeat feel good hits", "english pop upbeat driving workout", "odia upbeat hit songs sambalpuri", "south indian telugu tamil energetic hits")
+            } else {
+                listOf("indian acoustic indie chill morning", "soft bollywood soothing melodies", "odia melodious romantic songs")
+            }
+            MicroSlot.MIDDAY_HOME_1PM -> listOf("2000s bollywood upbeat dance hits", "odia evergreen upbeat hit songs", "energetic hindi driving hits")
+            MicroSlot.POST_LUNCH_GROOVE -> listOf("bollywood upbeat party driving hits", "english pop upbeat hits", "odia upbeat hits sambalpuri")
+            MicroSlot.AFTERNOON_LIFT -> listOf("bollywood energetic feel good hits", "south indian telugu tamil mass beats", "english pop rock upbeat driving")
             MicroSlot.EVENING_SAMBALPURI_5PM -> listOf(
                 "sambalpuri hit songs mantu chhuria umakanta",
                 "sambalpuri dance folk hits rangabati",
@@ -613,13 +656,17 @@ object MoodDialMatrix {
                 "english workout upbeat hits"
             )
             MicroSlot.NIGHT_HOME_8PM -> listOf(
-                "bollywood night drive highway hits",
-                "2000s bollywood evergreen hits",
-                "modern hindi soulful driving songs"
+                "bollywood energetic night drive hits",
+                "2000s bollywood evergreen dance hits",
+                "english upbeat night driving pop"
             )
-            MicroSlot.POST_DINNER_UNPLUGGED -> listOf("bollywood unplugged acoustic night", "arijit singh shreya ghoshal soulful", "odia unplugged soft melodies")
-            MicroSlot.LATE_EVENING_CALM -> if (isCar) {
-                listOf("late night highway drive bollywood", "smooth english night drive chill", "2000s bollywood night cruise")
+            MicroSlot.POST_DINNER_UNPLUGGED -> if (highEnergyBias) {
+                listOf("bollywood upbeat study drive hits", "2000s bollywood feel good hits", "english upbeat pop rock hits", "odia upbeat hit songs")
+            } else {
+                listOf("bollywood unplugged acoustic night", "arijit singh shreya ghoshal soulful", "odia unplugged soft melodies")
+            }
+            MicroSlot.LATE_EVENING_CALM -> if (isCar || highEnergyBias) {
+                listOf("bollywood energetic night drive hits", "english upbeat synth pop driving", "2000s bollywood road trip hits")
             } else {
                 listOf("indian acoustic sleep calm night", "bansuri santoor peaceful night raga", "soft piano ambient night")
             }
@@ -628,13 +675,14 @@ object MoodDialMatrix {
             } else {
                 listOf("deep sleep peaceful piano rain", "indian flute bansuri sleep meditation", "ambient calm instrumental sleep")
             }
-            else -> listOf("bollywood feel good driving hits", "indian indie acoustic road trip")
+            else -> listOf("bollywood upbeat feel good driving hits", "english upbeat pop rock road trip")
         }
     }
 
-    fun buildRollPlan(context: Context, preset: MoodPreset): MoodRollPlan {
-        val microSlot = detectMicroSlot(context)
+    fun buildRollPlan(context: Context, preset: MoodPreset, overrideMicroSlot: MicroSlot? = null): MoodRollPlan {
+        val microSlot = overrideMicroSlot ?: detectMicroSlot(context)
         val window = microSlot.parentWindow
+        val highEnergyBias = SpotifyPrefsStore.isHighEnergyBiasEnabled(context)
         val loc = LocationStore.load(context)
         val weather = WeatherClient.getCachedOrRefresh(context, loc.lat, loc.lon)
         val isRain = weather.sky == SkyWeather.RAIN || weather.sky == SkyWeather.THUNDERSTORM
@@ -676,35 +724,44 @@ object MoodDialMatrix {
                 } else {
                     when (microSlot) {
                         MicroSlot.PRE_DAWN -> {
-                            autoBlendTag = "Pre-Dawn · Prabhati & Raga"
-                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
-                            pool.addAll(listOf("Raag Bhairav bansuri", "Odissi classical raga", "Ahir Bhairav sitar"))
+                            autoBlendTag = "Pre-Dawn · Energetic Bhakti & Bhairav"
+                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(4))
+                            pool.addAll(listOf("Raag Bhairav bansuri", "Raag Ahir Bhairav sitar"))
                         }
                         MicroSlot.SUNRISE_BHAKTI -> {
-                            autoBlendTag = if (isCar) "Sunrise Drive · Temple Bhakti" else "Sunrise · Jagannath & Bhakti"
-                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(8))
-                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(2))
+                            autoBlendTag = if (isCar) "Sunrise Drive · Energetic Bhakti" else "Sunrise · Energetic Bhakti"
+                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(5))
                         }
                         MicroSlot.MORNING_SHAKTI_8AM -> {
-                            // BeatWall v31.8.0: 7:30-9:30 AM Car Duty Drive = 50% Pure Vedic Mantras + 50% Shakti Tandav (Pure Vedic Opener); calm Bhakti at home
+                            // BeatWall v31.9.3: 7:30-9:30 AM ALWAYS Energetic Vedic & Shakti Tandav (Car + Buds)
                             if (isCar) {
                                 autoBlendTag = "8 AM Duty · Vedic & Shakti"
                                 pool.addAll(VEDIC_FIERCE_STOTRAMS.shuffled(rng).take(4))
                                 pool.addAll(VEDIC_CHORAL_SUKTAS.shuffled(rng).take(1))
                                 pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(5))
                             } else {
-                                autoBlendTag = "Morning Bhakti · Shakti"
-                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(7))
-                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(3))
+                                autoBlendTag = "Morning Shakti · Energetic Bhakti"
+                                pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(6))
+                                pool.addAll(SEEDS_SACRED.shuffled(rng).take(4))
                             }
                         }
                         MicroSlot.LATE_MORNING_SACRED -> {
-                            autoBlendTag = "Late Morning · Sacred & Raga"
-                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(6))
-                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(4))
+                            autoBlendTag = "Late Morning · Energetic Bhakti & Bhairav"
+                            pool.addAll(SEEDS_SHAKTI_TANDAV.shuffled(rng).take(6))
+                            pool.addAll(SEEDS_SACRED.shuffled(rng).take(3))
+                            pool.add("Raag Bhairav bansuri")
                         }
                         MicroSlot.MID_MORNING_CLARITY -> {
-                            if (isCar) {
+                            if (highEnergyBias) {
+                                autoBlendTag = if (isCar) "Mid-Morning · Upbeat Drive" else "Mid-Morning · Work Pulse"
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(2))
+                                pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
+                            } else if (isCar) {
                                 autoBlendTag = "Mid-Morning · Crisp Drive"
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
                                 pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
@@ -717,31 +774,33 @@ object MoodDialMatrix {
                             }
                         }
                         MicroSlot.MIDDAY_HOME_1PM -> {
-                            // 1:00 PM Homebound Drive: Warm 2000s Gold, Odia melodies & soulful Hindi
-                            autoBlendTag = if (isCar) "1 PM Home · 2000s & Odia" else "Midday · Warm Gold & Odia"
-                            pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(5))
-                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                            autoBlendTag = if (isCar) "1 PM Home · Upbeat 2000s & Odia" else "Midday · Upbeat Gold & Odia"
+                            pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
+                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
                         }
                         MicroSlot.POST_LUNCH_GROOVE -> {
-                            autoBlendTag = "Post-Lunch · Breezy Mix"
-                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                            autoBlendTag = "Post-Lunch · High-Energy Mix"
+                            pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(2))
+                            pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
                         }
                         MicroSlot.AFTERNOON_LIFT -> {
-                            autoBlendTag = if (isCar) "Afternoon Lift · Upbeat Drive" else "Afternoon · Fresh Lift"
+                            autoBlendTag = if (isCar) "Afternoon Lift · Upbeat Drive" else "Afternoon · High-Energy Lift"
                             pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
                             pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(2))
                         }
                         MicroSlot.EVENING_SAMBALPURI_5PM -> {
-                            // 5:00 PM Drive (all 7 days): Authentic Sambalpuri-dominant groove (Rain -> Monsoon Odisha blend)
                             if (isRain) {
-                                autoBlendTag = "5 PM Monsoon · Sambalpuri & Odisha"
-                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(5))
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                autoBlendTag = "5 PM Monsoon · Sambalpuri Pulse"
+                                pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(6))
                                 pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(2))
                             } else {
                                 autoBlendTag = "5 PM · Sambalpuri Pulse"
                                 pool.addAll(SEEDS_SAMBALPURI.shuffled(rng).take(9))
@@ -749,7 +808,7 @@ object MoodDialMatrix {
                             }
                         }
                         MicroSlot.SUNSET_SURGE -> {
-                            if (isRain) {
+                            if (isRain && !highEnergyBias) {
                                 autoBlendTag = "Sunset Monsoon · Long Drive"
                                 pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(7))
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
@@ -766,32 +825,41 @@ object MoodDialMatrix {
                             }
                         }
                         MicroSlot.NIGHT_HOME_8PM -> {
-                            // 8:00 PM Night-Home Drive (all 7 days): Long Drive, 2000s Gold, Modern Hindi, clean hits
-                            if (isRain) {
+                            if (isRain && !highEnergyBias) {
                                 autoBlendTag = "8 PM Rain · Night Long Drive"
                                 pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(6))
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(3))
                             } else {
-                                autoBlendTag = if (isCar) "8 PM Home · Long Drive & 2000s" else "Evening · Soulful Hindi & 2000s"
-                                pool.addAll(SEEDS_MONSOON_DRIVE.shuffled(rng).take(4))
+                                autoBlendTag = if (isCar) "8 PM Home · Upbeat Drive & 2000s" else "Evening · Upbeat Hindi & Global"
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(3))
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(2))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
                             }
                         }
                         MicroSlot.POST_DINNER_UNPLUGGED -> {
-                            autoBlendTag = if (isCar) "Night Cruise · Unplugged & Gold" else "Post-Dinner · Unplugged Soul"
-                            pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(6))
-                            pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
-                            pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                            if (highEnergyBias) {
+                                autoBlendTag = if (isCar) "Night Cruise · Upbeat Mix" else "Evening Study · High-Energy Mix"
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(2))
+                                pool.addAll(SEEDS_SOUTH_FOLK.shuffled(rng).take(2))
+                            } else {
+                                autoBlendTag = if (isCar) "Night Cruise · Unplugged & Gold" else "Post-Dinner · Unplugged Soul"
+                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(6))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_ODIA.shuffled(rng).take(3))
+                            }
                         }
                         MicroSlot.LATE_EVENING_CALM -> {
-                            if (isCar) {
-                                autoBlendTag = "Late Night · Highway Cruise"
-                                pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(4))
+                            if (isCar || highEnergyBias) {
+                                autoBlendTag = if (isCar) "Late Night · Alert Highway" else "Late Study · Upbeat Drive"
                                 pool.addAll(SEEDS_GOLD_2000S.shuffled(rng).take(4))
-                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENGLISH.shuffled(rng).take(4))
+                                pool.addAll(SEEDS_HINDI.shuffled(rng).take(3))
+                                pool.addAll(SEEDS_ENERGETIC.shuffled(rng).take(2))
                             } else {
                                 autoBlendTag = "Late Evening · Acoustic Calm"
                                 pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(5))
@@ -811,11 +879,15 @@ object MoodDialMatrix {
                             }
                         }
                     }
-                    if (audioRoute == "BUDS" && !microSlot.isSacredLocked && microSlot != MicroSlot.DEEP_NIGHT_SLEEP) {
-                        pool.addAll(SEEDS_UNPLUGGED.shuffled(rng).take(2))
+                    // BeatWall v31.9.3: Removed hidden BUDS Unplugged injection! Optional 1-in-8 energetic Western orchestral cameo in daytime Buds BeatFlow.
+                    if (audioRoute == "BUDS" &&
+                        (microSlot == MicroSlot.MID_MORNING_CLARITY || microSlot == MicroSlot.POST_LUNCH_GROOVE || microSlot == MicroSlot.AFTERNOON_LIFT) &&
+                        rng.nextInt(8) == 0
+                    ) {
+                        pool.add(SEEDS_WESTERN_ORCHESTRAL_ENERGETIC[rng.nextInt(SEEDS_WESTERN_ORCHESTRAL_ENERGETIC.size)])
                     }
                 }
-                if (isRain && !isDndFocus && !microSlot.isSacredLocked &&
+                if (isRain && !highEnergyBias && !isDndFocus && !microSlot.isSacredLocked &&
                     microSlot != MicroSlot.DEEP_NIGHT_SLEEP &&
                     microSlot != MicroSlot.EVENING_SAMBALPURI_5PM &&
                     microSlot != MicroSlot.SUNSET_SURGE &&
@@ -965,7 +1037,7 @@ object MoodDialMatrix {
         }
         val dna = "$modeTitle · $popLabel · $headlineEra"
         val plQueries = if (preset == MoodPreset.AUTO_PILOT) {
-            autoPilotPlaylistQueries(microSlot, isCar, isRain).shuffled(rng).take(3)
+            autoPilotPlaylistQueries(microSlot, isCar, isRain, highEnergyBias).shuffled(rng).take(3)
         } else {
             playlistQueriesForPreset(preset).shuffled(rng).take(3)
         }

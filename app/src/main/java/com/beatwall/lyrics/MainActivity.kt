@@ -1248,12 +1248,14 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
         val aaLabel = "Android Auto (Auto-Play on Connect)"
         val revLabel = "Car Reverse / Voice Auto-Resume"
         val upNextLabel = "True 'Up Next' Queue (Hide Played)"
-        val namesArr = (listOf(aaLabel, revLabel, upNextLabel) + bonded).toTypedArray()
+        val highEnergyLabel = "High-Energy Bias (No Slow in Day/Work)"
+        val namesArr = (listOf(aaLabel, revLabel, upNextLabel, highEnergyLabel) + bonded).toTypedArray()
         val checked = BooleanArray(namesArr.size) { i ->
             when (i) {
                 0 -> SpotifyPrefsStore.isAndroidAutoAutoPlayEnabled(this)
                 1 -> SpotifyPrefsStore.isAndroidAutoReverseResumeEnabled(this)
                 2 -> SpotifyPrefsStore.isHidePlayedQueueEnabled(this)
+                3 -> SpotifyPrefsStore.isHighEnergyBiasEnabled(this)
                 else -> saved.contains(namesArr[i])
             }
         }
@@ -1266,8 +1268,13 @@ class MainActivity : AppCompatActivity(), MediaSessionTracker.Listener, PhotoVau
                 SpotifyPrefsStore.setAndroidAutoAutoPlayEnabled(this, checked[0])
                 SpotifyPrefsStore.setAndroidAutoReverseResumeEnabled(this, checked[1])
                 SpotifyPrefsStore.setHidePlayedQueueEnabled(this, checked[2])
+                val prevHighEnergy = SpotifyPrefsStore.isHighEnergyBiasEnabled(this)
+                SpotifyPrefsStore.setHighEnergyBiasEnabled(this, checked[3])
+                if (prevHighEnergy != checked[3]) {
+                    SpotifyMoodEngine.invalidatePreWarmCache(applicationContext)
+                }
                 val picked = HashSet<String>()
-                for (i in 3 until namesArr.size) {
+                for (i in 4 until namesArr.size) {
                     if (checked[i]) picked.add(namesArr[i])
                 }
                 SpotifyPrefsStore.setAutoPlayBtDevices(this, picked)

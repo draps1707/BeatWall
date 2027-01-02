@@ -9,6 +9,10 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 data class AutoPilotAiDirective(
     val djBadge: String,
@@ -138,9 +142,9 @@ object AiDjBrain {
             MoodPreset.DJ_EDM -> "DJ & BASS PURITY: Keep ONLY real club remixes, EDM festival drops, and high-bass dance tracks. DROP slow un-remixed originals, classical, and slowed+reverb junk."
             MoodPreset.MASHUPS -> "MASHUPS PURITY: Keep ONLY real Bollywood/Indian DJ mashups, medleys, and non-stop megamixes. DROP single un-remixed slow songs and karaoke."
             MoodPreset.UNPLUGGED -> "UNPLUGGED PURITY: Keep ONLY genuine acoustic, Coke Studio, MTV Unplugged, and live stripped sessions. DROP heavy studio club tracks and devotional chants."
-            MoodPreset.CLASSICAL -> "CLASSICAL PURITY: Keep ONLY pure Hindustani/Carnatic ragas, flute/sitar/santoor, Odissi classical, or Western orchestral masterpieces. DROP church choirs/hymns and movie item songs."
-            MoodPreset.SOOTHING -> "NIGHT CALM PURITY: Keep ONLY genuinely sleep-safe ambient, soft piano, rain, and gentle instrumental calm. DROP jolting vocals, heavy beats, and breakup pop."
-            MoodPreset.AUTO_PILOT -> "BEATFLOW ADAPTIVE: Match the exact time-slot DNA and route; blend ~45% classics + ~55% fresh 2018-2026 voices; drop off-vibe leaks, karaoke, and Sufi/Ghazal/Christmas."
+            MoodPreset.CLASSICAL -> "CLASSICAL PURITY: Keep ONLY energetic/virtuosic Western orchestral masterpieces (Rimsky-Korsakov Scheherazade/Festival at Baghdad, Vivaldi Four Seasons, Mozart Turkish March, Brahms Hungarian Dance No. 5, Rossini William Tell, Beethoven 5th, Tchaikovsky, Carl Orff, Bizet) or crisp Indian ragas (Raag Bhairav, Ahir Bhairav, Desh, Pahadi, Yaman, flute/sitar/santoor/Odissi). DROP sleepy solo piano (Chopin/Debussy/Einaudi), church choirs, and movie item songs."
+            MoodPreset.SOOTHING -> "NIGHT CALM PURITY: Keep ONLY genuinely sleep-safe ambient, nature sounds, soft piano, rain, and gentle instrumental calm. DROP jolting vocals, heavy beats, and breakup pop."
+            MoodPreset.AUTO_PILOT -> "BEATFLOW ADAPTIVE: Match the exact time-slot DNA and route; honor the listener's Energy-First multi-language charter (no slow/sad ballads in daytime/evening); blend classics + fresh 2018-2026 voices; drop off-vibe leaks, karaoke, and Sufi/Ghazal/Christmas."
             null -> "Match the user's exact request strictly; drop karaoke/covers, wrong language, and off-vibe tracks."
         }
     }
@@ -159,6 +163,7 @@ object AiDjBrain {
         isMorningSacred: Boolean = false,
         saveNote: Boolean = true,
         isCustomSearch: Boolean = false,
+        overrideMicroSlot: MicroSlot? = null,
         onNote: ((String) -> Unit)? = null
     ): List<SpotifyTrackCandidate> {
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return candidates
@@ -182,15 +187,32 @@ object AiDjBrain {
         val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "none" }
         val avoided = (SpotifyPrefsStore.getMutedArtists(context) + SpotifyPrefsStore.getCooledDownArtists(context))
             .distinct().take(4).joinToString(", ").ifBlank { "none" }
-        val curSlotAi = MoodDialMatrix.detectMicroSlot(context)
+        val curSlotAi = overrideMicroSlot ?: MoodDialMatrix.detectMicroSlot(context)
         val isCarAi = SpotifyPrefsStore.getRecentAudioRouteContext(context) == "CAR"
         val isMorningDutyCar = curSlotAi == MicroSlot.MORNING_SHAKTI_8AM && isCarAi
+        val highEnergyBias = SpotifyPrefsStore.isHighEnergyBiasEnabled(context)
+        val skipBoost = SpotifyPrefsStore.getSessionEnergyBoost(context)
         val moodRule = moodPurityRuleFor(blueprint.wallpaperMood, isMorningSacred, isMorningDutyCar, curSlotAi, isCarAi)
+        val isSleepLike = blueprint.wallpaperMood == MoodPreset.SOOTHING || blueprint.wallpaperMood == MoodPreset.UNPLUGGED ||
+            (curSlotAi == MicroSlot.DEEP_NIGHT_SLEEP && !isCarAi && blueprint.wallpaperMood == MoodPreset.AUTO_PILOT)
+        val energyCharter = if (highEnergyBias && !isSleepLike) {
+            val boostNote = if (skipBoost > 0f) " USER SKIPPED SLOW TRACKS — RAISE ENERGY FLOOR EVEN HIGHER!" else ""
+            if (isMorningSacred) {
+                "ENERGY-FIRST MORNING CHARTER: Listener wants ENERGETIC devotional/bhajans/stotrams (zero sleepy slow temple loops) + occasional crisp Raag Bhairav.$boostNote"
+            } else if (blueprint.wallpaperMood == MoodPreset.CLASSICAL) {
+                "ENERGY-FIRST CLASSICAL CHARTER: Listener loves lively Western orchestral masterpieces & crisp Indian ragas — DROP sleepy solo piano and slow adagio/nocturne tracks.$boostNote"
+            } else {
+                "ENERGY-FIRST WORK/STUDY/DRIVE CHARTER: Listener works/studies to HIGH-ENERGY multi-language music (Hindi, English, South, New + Iconic nostalgic Odia, Sambalpuri). RUTHLESSLY DROP slow/sleepy/sad romantic ballads, unplugged, lo-fi, or low-energy tracks (prefer E>=0.58, BPM>=100).$boostNote"
+            }
+        } else {
+            "Standard energy balance."
+        }
 
         val prompt = """
 You are a sharp Indian & global music DJ curating a Spotify queue for a listener in Odisha, India.
 Target: "${blueprint.rawQuery}" (intent=${blueprint.intent}, allowRemixes=${blueprint.allowRemixesMashups}, exclude=${blueprint.excludeTerms.joinToString(",")}).
 MOOD CHARTER: $moodRule
+$energyCharter
 LISTENER TASTE: recentLoved=[$loved] | recentSkips/avoid=[$avoided].
 Candidates (index|Title|Artist|Album|BPM Energy):
 $listText
@@ -258,8 +280,8 @@ Return ONLY valid JSON: {"keep":[0,3,5,...],"reason":"short 1-line DJ note"}
      * - All 15 Mood Orbs cache Gemini's fresh new-gen artist/theme queries for 45 minutes per (preset, microSlot)
      *   to protect free-tier quota and give instant repeat taps.
      */
-    fun planMoodDirective(context: Context, preset: MoodPreset): AutoPilotAiDirective? {
-        if (preset == MoodPreset.AUTO_PILOT) return planAutoPilotDirective(context)
+    fun planMoodDirective(context: Context, preset: MoodPreset, overrideMicroSlot: MicroSlot? = null): AutoPilotAiDirective? {
+        if (preset == MoodPreset.AUTO_PILOT) return planAutoPilotDirective(context, overrideMicroSlot)
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return null
         val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
@@ -323,29 +345,38 @@ Return ONLY JSON: {"dj_badge":"short 3-word vibe","extra_queries":["query1","que
      * (Mahindra Android Auto / Buds2 Pro / Speaker), and recent loved/skipped artists to Gemini
      * for a fresh, non-repetitive human DJ angle.
      */
-    fun planAutoPilotDirective(context: Context): AutoPilotAiDirective? {
+    fun planAutoPilotDirective(context: Context, overrideMicroSlot: MicroSlot? = null): AutoPilotAiDirective? {
         if (!SpotifyPrefsStore.isAiDjEnabled(context)) return null
         val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
         if (geminiKey.isBlank() && groqKey.isBlank()) return null
 
         val t0 = System.currentTimeMillis()
-        val microSlot = MoodDialMatrix.detectMicroSlot(context)
+        val microSlot = overrideMicroSlot ?: MoodDialMatrix.detectMicroSlot(context)
         val timeWin = microSlot.shortLabel
         val dow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
         val dayType = if (dow == java.util.Calendar.SATURDAY || dow == java.util.Calendar.SUNDAY) "Weekend" else "Weekday"
         val route = SpotifyPrefsStore.getRecentAudioRouteContext(context).ifBlank { "PHONE" }
+        val highEnergy = SpotifyPrefsStore.isHighEnergyBiasEnabled(context)
+        val skipBoost = SpotifyPrefsStore.getSessionEnergyBoost(context)
         val loved = SpotifyPrefsStore.getRecentLovedLabels(context, max = 3).joinToString("; ").ifBlank { "Hindi, Odia, English" }
         val skipped = SpotifyPrefsStore.getMutedArtists(context).take(3).joinToString(", ").ifBlank { "none" }
+        val energyRule = if (highEnergy && microSlot != MicroSlot.DEEP_NIGHT_SLEEP) {
+            val minE = String.format(Locale.US, "%.2f", (0.66f + skipBoost).coerceAtMost(0.86f))
+            "UNIVERSAL HIGH-ENERGY CHARTER (ON): Listener works/studies to HIGH-ENERGY multi-language music (Hindi, English, South Indian, New + Iconic nostalgic Odia like Nabama Sreni Jhia, Sambalpuri) plus occasional energetic Western orchestral (Scheherazade/Festival at Baghdad, Vivaldi Four Seasons, Mozart Turkish March) or crisp Raag Bhairav in morning. NEVER suggest slow/sad romantic ballads, unplugged, lo-fi, or sleepy chill during 10:30 AM – 11:15 PM! Set target_energy >= $minE and target_bpm >= 106. Slow/ambient/nature is STRICTLY for DEEP_NIGHT_SLEEP (11:15 PM+)."
+        } else {
+            "Energy Mode: Balanced circadian pacing."
+        }
 
         val prompt = """
-You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves Hindi, Odia, Sambalpuri, South Indian, English, Instrumental, Devotional; NO Sufi/Ghazal/Urdu).
-Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, recentLoved=[$loved], avoid=[$skipped].
-CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% genuine Hindu Sanatan Devotional songs (classic + 2018-2026 new-gen Odia Jagannath/Tarini/Samaleswari & pan-India bhajans, Stotram, Shakti Tandav) EVEN on Weekends and EVEN when audioRoute is CAR — NEVER pick romantic Odia/Hindi album songs, Bollywood/pop/party songs, or Christian/Christmas/Gospel/Sufi/Ghazal songs!
-8 AM DUTY DRIVE RULE: When microSlot=MORNING_SHAKTI_8AM and audioRoute=CAR (7:30-9:30 AM), ALWAYS curate 50% pure ancient Vedic Mantras (Ravana Shiva Dhyan / Om Dim Dim, Shiv Tandav Stotram, Kalabhairava Ashtakam, Rudrashtakam, Ugram Veeram Narasimha, Mahishasura Mardini, Sri Rudram, Purusha Suktam — commanding baritone/unison male choir) + 50% fierce high-energy Shakti Tandav (Agam Aggarwal, powerful Hanuman/Ganesh/Devi anthems) with target_energy=0.78..0.90 and target_bpm=112..136 — NEVER pick 108-times spa loops or slow sleepy temple bhajans!
-DAILY COMMUTE ANCHORS: ~1 PM = warm 2000s Gold/Odia/Hindi; ~5 PM (EVENING_SAMBALPURI_5PM) = STRICTLY authentic Sambalpuri & upbeat Odia queries ONLY (Mantu Chhuria, Umakanta Barik, Jitendra Haripal, Rangabati, Sambalpuri dance — NEVER Hindi/Bollywood or devotional queries!); ~8 PM = Long Drive/2000s/Modern Hindi; Late Night in CAR = alert smooth highway cruise (never sleepy lullabies).
+You are a personal Indian & global Spotify DJ for a listener in Odisha, India (loves energetic Hindi, Odia, Sambalpuri, South Indian, English, energetic Western Classical, crisp Indian Ragas, Energetic Devotional; NO Sufi/Ghazal/Urdu).
+Context: microSlot=${microSlot.name} ($timeWin), day=$dayType, audioRoute=$route, sacredLocked=${microSlot.isSacredLocked}, highEnergyBias=$highEnergy, recentLoved=[$loved], avoid=[$skipped].
+$energyRule
+CRITICAL MORNING SACRED LOCK (4:30 AM – 10:30 AM): Whenever sacredLocked=true, ALWAYS curate 100% ENERGETIC Hindu Sanatan Devotional songs (upbeat Odia Jagannath/Tarini/Samaleswari & pan-India bhajans, Stotram, Shakti Tandav + occasional crisp Raag Bhairav) EVEN on Weekends and EVEN on CAR/BUDS — ZERO sleepy temple loops, NEVER romantic/Bollywood/pop/party or Christian/Gospel/Sufi/Ghazal!
+8 AM DUTY DRIVE RULE: When microSlot=MORNING_SHAKTI_8AM and audioRoute=CAR (7:30-9:30 AM), ALWAYS curate 50% pure ancient Vedic Mantras (Ravana Shiva Dhyan / Om Dim Dim, Shiv Tandav Stotram, Kalabhairava Ashtakam, Rudrashtakam, Ugram Veeram Narasimha, Mahishasura Mardini, Sri Rudram, Purusha Suktam — commanding baritone/unison male choir) + 50% fierce high-energy Shakti Tandav (Agam Aggarwal, powerful Hanuman/Ganesh/Devi anthems) with target_energy=0.78..0.90 and target_bpm=112..136!
+DAILY COMMUTE ANCHORS: ~1 PM = upbeat 2000s Gold/Odia/Hindi; ~5 PM (EVENING_SAMBALPURI_5PM) = STRICTLY authentic Sambalpuri & upbeat Odia queries ONLY (Mantu Chhuria, Umakanta Barik, Jitendra Haripal, Rangabati, Sambalpuri dance — NEVER Hindi/Bollywood or devotional queries!); ~8 PM = upbeat Long Drive/2000s/Hindi/English; Late Night in CAR = alert upbeat highway cruise (never sleepy lullabies).
 Create a fresh, non-repetitive DJ set angle right now.
-Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.65,"target_bpm":110,"exclude":["term"]}
+Return ONLY JSON: {"dj_badge":"short 3-word label","extra_queries":["query1","query2"],"target_energy":0.72,"target_bpm":114,"exclude":["term"]}
 """.trimIndent()
 
         val aiRes = callAiWaterfall(context, prompt, geminiBudgetMs = 4_500, groqBudgetMs = 1_800)
@@ -495,10 +526,15 @@ Return ONLY valid JSON:
         modelCooldownUntilMs[key] = System.currentTimeMillis() + durationMs
     }
 
+    private val hedgeExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "BeatWall-AiHedge").apply { isDaemon = true }
+    }
+
     /**
-     * BeatWall v31.5 — 5-Tier Zero-Collision Self-Healing Waterfall:
-     * Tiers 1-4: Gemini (preferred -> 3.5-flash-lite -> 3.1-flash-lite -> 3.8-flash -> 3.6-flash)
-     * Tier 5 (Emergency): Groq (openai/gpt-oss-20b) only if all Gemini tiers fail or no Gemini key.
+     * BeatWall v31.9.3 — 1.8s Hedged AI Race + 5-Tier Zero-Collision Waterfall:
+     * - Fires Gemini first. If Gemini replies within 1,800ms, returns immediately (zero Groq tokens).
+     * - If Gemini hasn't replied by 1,800ms (cold timeout / 503 stall), launches Groq in parallel
+     *   and takes whichever valid non-blank JSON response finishes first!
      */
     private fun callAiWaterfall(
         context: Context,
@@ -507,22 +543,88 @@ Return ONLY valid JSON:
         groqBudgetMs: Int
     ): Pair<String, String>? {
         val geminiKey = SpotifyPrefsStore.getGeminiApiKey(context)
-        if (geminiKey.isNotBlank()) {
-            val preferred = SpotifyPrefsStore.getGeminiModelId(context)
-            val gemRes = callGeminiWaterfall(geminiKey, preferred, prompt, totalBudgetMs = geminiBudgetMs)
-            if (gemRes != null) return gemRes
-            if (lastGeminiError.isNotBlank()) {
-                DriveDiagnosticsLog.record(context, "AI_ERR", "gemini_fail err=${lastGeminiError.take(90)}", channel = DiagChannel.BRAIN)
-            }
-        }
         val groqKey = SpotifyPrefsStore.getGroqApiKey(context)
-        if (groqKey.isNotBlank()) {
-            val qModel = SpotifyPrefsStore.getGroqModelId(context)
+        val preferred = SpotifyPrefsStore.getGeminiModelId(context)
+        val qModel = SpotifyPrefsStore.getGroqModelId(context)
+
+        if (geminiKey.isBlank()) {
+            if (groqKey.isBlank()) return null
             val qRes = callGroqJson(groqKey, qModel, prompt, timeoutMs = groqBudgetMs)
             if (!qRes.isNullOrBlank()) return "Groq:$qModel" to qRes
             if (lastGroqError.isNotBlank()) {
                 DriveDiagnosticsLog.record(context, "AI_ERR", "groq_fail err=${lastGroqError.take(90)}", channel = DiagChannel.BRAIN)
             }
+            return null
+        }
+
+        if (groqKey.isBlank()) {
+            val gemRes = callGeminiWaterfall(geminiKey, preferred, prompt, totalBudgetMs = geminiBudgetMs)
+            if (gemRes != null) return gemRes
+            if (lastGeminiError.isNotBlank()) {
+                DriveDiagnosticsLog.record(context, "AI_ERR", "gemini_fail err=${lastGeminiError.take(90)}", channel = DiagChannel.BRAIN)
+            }
+            return null
+        }
+
+        // Both keys available -> 1.8s Hedged Race
+        val winner = AtomicReference<Pair<String, String>?>(null)
+        val firstDone = CountDownLatch(1)
+        val gemDone = CountDownLatch(1)
+
+        hedgeExecutor.execute {
+            try {
+                val res = callGeminiWaterfall(geminiKey, preferred, prompt, totalBudgetMs = geminiBudgetMs)
+                if (res != null && winner.compareAndSet(null, res)) {
+                    firstDone.countDown()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                gemDone.countDown()
+            }
+        }
+
+        // Give Gemini a 1,800ms head start
+        val hedgeDelayMs = minOf(1_800L, geminiBudgetMs.toLong())
+        if (gemDone.await(hedgeDelayMs, TimeUnit.MILLISECONDS)) {
+            winner.get()?.let { return it }
+            // Gemini failed fast -> fire Groq immediately
+            if (lastGeminiError.isNotBlank()) {
+                DriveDiagnosticsLog.record(context, "AI_ERR", "gemini_fail err=${lastGeminiError.take(90)}", channel = DiagChannel.BRAIN)
+            }
+            val qRes = callGroqJson(groqKey, qModel, prompt, timeoutMs = groqBudgetMs)
+            if (!qRes.isNullOrBlank()) return "Groq:$qModel" to qRes
+            if (lastGroqError.isNotBlank()) {
+                DriveDiagnosticsLog.record(context, "AI_ERR", "groq_fail err=${lastGroqError.take(90)}", channel = DiagChannel.BRAIN)
+            }
+            return null
+        }
+
+        // Gemini still pending after 1.8s -> fire Groq in parallel and race!
+        val groqDone = CountDownLatch(1)
+        hedgeExecutor.execute {
+            try {
+                val qRes = callGroqJson(groqKey, qModel, prompt, timeoutMs = groqBudgetMs)
+                if (!qRes.isNullOrBlank() && winner.compareAndSet(null, "Groq-Hedge:$qModel" to qRes)) {
+                    firstDone.countDown()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                groqDone.countDown()
+            }
+        }
+
+        val maxWaitMs = maxOf(geminiBudgetMs - hedgeDelayMs, groqBudgetMs.toLong()).coerceAtLeast(1_500L)
+        firstDone.await(maxWaitMs, TimeUnit.MILLISECONDS)
+        winner.get()?.let { return it }
+
+        // Ensure both finished if neither won yet
+        groqDone.await(300L, TimeUnit.MILLISECONDS)
+        winner.get()?.let { return it }
+        if (lastGeminiError.isNotBlank()) {
+            DriveDiagnosticsLog.record(context, "AI_ERR", "gemini_fail err=${lastGeminiError.take(90)}", channel = DiagChannel.BRAIN)
+        }
+        if (lastGroqError.isNotBlank()) {
+            DriveDiagnosticsLog.record(context, "AI_ERR", "groq_fail err=${lastGroqError.take(90)}", channel = DiagChannel.BRAIN)
         }
         return null
     }
